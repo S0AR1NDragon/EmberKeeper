@@ -560,6 +560,7 @@ public sealed class LanSessionWindow : Window
         Attacks = CleanPlayerText(hero.Attacks, 4000),
         Spells = CleanPlayerText(hero.Spells, 6000),
         Equipment = CleanPlayerText(hero.Equipment, 6000),
+        Currency = CleanPlayerText(hero.Currency, 1000),
         Features = CleanPlayerText(hero.Features, 6000),
         Feats = CleanPlayerText(hero.Feats, 4000),
         Allies = CleanPlayerText(hero.Allies, 3000),
@@ -703,6 +704,10 @@ public sealed class LanSessionWindow : Window
 
                     case CharacterField.Inventory:
                         hero.Equipment = value;
+                        break;
+
+                    case CharacterField.Currency:
+                        hero.Currency = CleanPlayerText(value, 1000);
                         break;
 
                     case CharacterField.Features:
