@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using System.Collections.Generic;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
@@ -182,7 +183,7 @@ public sealed class LanSessionWindow : Window
         assignmentGrid.Children.Add(_assignmentHero);
         body.Children.Add(assignmentGrid);
         var assignButton = MakeButton("Назначить лист выбранному игроку", true);
-        assignButton.Click += (_, _) => AssignSelectedCharacter();
+        assignButton.Click += async (_, _) => await AssignSelectedCharacterAsync();
         body.Children.Add(assignButton);
 
         body.Children.Add(Section("ЧТО ВИДЯТ ИГРОКИ"));
@@ -334,6 +335,7 @@ public sealed class LanSessionWindow : Window
             var host = new LanSessionHost(CampaignManager.ActiveName);
             host.PlayersChanged += OnPlayersChanged;
             host.ChatReceived += OnChatReceived;
+            host.CharacterUpdateHandler = ApplyPlayerCharacterUpdateAsync;
             await host.StartAsync(bindAddress!, port);
             _host = host;
             _pairingCode.Text = host.PairingCode;
@@ -486,7 +488,7 @@ public sealed class LanSessionWindow : Window
         _assignmentHero.SelectedIndex = choices.Count == 0 ? -1 : (index >= 0 ? index : 0);
     }
 
-    private void AssignSelectedCharacter()
+    private async System.Threading.Tasks.Task AssignSelectedCharacterAsync()
     {
         var host = _host;
         if (host == null)
@@ -504,7 +506,16 @@ public sealed class LanSessionWindow : Window
 
         try
         {
+            var character = HeroStore.Load().FirstOrDefault(h => h.Id == hero.CharacterId);
+            if (character == null)
+            {
+                _status.Text = "Персонаж больше не найден в активной кампании.";
+                RefreshHeroChoices();
+                return;
+            }
+
             host.AssignCharacterToPlayer(player.PlayerId, hero.CharacterId);
+            await host.PublishCharacterSnapshotAsync(player.PlayerId, CreatePlayerCharacter(character));
             _status.Text = $"Игроку «{player.Name}» назначен лист «{hero.Name}».";
         }
         catch (Exception ex)
@@ -512,6 +523,101 @@ public sealed class LanSessionWindow : Window
             _status.Text = "Не удалось назначить лист: " + ex.Message;
         }
     }
+
+    public event Action? CharacterChanged;
+
+    private static PlayerVisibleCharacter CreatePlayerCharacter(Hero hero) => new()
+    {
+        Id = hero.Id,
+        Name = hero.Name,
+        Race = hero.Race,
+        Class = hero.Class,
+        Subclass = hero.Subclass,
+        Background = hero.Background,
+        Level = hero.Level,
+        ArmorClass = hero.Ac,
+        CurrentHitPoints = hero.Hp,
+        MaximumHitPoints = hero.MaxHp,
+        TemporaryHitPoints = hero.TempHp,
+        Speed = hero.Speed,
+        Strength = hero.Str,
+        Dexterity = hero.Dex,
+        Constitution = hero.Con,
+        Intelligence = hero.Int,
+        Wisdom = hero.Wis,
+        Charisma = hero.Cha,
+        Equipment = hero.Equipment,
+        Notes = hero.Notes
+    };
+
+    private System.Threading.Tasks.Task<bool> ApplyPlayerCharacterUpdateAsync(
+        SessionCharacterUpdateRequested request)
+    {
+        var completion = new System.Threading.Tasks.TaskCompletionSource<bool>(
+            System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                var heroes = HeroStore.Load();
+                var hero = heroes.FirstOrDefault(h => h.Id == request.CharacterId);
+                if (hero == null) { completion.TrySetResult(false); return; }
+
+                using var document = JsonDocument.Parse(request.ValueJson);
+                if (document.RootElement.ValueKind != JsonValueKind.String)
+                {
+                    completion.TrySetResult(false);
+                    return;
+                }
+
+                var value = CleanPlayerText(document.RootElement.GetString() ?? "", 6000);
+                switch (request.Field)
+                {
+                    case CharacterField.Name:
+                        if (value.Length == 0) { completion.TrySetResult(false); return; }
+                        hero.Name = value[..Math.Min(value.Length, 80)];
+                        break;
+                    case CharacterField.Inventory:
+                        hero.Equipment = value;
+                        break;
+                    case CharacterField.Notes:
+                        hero.Notes = value;
+                        break;
+                    default:
+                        completion.TrySetResult(false);
+                        return;
+                }
+
+                if (!HeroStore.TrySave(heroes))
+                {
+                    completion.TrySetResult(false);
+                    return;
+                }
+
+                var host = _host;
+                if (host == null) { completion.TrySetResult(false); return; }
+                await host.PublishCharacterSnapshotAsync(request.PlayerId, CreatePlayerCharacter(hero));
+
+                CharacterChanged?.Invoke();
+                _recentChat.Add(request.PlayerName + " обновил лист «" + hero.Name + "»");
+                while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+                _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
+                _status.Text = "Лист «" + hero.Name + "» обновлён игроком " + request.PlayerName + ".";
+                completion.TrySetResult(true);
+            }
+            catch
+            {
+                completion.TrySetResult(false);
+            }
+        });
+
+        return completion.Task;
+    }
+
+    private static string CleanPlayerText(string value, int maxLength)
+        => new string((value ?? "").Where(ch => !char.IsControl(ch) || ch == '\n' || ch == '\t')
+            .Take(maxLength).ToArray()).Trim();
 
     private async System.Threading.Tasks.Task SendChatAsync()
     {
