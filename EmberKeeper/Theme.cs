@@ -17,7 +17,8 @@ public static class Pal
     public static bool Dark { get; private set; } = true;
 
     /// <summary>Цветовой стиль: amber, green, blue, purple, teal, wine.</summary>
-    public static string Style { get; private set; } = "amber";
+    public static string Style { get; private set; } = "teal";
+    public static string CustomAccent { get; private set; } = "";
 
     public static event Action? Changed;
 
@@ -68,6 +69,10 @@ public static class Pal
         var key = hex.Trim();
         var baseHex = Dark ? key : (LightMap.TryGetValue(key, out var light) ? light : InvertLight(key));
         var c = Color.Parse(baseHex);
+        if (key.Equals("#cf9245", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(CustomAccent))
+        {
+            try { return Color.Parse(CustomAccent); } catch { }
+        }
         if (Style == "amber" || Semantic.Contains(key)) return c;
         return ShiftHue(c, StyleHue(Style) - 35);
     }
@@ -135,6 +140,7 @@ public static class Pal
     {
         Dark = dark;
         if (!string.IsNullOrWhiteSpace(style) && Styles.Any(s => s.Id == style)) Style = style;
+        CustomAccent = Settings.LoadCustomAccent();
         UpdateResources();
         Changed?.Invoke();
     }
@@ -171,6 +177,7 @@ public static class Settings
     {
         public bool Dark { get; set; } = true;
         public string Style { get; set; } = "teal";
+        public string CustomAccent { get; set; } = "";
         public string Design { get; set; } = "minimal";
         public string Layout { get; set; } = "classic";
         public string Fonts { get; set; } = "f2";
@@ -182,6 +189,7 @@ public static class Settings
 
     public static bool LoadDark() => Load().Dark;
     public static string LoadStyle() => Load().Style;
+    public static string LoadCustomAccent() => Load().CustomAccent;
     public static string LoadDesign() => Load().Design;
     public static string LoadLayout() => Load().Layout;
     public static string LoadFonts() => Load().Fonts;
@@ -219,6 +227,13 @@ public static class Settings
     }
 
     public static void SaveDark(bool dark) => SaveTheme(dark, Load().Style);
+
+    public static void SaveCustomAccent(string? hex)
+    {
+        var d = Load();
+        d.CustomAccent = string.IsNullOrWhiteSpace(hex) ? "" : hex.Trim();
+        Save(d);
+    }
 
     public static void SaveInterface(string design, string layout, string fonts)
     {
