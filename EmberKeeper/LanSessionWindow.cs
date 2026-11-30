@@ -479,8 +479,10 @@ public sealed class LanSessionWindow : Window
     private void RefreshHeroChoices()
     {
         var selected = _assignmentHero.SelectedItem as HeroChoice;
-        var choices = HeroStore.Load()
-            .Select(h => new HeroChoice(h.Id, h.Name))
+        var choices = HeroStore.LoadAll()
+            .Select(h => new HeroChoice(h.Id, string.IsNullOrWhiteSpace(h.CampaignLabel)
+                ? h.Name
+                : h.Name + " · " + h.CampaignLabel))
             .OrderBy(h => h.Name, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         _assignmentHero.ItemsSource = choices;
@@ -506,17 +508,18 @@ public sealed class LanSessionWindow : Window
 
         try
         {
-            var character = HeroStore.Load().FirstOrDefault(h => h.Id == hero.CharacterId);
+            var character = HeroStore.LoadAll().FirstOrDefault(h => h.Id == hero.CharacterId)
+                ?? HeroStore.Load().FirstOrDefault(h => h.Id == hero.CharacterId);
             if (character == null)
             {
-                _status.Text = "Персонаж больше не найден в активной кампании.";
+                _status.Text = "Персонаж больше не найден. Обнови список героев.";
                 RefreshHeroChoices();
                 return;
             }
 
             host.AssignCharacterToPlayer(player.PlayerId, hero.CharacterId);
             await host.PublishCharacterSnapshotAsync(player.PlayerId, CreatePlayerCharacter(character));
-            _status.Text = $"Игроку «{player.Name}» назначен лист «{hero.Name}».";
+            _status.Text = $"Игроку «{player.Name}» назначен лист «{character.Name}».";
         }
         catch (Exception ex)
         {
@@ -611,8 +614,22 @@ public sealed class LanSessionWindow : Window
                     return;
                 }
 
+                string? targetCampaignDir = null;
                 var heroes = HeroStore.Load();
                 var hero = heroes.FirstOrDefault(h => h.Id == request.CharacterId);
+                if (hero == null)
+                {
+                    var indexedHero = HeroStore.LoadAll().FirstOrDefault(h => h.Id == request.CharacterId);
+                    if (indexedHero?.CampaignDir == null)
+                    {
+                        completion.TrySetResult(false);
+                        return;
+                    }
+
+                    targetCampaignDir = indexedHero.CampaignDir;
+                    heroes = HeroStore.LoadFrom(targetCampaignDir);
+                    hero = heroes.FirstOrDefault(h => h.Id == request.CharacterId);
+                }
                 if (hero == null) { completion.TrySetResult(false); return; }
 
                 using var document = JsonDocument.Parse(request.ValueJson);
@@ -827,9 +844,12 @@ public sealed class LanSessionWindow : Window
                         break;
                 }
 
+                var saved = targetCampaignDir == null
+                    ? HeroStore.TrySave(heroes)
+                    : HeroStore.TrySaveFor(targetCampaignDir, heroes);
                 if (!valid ||
                     !string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal) ||
-                    !HeroStore.TrySave(heroes))
+                    !saved)
                 {
                     completion.TrySetResult(false);
                     return;
