@@ -844,7 +844,7 @@ public sealed class LanSessionWindow : Window
 
                 CharacterChanged?.Invoke();
                 _recentChat.Add(request.PlayerName + " обновил лист «" + hero.Name + "»");
-                while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+                while (_recentChat.Count > 500) _recentChat.RemoveAt(0);
                 _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
                 _status.Text = "Лист «" + hero.Name + "» обновлён игроком " + request.PlayerName + ".";
                 completion.TrySetResult(true);
@@ -902,7 +902,7 @@ public sealed class LanSessionWindow : Window
 
             var suffix = target?.PlayerId == null ? "" : " · личное";
             _recentChat.Add("Мастер" + suffix + ": " + text);
-            while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+            while (_recentChat.Count > 500) _recentChat.RemoveAt(0);
             _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
             _chatInput.Text = "";
         }
@@ -916,9 +916,17 @@ public sealed class LanSessionWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var target = message.Channel == "private" ? " · личное сообщение" : "";
+            var target = "";
+            if (message.Channel == "private")
+            {
+                var recipient = message.RecipientPlayerId == "gm"
+                    ? "Мастер"
+                    : _host?.ConnectedPlayers.FirstOrDefault(p => p.Id == message.RecipientPlayerId)?.DisplayName ?? "игрок";
+                target = " → " + recipient + " · личное";
+            }
+
             _recentChat.Add(message.SenderName + target + ": " + message.Text);
-            while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+            while (_recentChat.Count > 500) _recentChat.RemoveAt(0);
             _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
         });
     }
