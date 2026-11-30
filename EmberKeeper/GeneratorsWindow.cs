@@ -37,7 +37,7 @@ public sealed class GeneratorsWindow : Window
     {
         ("Связи персонажей", "семья · война · тайна", RandomTables.Bonds),
         ("Характер НПС", "внешность · мотив · тайна", RandomTables.NpcPersonality),
-        ("Случайная стычка", "сразу на карту", RandomTables.Encounter),
+        ("Случайная стычка", "сложность · карта", RandomTables.Encounter),
         ("Колода вещей", "добыча и безделушки", RandomTables.Loot),
         ("Колода судьбы", "карты с последствиями", RandomTables.FateDeck),
         ("Таверна", "хозяин · слух · тайна", RandomTables.Tavern),
@@ -175,11 +175,26 @@ public sealed class GeneratorsWindow : Window
 
     /* ---------------- генерация ---------------- */
 
-    private void Generate()
+    private EncounterConfig? _encCfg;
+
+    private static bool IsEncounter(int index) => index >= 0 && index < Gens.Length && Gens[index].Name == "Случайная стычка";
+
+    private async void Generate()
     {
         try
         {
-            _cur = Gens[_index].Gen();
+            if (IsEncounter(_index))
+            {
+                var dlg = new EncounterDialog(_encCfg);
+                var cfg = await dlg.ShowDialog<EncounterConfig?>(this);
+                if (cfg == null) return;
+                _encCfg = cfg;
+                _cur = RandomTables.Encounter(cfg);
+            }
+            else
+            {
+                _cur = Gens[_index].Gen();
+            }
             Show(new List<GenResult> { _cur });
         }
         catch (Exception ex)
@@ -195,7 +210,7 @@ public sealed class GeneratorsWindow : Window
         var list = new List<GenResult>();
         for (int i = 0; i < count; i++)
         {
-            var r = Gens[_index].Gen();
+            var r = IsEncounter(_index) && _encCfg != null ? RandomTables.Encounter(_encCfg) : Gens[_index].Gen();
             list.Add(r);
             if (i == 0) _cur = r;
         }

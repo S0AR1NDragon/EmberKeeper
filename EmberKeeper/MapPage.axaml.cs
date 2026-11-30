@@ -31,6 +31,42 @@ public partial class MapPage : UserControl
         _doc = _book.Maps[_book.Active];
         _view = new MapView(_doc) { DoubleClick = () => OpenQuickForSelected() };
 
+        var testEnc = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ENC");
+        if (!string.IsNullOrEmpty(testEnc))
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    var parts = testEnc.Split('|');
+                    var cfg = new EncounterConfig
+                    {
+                        Difficulty = parts.Length > 0 ? parts[0] : "Средне",
+                        Composition = parts.Length > 1 ? parts[1] : "Несколько средних",
+                        Placement = parts.Length > 2 ? parts[2] : "Окружают",
+                        Landscape = parts.Length > 3 ? parts[3] : "Лес",
+                        CreateMap = parts.Length <= 4 || parts[4] != "0",
+                    };
+                    var res = RandomTables.Encounter(cfg);
+                    var spec = res.Encounter!;
+                    PlaceEncounter(spec);
+                    var sb = new System.Text.StringBuilder();
+                    sb.AppendLine("difficulty=" + spec.Difficulty + "; composition=" + spec.Composition + "; placement=" + spec.Placement + "; landscape=" + spec.Landscape);
+                    sb.AppendLine("maps=" + _book.Maps.Count + "; active=" + _book.Active + "; tokens=" + _doc.Tokens.Count + "; background=" + (_doc.Background ?? ""));
+                    int sum = 0; foreach (var g in spec.Groups) sum += g.Count;
+                    sb.AppendLine("groups=" + spec.Groups.Count + "; enemies=" + sum);
+                    foreach (var g in spec.Groups) sb.AppendLine($"  {g.Count}x {g.Name} hp={g.Hp} ac={g.Ac} cr={g.Cr} ed={g.Edition}");
+                    var t = _doc.Tokens.LastOrDefault();
+                    if (t != null) sb.AppendLine($"token: {t.Name} {t.Hp}/{t.MaxHp} ac={t.Ac} at {t.X},{t.Y}");
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "enc.txt"), sb.ToString());
+                }
+                catch (Exception ex)
+                {
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "enc.txt"), "ошибка: " + ex);
+                }
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+
         if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ADDBEST") == "1")
         {
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
@@ -1480,18 +1516,23 @@ public partial class MapPage : UserControl
         foreach (var g in enc.Groups) total += g.Count;
         if (total == 0) return;
 
-        int cols = Math.Max(1, (int)Math.Ceiling(Math.Sqrt(total)));
-        int startX = Math.Max(1, _doc.Cols / 2 - cols / 2);
-        int startY = Math.Max(1, _doc.Rows / 2 - Math.Max(1, total / cols) / 2);
-        int idx = 0;
-        var notes = "Стычка: " + enc.Terrain + (string.IsNullOrWhiteSpace(enc.Activity) ? "" : "\n" + enc.Activity)
+        if (enc.CreateMap) CreateEncounterMap(enc);
+
+        var positions = PatternPositions(enc.Placement, total, _doc.Cols, _doc.Rows);
+        var notes = "Стычка" + (string.IsNullOrWhiteSpace(enc.Difficulty) ? "" : " · " + enc.Difficulty)
+                    + (string.IsNullOrWhiteSpace(enc.Composition) ? "" : " · " + enc.Composition)
+                    + (string.IsNullOrWhiteSpace(enc.Terrain) ? "" : "\nМестность: " + enc.Terrain)
+                    + (string.IsNullOrWhiteSpace(enc.Placement) ? "" : "\nРасположение: " + enc.Placement)
+                    + (string.IsNullOrWhiteSpace(enc.Activity) ? "" : "\n" + enc.Activity)
                     + (string.IsNullOrWhiteSpace(enc.Twist) ? "" : "\n" + enc.Twist);
 
+        int idx = 0;
         foreach (var g in enc.Groups)
         {
             for (int i = 0; i < g.Count; i++)
             {
-                var stats = BestiaryStats(g.Name, "", "");
+                var stats = BestiaryStats(g.Name, g.Cr, g.MType, g.Edition);
+                var pos = positions[Math.Min(idx, positions.Count - 1)];
                 _doc.Tokens.Add(new Token
                 {
                     Name = g.Count > 1 ? $"{g.Name} {i + 1}" : g.Name,
@@ -1501,9 +1542,9 @@ public partial class MapPage : UserControl
                     MaxHp = g.Hp > 0 ? g.Hp : (stats.Hp > 0 ? stats.Hp : 10),
                     Ac = g.Ac > 0 ? g.Ac : (stats.Ac > 0 ? stats.Ac : 10),
                     Init = stats.Init,
-                    Color = g.Color,
-                    X = startX + idx % cols,
-                    Y = startY + idx / cols,
+                    Color = string.IsNullOrWhiteSpace(g.Color) ? "#7c2a2c" : g.Color,
+                    X = pos.X,
+                    Y = pos.Y,
                     Notes = notes,
                 });
                 idx++;
@@ -1515,7 +1556,143 @@ public partial class MapPage : UserControl
         _view.InvalidateVisual();
     }
 
-    /* ---------------- фон / экран игроков ---------------- */
+    /// <summary>Новая локация с фоновым изображением под ландшафт.</summary>
+    private void CreateEncounterMap(EncounterSpec enc)
+    {
+        try
+        {
+            SaveAll();
+            string landscape = string.IsNullOrWhiteSpace(enc.Landscape) ? "Лес" : enc.Landscape;
+            var doc = MapStore.NewMap(landscape + " · стычка");
+            string? bg = CopyLandscapeBackground(landscape);
+            if (!string.IsNullOrEmpty(bg)) doc.Background = bg;
+
+            _book.Maps.Add(doc);
+            _book.Active = _book.Maps.Count - 1;
+            RefreshLocations();
+            BindMap(doc);
+
+            if (!string.IsNullOrEmpty(bg))
+            {
+                var sz = ImageSize(bg);
+                if (sz.Width > 0 && sz.Height > 0) FitMapToImage(sz);
+                _view.SetBackground(bg);
+                _doc.EnsureVision();
+            }
+        }
+        catch { }
+    }
+
+    private static readonly Dictionary<string, string> LandscapeKeys = new()
+    {
+        ["Лес"] = "forest", ["Поле"] = "field", ["Подземелье"] = "dungeon",
+        ["Дом"] = "house", ["Подвал"] = "basement", ["Пещера"] = "cave",
+    };
+
+    /// <summary>Скопировать фоновый рисунок из ресурсов программы в папку кампании.</summary>
+    private static string? CopyLandscapeBackground(string landscape)
+    {
+        try
+        {
+            if (!LandscapeKeys.TryGetValue(landscape, out var key)) key = "forest";
+            var srcDir = System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "Backgrounds");
+            var variants = new List<string>();
+            for (int v = 1; v <= 2; v++)
+            {
+                var f = System.IO.Path.Combine(srcDir, key + "-" + v + ".jpg");
+                if (System.IO.File.Exists(f)) variants.Add(f);
+            }
+            if (variants.Count == 0) return null;
+
+            var src = variants[Random.Shared.Next(variants.Count)];
+            var destDir = System.IO.Path.Combine(AppPaths.Dir, "backgrounds");
+            System.IO.Directory.CreateDirectory(destDir);
+            var dest = System.IO.Path.Combine(destDir, System.IO.Path.GetFileName(src));
+            System.IO.File.Copy(src, dest, true);
+            return dest;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Позиции врагов: окружают, преследуют, встали на пути или засада.</summary>
+    private static List<(int X, int Y)> PatternPositions(string placement, int count, int cols, int rows)
+    {
+        var list = new List<(int X, int Y)>();
+        int cx = Math.Max(1, cols / 2), cy = Math.Max(1, rows / 2);
+        var rnd = Random.Shared;
+
+        int ClampX(int x) => Math.Clamp(x, 0, Math.Max(0, cols - 1));
+        int ClampY(int y) => Math.Clamp(y, 0, Math.Max(0, rows - 1));
+
+        switch (placement)
+        {
+            case "Окружают":
+            {
+                double rx = Math.Max(2.0, cols * 0.34), ry = Math.Max(2.0, rows * 0.34);
+                for (int i = 0; i < count; i++)
+                {
+                    double a = 2 * Math.PI * i / Math.Max(1, count) + (rnd.NextDouble() - 0.5) * 0.25;
+                    list.Add((ClampX((int)Math.Round(cx + Math.Cos(a) * rx)),
+                              ClampY((int)Math.Round(cy + Math.Sin(a) * ry))));
+                }
+                break;
+            }
+            case "Преследуют":
+            {
+                int perRow = Math.Max(1, Math.Min(count, 4));
+                int startY = Math.Max(1, rows - 2);
+                for (int i = 0; i < count; i++)
+                {
+                    int row = i / perRow;
+                    int col = i % perRow;
+                    int x = cx - (perRow - 1) + col * 2 + rnd.Next(-1, 2);
+                    int y = startY - row * 2 - rnd.Next(0, 2);
+                    list.Add((ClampX(x), ClampY(y)));
+                }
+                break;
+            }
+            case "Встали на пути":
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int x = 2 + (int)Math.Round((cols - 4.0) * (i + 0.5) / Math.Max(1, count));
+                    int y = cy + rnd.Next(-1, 2);
+                    list.Add((ClampX(x), ClampY(y)));
+                }
+                break;
+            }
+            case "Засада":
+            {
+                for (int i = 0; i < count; i++)
+                {
+                    int side = i % 4;
+                    int x, y;
+                    if (side == 0) { x = rnd.Next(0, Math.Max(1, cols)); y = rnd.Next(0, Math.Max(1, rows / 3)); }
+                    else if (side == 1) { x = rnd.Next(0, Math.Max(1, cols)); y = rnd.Next(Math.Max(1, rows * 2 / 3), Math.Max(1, rows)); }
+                    else if (side == 2) { x = rnd.Next(0, Math.Max(1, cols / 3)); y = rnd.Next(0, Math.Max(1, rows)); }
+                    else { x = rnd.Next(Math.Max(1, cols * 2 / 3), Math.Max(1, cols)); y = rnd.Next(0, Math.Max(1, rows)); }
+                    list.Add((ClampX(x), ClampY(y)));
+                }
+                break;
+            }
+            default:
+            {
+                var used = new HashSet<(int, int)>();
+                int guard = 0;
+                while (list.Count < count && guard++ < count * 40)
+                {
+                    var p = (rnd.Next(1, Math.Max(2, cols - 1)), rnd.Next(1, Math.Max(2, rows - 1)));
+                    if (used.Add(p)) list.Add(p);
+                }
+                while (list.Count < count) list.Add((ClampX(cx), ClampY(cy)));
+                break;
+            }
+        }
+        while (list.Count < count) list.Add((ClampX(cx), ClampY(cy)));
+        return list;
+    }
+
+/* ---------------- фон / экран игроков ---------------- */
 
     private async void OnBackground(object? sender, RoutedEventArgs e)
     {

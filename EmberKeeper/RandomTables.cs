@@ -10,6 +10,9 @@ public sealed class EncGroup
     public int Hp { get; set; } = 10;
     public int Ac { get; set; } = 12;
     public string Color { get; set; } = "#7c2a2c";
+    public string Cr { get; set; } = "";
+    public string Edition { get; set; } = "2024";
+    public string MType { get; set; } = "";
 }
 
 public sealed class EncounterSpec
@@ -20,6 +23,11 @@ public sealed class EncounterSpec
     public string Twist { get; set; } = "";
     public string Loot { get; set; } = "";
     public string Weather { get; set; } = "";
+    public string Difficulty { get; set; } = "";
+    public string Composition { get; set; } = "";
+    public string Placement { get; set; } = "Случайно";
+    public string Landscape { get; set; } = "";
+    public bool CreateMap { get; set; }
 }
 
 public sealed class GenRow
@@ -46,7 +54,7 @@ public sealed class GenResult
 }
 
 /// <summary>Случайные таблицы мастера: связи, характер, стычки, добыча, таверны, тайны и прочее.</summary>
-public static class RandomTables
+public static partial class RandomTables
 {
     private static readonly Random R = new();
 
