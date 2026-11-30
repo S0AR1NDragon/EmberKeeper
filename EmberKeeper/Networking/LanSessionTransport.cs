@@ -106,7 +106,7 @@ public sealed class LanSessionHost : IAsyncDisposable
                             n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
                 .SelectMany(n => n.GetIPProperties().UnicastAddresses)
                 .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork &&
-                            !IPAddress.IsLoopback(a.Address))
+                            IsPrivateIPv4(a.Address))
                 .Select(a => a.Address.ToString())
                 .Distinct(StringComparer.Ordinal)
                 .OrderBy(a => a, StringComparer.Ordinal)
@@ -118,16 +118,32 @@ public sealed class LanSessionHost : IAsyncDisposable
         }
     }
 
+    private static bool IsPrivateIPv4(IPAddress address)
+    {
+        var bytes = address.GetAddressBytes();
+        return bytes.Length == 4 &&
+               (bytes[0] == 10 ||
+                (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) ||
+                (bytes[0] == 192 && bytes[1] == 168));
+    }
+
     public Task StartAsync(int port = DefaultPort, CancellationToken cancellationToken = default)
+        => StartAsync(IPAddress.Any, port, cancellationToken);
+
+    public Task StartAsync(IPAddress bindAddress, int port = DefaultPort,
+        CancellationToken cancellationToken = default)
     {
         if (IsRunning)
             throw new InvalidOperationException("LAN-сессия уже запущена.");
         if (port < 0 || port > 65535)
             throw new ArgumentOutOfRangeException(nameof(port), "Порт должен быть в диапазоне 0–65535.");
 
+        if (bindAddress == null || bindAddress.AddressFamily != AddressFamily.InterNetwork)
+            throw new ArgumentException("Хост должен привязываться к IPv4-адресу.", nameof(bindAddress));
+
         _pairingCode = CreatePairingCode();
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        _listener = new TcpListener(IPAddress.Any, port);
+        _listener = new TcpListener(bindAddress, port);
 
         try
         {
