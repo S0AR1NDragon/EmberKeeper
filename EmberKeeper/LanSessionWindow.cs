@@ -479,7 +479,11 @@ public sealed class LanSessionWindow : Window
     private void RefreshHeroChoices()
     {
         var selected = _assignmentHero.SelectedItem as HeroChoice;
-        var choices = HeroStore.LoadAll()
+        var allHeroes = HeroStore.LoadAll();
+        var knownIds = allHeroes.Select(h => h.Id).ToHashSet(StringComparer.Ordinal);
+        allHeroes.AddRange(HeroStore.Load().Where(h => !knownIds.Contains(h.Id)));
+
+        var choices = allHeroes
             .Select(h => new HeroChoice(h.Id, string.IsNullOrWhiteSpace(h.CampaignLabel)
                 ? h.Name
                 : h.Name + " · " + h.CampaignLabel))
