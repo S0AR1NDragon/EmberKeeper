@@ -532,7 +532,7 @@ public sealed class LanSessionHost : IAsyncDisposable
                 if (string.IsNullOrWhiteSpace(message.CharacterId) ||
                     string.IsNullOrWhiteSpace(message.Field) ||
                     string.IsNullOrWhiteSpace(message.ValueJson) ||
-                    message.ValueJson.Length > 8192 ||
+                    message.ValueJson.Length > 24000 ||
                     !Enum.TryParse(message.Field, true, out CharacterField field) ||
                     !Enum.IsDefined(field))
                 {
