@@ -62,6 +62,7 @@ public partial class MainWindow : Window
         _init = new InitPage();
         _slides = new SlidesPage();
         _heroes = new HeroesPage();
+        _heroes.HeroSaved += hero => _lanWindow?.PublishCharacterSnapshot(hero);
         _npcs = new NpcPage();
         _relations = new RelationsPage();
         _glossary = new GlossaryPage();
