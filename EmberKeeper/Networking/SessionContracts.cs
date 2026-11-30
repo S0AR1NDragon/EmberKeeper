@@ -141,15 +141,34 @@ public sealed record PlayerVisibleCharacter
     public int? CurrentHitPoints { get; init; }
     public int? MaximumHitPoints { get; init; }
     public int TemporaryHitPoints { get; init; }
+    public int TemporaryHitPoints { get; init; }
+    public int Initiative { get; init; }
     public int Speed { get; init; }
+    public int Darkvision { get; init; }
+    public int PassivePerception { get; init; }
     public int Strength { get; init; } = 10;
     public int Dexterity { get; init; } = 10;
     public int Constitution { get; init; } = 10;
     public int Intelligence { get; init; } = 10;
     public int Wisdom { get; init; } = 10;
     public int Charisma { get; init; } = 10;
+    public string SavingThrows { get; init; } = "";
+    public string Skills { get; init; } = "";
+    public string HitDice { get; init; } = "";
+    public int HitDiceCurrent { get; init; }
+    public int HitDiceMaximum { get; init; }
+    public int SpellDifficultyClass { get; init; }
+    public int SpellAttackBonus { get; init; }
+    public IReadOnlyList<int> SpellSlots { get; init; } = Array.Empty<int>();
+    public string Attacks { get; init; } = "";
+    public string Spells { get; init; } = "";
     public string Equipment { get; init; } = "";
+    public string Features { get; init; } = "";
+    public string Feats { get; init; } = "";
+    public string Allies { get; init; } = "";
+    public string Goals { get; init; } = "";
     public string Notes { get; init; } = "";
+    public string Traits { get; init; } = "";
     public IReadOnlyList<string> PublicConditions { get; init; } = Array.Empty<string>();
 }
 
