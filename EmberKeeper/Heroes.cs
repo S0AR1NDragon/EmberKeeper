@@ -8,6 +8,13 @@ namespace EmberKeeper;
 
 public sealed class Hero
 {
+    /// <summary>Кампания, из которой загружен герой (для режима «Все герои»).</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CampaignDir { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CampaignLabel { get; set; } = "";
+
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get; set; } = "Герой";
     public string Race { get; set; } = "";
@@ -144,6 +151,57 @@ public static class HeroStore
             File.WriteAllText(Path, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch { }
+    }
+
+    /// <summary>Загрузить героев из конкретной кампании.</summary>
+    public static List<Hero> LoadFrom(string dir)
+    {
+        try
+        {
+            var path = System.IO.Path.Combine(dir, "heroes.json");
+            if (File.Exists(path))
+            {
+                var list = JsonSerializer.Deserialize<List<Hero>>(File.ReadAllText(path)) ?? new();
+                foreach (var h in list) { Normalize(h); h.CampaignDir = dir; }
+                return list;
+            }
+        }
+        catch { }
+        return new();
+    }
+
+    /// <summary>Сохранить героев в конкретную кампанию.</summary>
+    public static void SaveFor(string dir, List<Hero> list)
+    {
+        try
+        {
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(System.IO.Path.Combine(dir, "heroes.json"),
+                JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+
+    /// <summary>Все герои из всех кампаний (для режима «Все герои»).</summary>
+    public static List<Hero> LoadAll()
+    {
+        var result = new List<Hero>();
+        try
+        {
+            foreach (var c in CampaignManager.All)
+            {
+                var dir = CampaignManager.DirOfCampaign(c.Id);
+                var heroes = LoadFrom(dir);
+                foreach (var h in heroes)
+                {
+                    h.CampaignDir = dir;
+                    h.CampaignLabel = c.Name;
+                    result.Add(h);
+                }
+            }
+        }
+        catch { }
+        return result;
     }
 
     public static void Normalize(Hero h)

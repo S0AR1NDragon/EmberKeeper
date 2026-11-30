@@ -1,4 +1,4 @@
-﻿using Avalonia;
+using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Threading;
 using System;
@@ -21,6 +21,7 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        AppPaths.Initialize();
         if (args.Length >= 4 && args[0] == "--apply-zip")
         {
             // служебный режим проверки обновления: zip, папка назначения, имя exe
@@ -188,6 +189,29 @@ class Program
             sb.AppendLine("SELFTEST FAILED: " + ex);
         }
         try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest.log"), sb.ToString()); } catch { }
+    }
+
+    /// <summary>Перезапуск приложения (например, после смены кампании).</summary>
+    public static void RestartApp()
+    {
+        try
+        {
+            _single?.ReleaseMutex();
+            _single?.Dispose();
+        }
+        catch { }
+        try
+        {
+            var exe = Environment.ProcessPath;
+            if (!string.IsNullOrEmpty(exe))
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe)
+                {
+                    UseShellExecute = true,
+                    WorkingDirectory = AppContext.BaseDirectory,
+                });
+        }
+        catch { }
+        Environment.Exit(0);
     }
 
     public static AppBuilder BuildAvaloniaApp()

@@ -41,6 +41,7 @@ public partial class MainWindow : Window
     private readonly List<TextBlock> _navLabels = new();
     private readonly List<TextBlock> _navHints = new();
     private readonly List<Avalonia.Controls.Shapes.Path> _navIcons = new();
+    private readonly List<int> _navIdx = new();
 
     private int _current = -1;
     private bool _sidebarVisible = true;
@@ -155,6 +156,7 @@ public partial class MainWindow : Window
         _navLabels.Clear();
         _navHints.Clear();
         _navIcons.Clear();
+        _navIdx.Clear();
 
         var order = Settings.LoadNavOrder();
         if (order == null || order.Count != Nav.Length || order.Distinct().Count() != Nav.Length)
@@ -246,6 +248,7 @@ public partial class MainWindow : Window
             _navLabels.Add(displayLabel);
             _navHints.Add(hintTb);
             _navIcons.Add(displayIcon);
+            _navIdx.Add(idx);
             if (Design.Layout == "top") TopNavHost.Children.Add(border);
             else NavHost.Children.Add(border);
         }
@@ -286,7 +289,7 @@ public partial class MainWindow : Window
 
         for (int i = 0; i < _navItems.Count; i++)
         {
-            bool on = i == idx;
+            bool on = _navIdx[i] == idx;
             _navItems[i].Background = on
                 ? new SolidColorBrush(Color.FromArgb(38, Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B))
                 : Brushes.Transparent;

@@ -4,36 +4,46 @@ using System.IO;
 namespace EmberKeeper;
 
 /// <summary>
-/// Каталог пользовательских данных кампании. По умолчанию — папка campaign рядом с exe
-/// (портативно, легко бэкапить). Если она недоступна на запись — %LOCALAPPDATA%\EmberKeeper.
+/// Каталог данных активной кампании. Все кампании лежат в campaigns\{id} рядом с exe.
+/// Переменная EMBERKEEPER_DATA_DIR позволяет увести данные в сторону (тесты).
 /// </summary>
 public static class AppPaths
 {
-    public static string Dir { get; } = Resolve();
+    public static string Dir { get; private set; } = "";
+
+    public static string BaseDir => AppContext.BaseDirectory;
+
+    public static string CampaignsRoot => Path.Combine(BaseDir, "campaigns");
+
+    private static bool _initialized;
+
+    public static void Initialize()
+    {
+        if (_initialized) return;
+        _initialized = true;
+        Dir = Resolve();
+        try { Directory.CreateDirectory(Dir); } catch { }
+    }
 
     private static string Resolve()
     {
-        // переменная окружения позволяет увести данные в сторону (тесты, другой профиль)
         var custom = Environment.GetEnvironmentVariable("EMBERKEEPER_DATA_DIR")
                      ?? Environment.GetEnvironmentVariable("DM_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(custom))
         {
-            try
-            {
-                Directory.CreateDirectory(custom);
-                return custom;
-            }
+            try { Directory.CreateDirectory(custom); return custom; }
             catch { }
         }
 
-        var portable = Path.Combine(AppContext.BaseDirectory, "campaign");
-        if (IsWritable(portable)) return portable;
+        var legacy = Path.Combine(BaseDir, "campaign");
+        if (IsWritable(CampaignsRoot))
+            return CampaignManager.Initialize(CampaignsRoot, legacy);
 
-        var fallback = Path.Combine(
+        var fallbackRoot = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "EmberKeeper");
-        try { Directory.CreateDirectory(fallback); } catch { }
-        return fallback;
+            "EmberKeeper", "campaigns");
+        try { Directory.CreateDirectory(fallbackRoot); } catch { }
+        return CampaignManager.Initialize(fallbackRoot, legacy);
     }
 
     private static bool IsWritable(string dir)

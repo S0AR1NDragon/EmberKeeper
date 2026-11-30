@@ -20,6 +20,7 @@ public partial class HeroesPage : UserControl
     public Action<Hero>? ToNpc;
 
     private readonly Dictionary<string, ComboBox> _filters = new();
+    private bool _allMode;
 
     private static readonly (string Key, string Label)[] FilterDefs =
     {
@@ -35,6 +36,11 @@ public partial class HeroesPage : UserControl
     {
         InitializeComponent();
         _heroes = HeroStore.Load();
+        if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ALLHEROES") == "1")
+        {
+            _allMode = true;
+            if (BtnAll != null) BtnAll.Content = "Текущая кампания";
+        }
         BuildFilters();
         Refresh();
 
@@ -91,6 +97,29 @@ public partial class HeroesPage : UserControl
         }
     }
 
+    private void OnToggleAll(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _allMode = !_allMode;
+        if (BtnAll != null) BtnAll.Content = _allMode ? "Текущая кампания" : "Все герои";
+        Refresh();
+    }
+
+    private void SaveHero(Hero h)
+    {
+        if (!string.IsNullOrEmpty(h.CampaignDir) && h.CampaignDir != AppPaths.Dir)
+        {
+            var list = HeroStore.LoadFrom(h.CampaignDir);
+            var old = list.FirstOrDefault(x => x.Id == h.Id);
+            if (old != null) list[list.IndexOf(old)] = h;
+            else list.Add(h);
+            HeroStore.SaveFor(h.CampaignDir, list);
+        }
+        else
+        {
+            HeroStore.Save(_heroes);
+        }
+    }
+
     private void RefreshFilterOptions()
     {
         foreach (var (key, _) in FilterDefs)
@@ -123,7 +152,8 @@ public partial class HeroesPage : UserControl
 
     private void ApplyFilter()
     {
-        IEnumerable<Hero> src = _heroes;
+        IEnumerable<Hero> src = _allMode ? HeroStore.LoadAll() : _heroes;
+        int total = src.Count();
 
         if (!string.IsNullOrWhiteSpace(_q))
         {
@@ -151,7 +181,7 @@ public partial class HeroesPage : UserControl
         HeroList.ItemsSource = _view;
         if (EmptyHint != null) EmptyHint.IsVisible = _view.Count == 0;
         HeroList.ItemTemplate = new FuncDataTemplate<Hero>((h, _) => Row(h), true);
-        CountText.Text = $"{_view.Count} из {_heroes.Count}";
+        CountText.Text = _allMode ? $"{_view.Count} из всех кампаний" : $"{_view.Count} из {_heroes.Count}";
         if (_view.Count > 0 && HeroList.SelectedIndex < 0) HeroList.SelectedIndex = 0;
     }
 
@@ -183,6 +213,7 @@ public partial class HeroesPage : UserControl
         var info = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         info.Children.Add(new TextBlock { Text = h.Name, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = Pal.B("#f6e7cf") });
         var sub = $"{h.Class} {h.Level} · {h.Hp}/{h.MaxHp} ХП · КД {h.Ac}";
+        if (_allMode && !string.IsNullOrEmpty(h.CampaignLabel)) sub += " · " + h.CampaignLabel;
         info.Children.Add(new TextBlock { Text = sub, FontSize = 11.5, Foreground = Pal.B("#9c8b78") });
         var tags = string.Join(" · ", new[] { h.Faction, h.City, h.Organization, h.Campaign }.Where(x => !string.IsNullOrWhiteSpace(x)));
         if (!string.IsNullOrWhiteSpace(tags))
@@ -252,9 +283,9 @@ public partial class HeroesPage : UserControl
     private void OpenSheet(Hero h)
     {
         var owner = TopLevel.GetTopLevel(this) as Window;
-        var sheet = new HeroSheet(h, () => { HeroStore.Save(_heroes); Refresh(); }, hero =>
+        var sheet = new HeroSheet(h, () => { SaveHero(h); Refresh(); }, hero =>
         {
-            HeroStore.Save(_heroes);
+            SaveHero(hero);
             ToMap?.Invoke(hero);
         });
         if (owner != null) sheet.ShowDialog(owner); else sheet.Show();
@@ -287,7 +318,21 @@ public partial class HeroesPage : UserControl
 
     private void OnDelete(object? sender, RoutedEventArgs e)
     {
-        if (Cur is Hero h) { _heroes.Remove(h); HeroStore.Save(_heroes); Refresh(); }
+        if (Cur is Hero h)
+        {
+            if (!string.IsNullOrEmpty(h.CampaignDir) && h.CampaignDir != AppPaths.Dir)
+            {
+                var list = HeroStore.LoadFrom(h.CampaignDir);
+                list.RemoveAll(x => x.Id == h.Id);
+                HeroStore.SaveFor(h.CampaignDir, list);
+            }
+            else
+            {
+                _heroes.Remove(h);
+                HeroStore.Save(_heroes);
+            }
+            Refresh();
+        }
     }
 
     private void OnSelect(object? sender, SelectionChangedEventArgs e) { }

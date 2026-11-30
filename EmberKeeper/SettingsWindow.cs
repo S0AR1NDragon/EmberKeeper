@@ -202,7 +202,7 @@ public sealed class SettingsWindow : Window
                         if (j < 0 || j >= order!.Count) return;
                         (order[pos], order[j]) = (order[j], order[pos]);
                         Settings.SaveNavOrder(order);
-                        (Owner as MainWindow)?.ApplyNavOrderNow();
+                        _orderDirty = true;
                         RefreshOrder();
                     };
                     return b;
@@ -222,6 +222,24 @@ public sealed class SettingsWindow : Window
         content.Children.Add(new Border { Height = 1, Background = Pal.B("#2a211a"), Margin = new Thickness(0, 4) });
 
         /* ---------- лицензия ---------- */
+        content.Children.Add(Section("КАМПАНИЯ"));
+        content.Children.Add(new TextBlock
+        {
+            Text = "Активная: " + CampaignManager.ActiveName, FontSize = 12.5, Foreground = Pal.B("#efe3d2"),
+        });
+        var campBtn = new Button
+        {
+            Content = Icons.Row("book", "Кампании…", 14, "#efe3d2", "#efe3d2"),
+            Padding = new Thickness(13, 7), CornerRadius = new CornerRadius(9),
+            Background = Pal.B("#221b16"), Foreground = Pal.B("#efe3d2"),
+            BorderBrush = Pal.B("#352a21"), BorderThickness = new Thickness(1),
+            FontSize = 12, HorizontalAlignment = HorizontalAlignment.Left,
+        };
+        campBtn.Click += (_, _) => { var w = new CampaignsWindow(); _ = w.ShowDialog(this); };
+        content.Children.Add(campBtn);
+
+        content.Children.Add(new Border { Height = 1, Background = Pal.B("#2a211a"), Margin = new Thickness(0, 4) });
+
         content.Children.Add(Section("ЛИЦЕНЗИЯ"));
         var lic = License.Current;
         var info = new StackPanel { Spacing = 8 };
@@ -362,6 +380,21 @@ public sealed class SettingsWindow : Window
             main.Close();
         }
         Close();
+    }
+
+    private bool _orderDirty;
+
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        if (!_orderDirty) return;
+        if (Owner is MainWindow main)
+        {
+            var state = main.WindowState;
+            var next = new MainWindow { WindowState = state };
+            next.Show();
+            main.Close();
+        }
     }
 
     private Button TitleButton(string text) => new()

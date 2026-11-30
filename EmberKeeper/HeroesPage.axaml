@@ -71,6 +71,7 @@
         <Button Classes="tool" Content="На карту" Click="OnToMap" />
         <Button Classes="tool" Content="→ в НПС" Click="OnToNpc" />
         <Button Classes="tool" Content="Удалить" Click="OnDelete" />
+        <Button x:Name="BtnAll" Classes="tool" Content="Все герои" Click="OnToggleAll" />
         <Button Classes="tool" Content="Сброс фильтров" Click="OnResetFilters" />
       </WrapPanel>
     </StackPanel>
