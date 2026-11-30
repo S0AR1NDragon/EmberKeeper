@@ -141,7 +141,6 @@ public sealed record PlayerVisibleCharacter
     public int? CurrentHitPoints { get; init; }
     public int? MaximumHitPoints { get; init; }
     public int TemporaryHitPoints { get; init; }
-    public int TemporaryHitPoints { get; init; }
     public int Initiative { get; init; }
     public int Speed { get; init; }
     public int Darkvision { get; init; }
