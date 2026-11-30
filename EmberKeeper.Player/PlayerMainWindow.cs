@@ -616,28 +616,56 @@ public sealed class PlayerMainWindow : Window
         _characterStatus.Text = "Отправляю изменения мастеру…";
         try
         {
-            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Name))
+            async System.Threading.Tasks.Task Send(CharacterField field, string value)
             {
-                await client.SendCharacterUpdateAsync(characterId, CharacterField.Name,
-                    JsonSerializer.Serialize(_characterName.Text ?? ""));
-                sent++;
-            }
-            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Inventory))
-            {
-                await client.SendCharacterUpdateAsync(characterId, CharacterField.Inventory,
-                    JsonSerializer.Serialize(_characterEquipment.Text ?? ""));
-                sent++;
-            }
-            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Notes))
-            {
-                await client.SendCharacterUpdateAsync(characterId, CharacterField.Notes,
-                    JsonSerializer.Serialize(_characterNotes.Text ?? ""));
+                if (!SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, field))
+                    return;
+                await client.SendCharacterUpdateAsync(characterId, field, JsonSerializer.Serialize(value));
                 sent++;
             }
 
+            var appearance = (_characterAppearance.Text ?? "").Split('|', 3);
+            var backstory = (_characterBackstory.Text ?? "").Split('\n', 3);
+            var abilities = ParseNumberList(_characterAbilities.Text, 6, 1, 30, "Характеристики");
+            var hitPoints = ParseNumberList(_characterHitPoints.Text, 3, 0, 9999, "Хиты");
+
+            await Send(CharacterField.Name, _characterName.Text ?? "");
+            await Send(CharacterField.Appearance, JsonSerializer.Serialize(new
+            {
+                race = appearance.ElementAtOrDefault(0)?.Trim() ?? "",
+                @class = appearance.ElementAtOrDefault(1)?.Trim() ?? "",
+                subclass = appearance.ElementAtOrDefault(2)?.Trim() ?? ""
+            }));
+            await Send(CharacterField.Backstory, JsonSerializer.Serialize(new
+            {
+                background = backstory.ElementAtOrDefault(0)?.Trim() ?? "",
+                goals = backstory.ElementAtOrDefault(1)?.Trim() ?? "",
+                allies = backstory.ElementAtOrDefault(2)?.Trim() ?? ""
+            }));
+            await Send(CharacterField.Personality, _characterTraits.Text ?? "");
+
+            await Send(CharacterField.AbilityScores, JsonSerializer.Serialize(new
+            {
+                str = abilities[0], dex = abilities[1], con = abilities[2],
+                @int = abilities[3], wis = abilities[4], cha = abilities[5]
+            }));
+            await Send(CharacterField.SavingThrows, _characterSaves.Text ?? "");
+            await Send(CharacterField.Skills, _characterSkills.Text ?? "");
+            await Send(CharacterField.ArmorClass, _characterArmorClass.Text ?? "");
+            await Send(CharacterField.HitPoints, JsonSerializer.Serialize(new
+            {
+                hp = hitPoints[0], maxHp = hitPoints[1], tempHp = hitPoints[2]
+            }));
+            await Send(CharacterField.Level, _characterLevel.Text ?? "");
+            await Send(CharacterField.Speed, _characterSpeed.Text ?? "");
+            await Send(CharacterField.Inventory, _characterEquipment.Text ?? "");
+            await Send(CharacterField.Features, _characterFeatures.Text ?? "");
+            await Send(CharacterField.Spells, _characterSpells.Text ?? "");
+            await Send(CharacterField.Notes, _characterNotes.Text ?? "");
+
             _characterStatus.Text = sent == 0
                 ? "Сейчас мастер разрешил только просмотр."
-                : "Изменения отправлены. Жду подтверждения сервера.";
+                : $"Отправлено полей: {sent}. Жду подтверждения мастера.";
         }
         catch (Exception ex)
         {
@@ -655,17 +683,55 @@ public sealed class PlayerMainWindow : Window
         }
     }
 
+    private static int[] ParseNumberList(string? text, int expected, int minimum, int maximum, string label)
+    {
+        var parts = (text ?? "").Split(new[] { ',', ';', ' ', '/' },
+            StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (parts.Length != expected)
+            throw new InvalidOperationException($"{label}: укажи {expected} чисел через запятую.");
+        var values = new int[expected];
+        for (var i = 0; i < expected; i++)
+        {
+            if (!int.TryParse(parts[i], out values[i]) || values[i] < minimum || values[i] > maximum)
+                throw new InvalidOperationException($"{label}: значения должны быть от {minimum} до {maximum}.");
+        }
+        return values;
+    }
+
     private void ApplyEditMode(CharacterEditMode? mode)
     {
         _currentEditMode = mode;
         _editPermission.Text = EditModeText(mode);
         var effective = mode ?? CharacterEditMode.ViewOnly;
-        _characterName.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Name);
-        _characterEquipment.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Inventory);
-        _characterNotes.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Notes);
+
+        _characterName.IsEnabled = CanEdit(effective, CharacterField.Name);
+        _characterAppearance.IsEnabled = CanEdit(effective, CharacterField.Appearance);
+        _characterBackstory.IsEnabled = CanEdit(effective, CharacterField.Backstory);
+        _characterLevel.IsEnabled = CanEdit(effective, CharacterField.Level);
+        _characterArmorClass.IsEnabled = CanEdit(effective, CharacterField.ArmorClass);
+        _characterHitPoints.IsEnabled = CanEdit(effective, CharacterField.HitPoints);
+        _characterSpeed.IsEnabled = CanEdit(effective, CharacterField.Speed);
+        _characterAbilities.IsEnabled = CanEdit(effective, CharacterField.AbilityScores);
+        _characterSaves.IsEnabled = CanEdit(effective, CharacterField.SavingThrows);
+        _characterSkills.IsEnabled = CanEdit(effective, CharacterField.Skills);
+        _characterEquipment.IsEnabled = CanEdit(effective, CharacterField.Inventory);
+        _characterSpells.IsEnabled = CanEdit(effective, CharacterField.Spells);
+        _characterFeatures.IsEnabled = CanEdit(effective, CharacterField.Features);
+        _characterTraits.IsEnabled = CanEdit(effective, CharacterField.Personality);
+        _characterNotes.IsEnabled = CanEdit(effective, CharacterField.Notes);
+
         _saveCharacterButton.IsEnabled = !string.IsNullOrWhiteSpace(_characterId) &&
-            (_characterName.IsEnabled || _characterEquipment.IsEnabled || _characterNotes.IsEnabled);
+            new[]
+            {
+                _characterName, _characterAppearance, _characterBackstory, _characterLevel,
+                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
+                _characterSaves, _characterSkills, _characterEquipment, _characterSpells,
+                _characterFeatures, _characterTraits, _characterNotes
+            }.Any(control => control.IsEnabled);
     }
+
+    private static bool CanEdit(CharacterEditMode mode, CharacterField field)
+        => SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, field);
 
     private void UpdateCharacter(PlayerVisibleCharacter? character)
     {
@@ -679,9 +745,13 @@ public sealed class PlayerMainWindow : Window
         if (character == null)
         {
             _characterSummary.Text = "Мастер ещё не назначил тебе лист персонажа.";
-            _characterName.Text = "";
-            _characterEquipment.Text = "";
-            _characterNotes.Text = "";
+            foreach (var control in new[]
+            {
+                _characterName, _characterAppearance, _characterBackstory, _characterLevel,
+                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
+                _characterSaves, _characterSkills, _characterEquipment, _characterSpells,
+                _characterFeatures, _characterTraits, _characterNotes
+            }) control.Text = "";
             _characterStatus.Text = "Лист появится после назначения мастером.";
         }
         else
@@ -692,7 +762,24 @@ public sealed class PlayerMainWindow : Window
                 $"{character.Name} · {identity} · ур. {character.Level} · КД {character.ArmorClass} · " +
                 $"ХП {character.CurrentHitPoints?.ToString() ?? "—"}/{character.MaximumHitPoints?.ToString() ?? "—"}";
             _characterName.Text = character.Name;
+            _characterAppearance.Text = string.Join(" | ", new[] { character.Race, character.Class, character.Subclass });
+            _characterBackstory.Text = string.Join(Environment.NewLine,
+                new[] { character.Background, character.Goals, character.Allies });
+            _characterLevel.Text = character.Level;
+            _characterArmorClass.Text = character.ArmorClass.ToString();
+            _characterHitPoints.Text = $"{character.CurrentHitPoints ?? 0}, {character.MaximumHitPoints ?? 0}, {character.TemporaryHitPoints}";
+            _characterSpeed.Text = character.Speed.ToString();
+            _characterAbilities.Text = string.Join(", ", new[]
+            {
+                character.Strength, character.Dexterity, character.Constitution,
+                character.Intelligence, character.Wisdom, character.Charisma
+            });
+            _characterSaves.Text = character.SavingThrows;
+            _characterSkills.Text = character.Skills;
             _characterEquipment.Text = character.Equipment;
+            _characterSpells.Text = character.Spells;
+            _characterFeatures.Text = character.Features;
+            _characterTraits.Text = character.Traits;
             _characterNotes.Text = character.Notes;
             _characterStatus.Text = "Это только твой лист. Изменения подтверждает компьютер мастера.";
         }
@@ -743,6 +830,24 @@ public sealed class PlayerMainWindow : Window
             Padding = new Thickness(12, 9)
         };
         return box;
+    }
+
+    private static TextBox MultiField(string label, double minHeight)
+    {
+        var box = Field(label, "нажми, чтобы редактировать");
+        box.AcceptsReturn = true;
+        box.TextWrapping = TextWrapping.Wrap;
+        box.MinHeight = minHeight;
+        return box;
+    }
+
+    private static Control Row(Control first, Control second)
+    {
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 8 };
+        grid.Children.Add(first);
+        Grid.SetColumn(second, 1);
+        grid.Children.Add(second);
+        return grid;
     }
 
     private static TextBlock Section(string text) => new()
