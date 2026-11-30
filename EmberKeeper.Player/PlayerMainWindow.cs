@@ -1,0 +1,531 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using EmberKeeper.Networking;
+
+namespace EmberKeeper.Player;
+
+public sealed class PlayerMainWindow : Window
+{
+    private readonly TextBox _hostInput;
+    private readonly TextBox _portInput;
+    private readonly TextBox _codeInput;
+    private readonly TextBox _nameInput;
+    private readonly CheckBox _privacyConsent;
+    private readonly TextBlock _connectStatus;
+    private readonly StackPanel _connectPanel;
+    private readonly StackPanel _sessionPanel;
+    private readonly TextBlock _sessionTitle;
+    private readonly TextBlock _shareInfo;
+    private readonly TextBlock _roster;
+    private readonly TextBlock _editPermission;
+    private readonly StackPanel _messages;
+    private readonly ComboBox _chatTarget;
+    private readonly TextBox _messageInput;
+    private readonly Button _sendButton;
+    private readonly List<ConnectedPlayerInfo> _players = new();
+    private LanSessionClient? _client;
+    private int _messageCount;
+
+    public PlayerMainWindow()
+    {
+        Title = "EmberKeeper Player";
+        Width = 980;
+        Height = 760;
+        MinWidth = 360;
+        MinHeight = 560;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        Background = Brush("#101820");
+
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*"),
+            Margin = new Thickness(22)
+        };
+
+        var header = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 18) };
+        header.Children.Add(new TextBlock
+        {
+            Text = "EMBERKEEPER",
+            FontSize = 11,
+            FontWeight = FontWeight.Bold,
+            LetterSpacing = 2,
+            Foreground = Brush("#70cbb6")
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = "Player",
+            FontSize = 28,
+            FontWeight = FontWeight.Bold,
+            Foreground = Brush("#eef4f7")
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = "Подключение к игровой сессии мастера",
+            FontSize = 13,
+            Foreground = Brush("#9baab3")
+        });
+        root.Children.Add(header);
+
+        var content = new Grid();
+        Grid.SetRow(content, 1);
+        root.Children.Add(content);
+
+        _connectPanel = new StackPanel
+        {
+            Spacing = 12,
+            MaxWidth = 540,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        _connectPanel.Children.Add(Section("ПОДКЛЮЧЕНИЕ"));
+        _hostInput = Field("IP-адрес компьютера мастера", "Например, 192.168.1.20");
+        _portInput = Field("Порт", LanSessionHost.DefaultPort.ToString());
+        _codeInput = Field("Код приглашения", "12-значный код из EmberKeeper DM");
+        _nameInput = Field("Твоё имя в игре", "Игрок");
+        _connectPanel.Children.Add(_hostInput);
+        _connectPanel.Children.Add(_portInput);
+        _connectPanel.Children.Add(_codeInput);
+        _connectPanel.Children.Add(_nameInput);
+
+        _privacyConsent = new CheckBox
+        {
+            Content = "Я понимаю, что мастер может читать общий чат и все личные переписки.",
+            IsChecked = false,
+            Foreground = Brush("#e5edf1"),
+            FontSize = 12,
+            MaxWidth = 520
+        };
+        _connectPanel.Children.Add(_privacyConsent);
+
+        var connectButton = Button("Подключиться", true);
+        connectButton.Click += async (_, _) => await ConnectAsync();
+        _connectPanel.Children.Add(connectButton);
+
+        _connectStatus = new TextBlock
+        {
+            Text = "Для подключения устройства должны находиться в одной локальной сети.",
+            Foreground = Brush("#a5b4bc"),
+            FontSize = 12,
+            TextWrapping = TextWrapping.Wrap
+        };
+        _connectPanel.Children.Add(_connectStatus);
+        content.Children.Add(_connectPanel);
+
+        _sessionPanel = new StackPanel { Spacing = 12, IsVisible = false };
+        var sessionHeader = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 10
+        };
+        var titleStack = new StackPanel { Spacing = 3 };
+        _sessionTitle = new TextBlock
+        {
+            Text = "Игровая сессия",
+            FontSize = 21,
+            FontWeight = FontWeight.Bold,
+            Foreground = Brush("#eef4f7")
+        };
+        _editPermission = new TextBlock
+        {
+            Text = "Права листа: —",
+            FontSize = 11.5,
+            Foreground = Brush("#94b5af")
+        };
+        titleStack.Children.Add(_sessionTitle);
+        titleStack.Children.Add(_editPermission);
+        sessionHeader.Children.Add(titleStack);
+        var disconnect = Button("Отключиться", false);
+        disconnect.Click += async (_, _) => await DisconnectAsync();
+        Grid.SetColumn(disconnect, 1);
+        sessionHeader.Children.Add(disconnect);
+        _sessionPanel.Children.Add(sessionHeader);
+
+        var shareCard = Card();
+        var shareStack = new StackPanel { Spacing = 6 };
+        shareStack.Children.Add(Label("ЧТО ПОКАЗЫВАЕТ МАСТЕР"));
+        _shareInfo = new TextBlock
+        {
+            Text = "Мастер пока ничего не показывает.",
+            FontSize = 14,
+            Foreground = Brush("#e5edf1"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        shareStack.Children.Add(_shareInfo);
+        shareCard.Child = shareStack;
+        _sessionPanel.Children.Add(shareCard);
+
+        var sessionBody = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,250"),
+            ColumnSpacing = 14,
+            RowDefinitions = new RowDefinitions("*")
+        };
+
+        var chatCard = Card();
+        var chatStack = new Grid { RowDefinitions = new RowDefinitions("Auto,*,Auto"), RowSpacing = 10 };
+        chatStack.Children.Add(Label("ЧАТ"));
+        _messages = new StackPanel { Spacing = 7 };
+        var messageScroll = new ScrollViewer
+        {
+            Content = _messages,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+        Grid.SetRow(messageScroll, 1);
+        chatStack.Children.Add(messageScroll);
+
+        var compose = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("150,*,Auto"),
+            ColumnSpacing = 7
+        };
+        _chatTarget = new ComboBox
+        {
+            ItemsSource = new[] { new ChatTarget("Общий чат", "general"), new ChatTarget("Мастеру лично", "gm") },
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        compose.Children.Add(_chatTarget);
+        _messageInput = new TextBox
+        {
+            Watermark = "Написать сообщение…",
+            Background = Brush("#14212a"),
+            Foreground = Brush("#eef4f7")
+        };
+        Grid.SetColumn(_messageInput, 1);
+        compose.Children.Add(_messageInput);
+        _sendButton = Button("Отправить", true);
+        _sendButton.Click += async (_, _) => await SendMessageAsync();
+        Grid.SetColumn(_sendButton, 2);
+        compose.Children.Add(_sendButton);
+        Grid.SetRow(compose, 2);
+        chatStack.Children.Add(compose);
+        chatCard.Child = chatStack;
+        sessionBody.Children.Add(chatCard);
+
+        var side = new StackPanel { Spacing = 10 };
+        var rosterCard = Card();
+        var rosterStack = new StackPanel { Spacing = 7 };
+        rosterStack.Children.Add(Label("УЧАСТНИКИ"));
+        _roster = new TextBlock
+        {
+            Text = "Загружаю список…",
+            FontSize = 12.5,
+            Foreground = Brush("#dce6eb"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        rosterStack.Children.Add(_roster);
+        rosterCard.Child = rosterStack;
+        side.Children.Add(rosterCard);
+
+        var privacyCard = Card();
+        privacyCard.Child = new TextBlock
+        {
+            Text = "Личные сообщения видят только их участники и мастер. Мастер может просматривать все переписки.",
+            FontSize = 11.5,
+            Foreground = Brush("#d5b17d"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        side.Children.Add(privacyCard);
+
+        Grid.SetColumn(side, 1);
+        sessionBody.Children.Add(side);
+        _sessionPanel.Children.Add(sessionBody);
+        content.Children.Add(_sessionPanel);
+
+        Content = root;
+        Closed += async (_, _) => await DisconnectAsync();
+    }
+
+    private async System.Threading.Tasks.Task ConnectAsync()
+    {
+        if (_privacyConsent.IsChecked != true)
+        {
+            _connectStatus.Text = "Подтверди, что понимаешь правила видимости личных сообщений.";
+            return;
+        }
+
+        if (!int.TryParse(_portInput.Text, out var port) || port < 1024 || port > 65535)
+        {
+            _connectStatus.Text = "Порт должен быть числом от 1024 до 65535.";
+            return;
+        }
+
+        var client = new LanSessionClient();
+        client.MessageReceived += OnServerMessage;
+        client.Disconnected += OnDisconnected;
+        _connectStatus.Text = "Подключаюсь…";
+        try
+        {
+            var welcome = await client.ConnectAsync(
+                _hostInput.Text ?? "",
+                port,
+                _codeInput.Text ?? "",
+                _nameInput.Text ?? "Игрок");
+
+            _client = client;
+            _sessionTitle.Text = string.IsNullOrWhiteSpace(welcome.DisplayName)
+                ? "Игровая сессия"
+                : welcome.DisplayName;
+            _editPermission.Text = EditModeText(welcome.EditMode);
+            UpdateRoster(welcome.Players ?? Array.Empty<ConnectedPlayerInfo>());
+            UpdateShare(welcome.Snapshot);
+            AddMessage("Система", welcome.PrivacyNotice ?? "Подключение выполнено.");
+            _connectPanel.IsVisible = false;
+            _sessionPanel.IsVisible = true;
+        }
+        catch (Exception ex)
+        {
+            client.MessageReceived -= OnServerMessage;
+            client.Disconnected -= OnDisconnected;
+            await client.DisposeAsync();
+            _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
+        }
+    }
+
+    private async System.Threading.Tasks.Task DisconnectAsync()
+    {
+        var client = _client;
+        _client = null;
+        if (client != null)
+        {
+            client.MessageReceived -= OnServerMessage;
+            client.Disconnected -= OnDisconnected;
+            await client.DisposeAsync();
+        }
+        _sessionPanel.IsVisible = false;
+        _connectPanel.IsVisible = true;
+        _connectStatus.Text = "Отключено от игровой сессии.";
+        _messages.Children.Clear();
+        _messageCount = 0;
+    }
+
+    private async System.Threading.Tasks.Task SendMessageAsync()
+    {
+        var client = _client;
+        if (client == null || !client.IsConnected) return;
+        var text = _messageInput.Text?.Trim() ?? "";
+        if (text.Length == 0) return;
+
+        try
+        {
+            var target = _chatTarget.SelectedItem as ChatTarget;
+            var targetId = target?.TargetId ?? "general";
+            if (targetId == "general")
+            {
+                await client.SendChatAsync(text, "general");
+            }
+            else
+            {
+                await client.SendChatAsync(text, "private", targetId);
+                if (targetId == "gm")
+                    AddMessage("Вы → Мастер", text);
+            }
+            _messageInput.Text = "";
+        }
+        catch (Exception ex)
+        {
+            AddMessage("Ошибка", ex.Message);
+        }
+    }
+
+    private void OnServerMessage(LanWireMessage message)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            switch (message.Type)
+            {
+                case "session.players":
+                    UpdateRoster(message.Players ?? Array.Empty<ConnectedPlayerInfo>());
+                    break;
+                case "session.snapshot":
+                    UpdateShare(message.Snapshot);
+                    break;
+                case "session.edit-mode":
+                    _editPermission.Text = EditModeText(message.EditMode);
+                    break;
+                case "chat.message":
+                    var sender = message.PlayerId == "gm"
+                        ? "Мастер"
+                        : (message.SenderName ?? "Игрок");
+                    var line = message.Channel == "private"
+                        ? (message.PlayerId == _client?.PlayerId
+                            ? "Вы → " + PlayerName(message.RecipientPlayerId) 
+                            : sender + " → вам")
+                        : sender;
+                    AddMessage(line, message.Text ?? "");
+                    break;
+                case "chat.sent":
+                    break;
+                case "error":
+                    AddMessage("Система", message.Error ?? "Ошибка сервера.");
+                    break;
+            }
+        });
+    }
+
+    private void OnDisconnected(string reason)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_client == null) return;
+            _connectStatus.Text = reason;
+            _sessionPanel.IsVisible = false;
+            _connectPanel.IsVisible = true;
+            _client = null;
+        });
+    }
+
+    private void UpdateRoster(IReadOnlyList<ConnectedPlayerInfo> players)
+    {
+        _players.Clear();
+        _players.AddRange(players);
+        _roster.Text = players.Count == 0
+            ? "Пока нет участников."
+            : string.Join(Environment.NewLine, players.Select((p, i) => (i + 1) + ". " + p.DisplayName));
+
+        var targets = new List<ChatTarget>
+        {
+            new("Общий чат", "general"),
+            new("Мастеру лично", "gm")
+        };
+        targets.AddRange(players
+            .Where(p => p.Id != _client?.PlayerId)
+            .Select(p => new ChatTarget(p.DisplayName + " · лично", p.Id)));
+        var selected = _chatTarget.SelectedItem as ChatTarget;
+        _chatTarget.ItemsSource = targets;
+        var index = selected == null ? 0 : targets.FindIndex(t => t.TargetId == selected.TargetId);
+        _chatTarget.SelectedIndex = index >= 0 ? index : 0;
+    }
+
+    private string PlayerName(string? playerId)
+        => _players.FirstOrDefault(p => p.Id == playerId)?.DisplayName ?? "игроку";
+
+    private void UpdateShare(PlayerSessionSnapshot? snapshot)
+    {
+        if (snapshot == null)
+        {
+            _shareInfo.Text = "Мастер пока ничего не показывает. Когда он включит трансляцию, она появится здесь.";
+            return;
+        }
+
+        var parts = new List<string>();
+        if (!string.IsNullOrWhiteSpace(snapshot.CurrentPresentation))
+            parts.Add(snapshot.CurrentPresentation);
+        if (!string.IsNullOrWhiteSpace(snapshot.CurrentMapImage))
+            parts.Add("Мастер передаёт игровую карту.");
+        if (!string.IsNullOrWhiteSpace(snapshot.CurrentSceneImage))
+            parts.Add("Мастер передаёт изображение сцены.");
+        _shareInfo.Text = parts.Count == 0
+            ? "Мастер пока ничего не показывает."
+            : string.Join(Environment.NewLine, parts);
+    }
+
+    private void AddMessage(string sender, string text)
+    {
+        var line = new StackPanel { Spacing = 2 };
+        line.Children.Add(new TextBlock
+        {
+            Text = sender,
+            FontSize = 10.5,
+            FontWeight = FontWeight.Bold,
+            Foreground = Brush("#78c8b5")
+        });
+        line.Children.Add(new TextBlock
+        {
+            Text = text,
+            FontSize = 12.5,
+            Foreground = Brush("#e4edf1"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        _messages.Children.Add(line);
+        _messageCount++;
+        while (_messageCount > 80 && _messages.Children.Count > 0)
+        {
+            _messages.Children.RemoveAt(0);
+            _messageCount--;
+        }
+    }
+
+    private static string EditModeText(CharacterEditMode? mode) => mode switch
+    {
+        CharacterEditMode.FullAccess => "Права листа: полный доступ",
+        CharacterEditMode.LimitedAccess => "Права листа: ограниченное редактирование",
+        CharacterEditMode.ViewOnly => "Права листа: только просмотр",
+        _ => "Права листа: —"
+    };
+
+    private static TextBox Field(string label, string hint)
+    {
+        var box = new TextBox
+        {
+            Watermark = label + " · " + hint,
+            Background = Brush("#1a2933"),
+            Foreground = Brush("#eef4f7"),
+            Padding = new Thickness(12, 9)
+        };
+        return box;
+    }
+
+    private static TextBlock Section(string text) => new()
+    {
+        Text = text,
+        FontSize = 10.5,
+        FontWeight = FontWeight.Bold,
+        LetterSpacing = 1,
+        Foreground = Brush("#81a9ad")
+    };
+
+    private static TextBlock Label(string text) => new()
+    {
+        Text = text,
+        FontSize = 10,
+        FontWeight = FontWeight.Bold,
+        LetterSpacing = 0.9,
+        Foreground = Brush("#82949e")
+    };
+
+    private static Border Card() => new()
+    {
+        Background = Brush("#1a2933"),
+        BorderBrush = Brush("#2b3c47"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(14)
+    };
+
+    private static Button Button(string text, bool primary) => new()
+    {
+        Content = text,
+        Padding = new Thickness(14, 8),
+        CornerRadius = new CornerRadius(8),
+        Background = Brush(primary ? "#248c7a" : "#263640"),
+        Foreground = Brush("#f0f5f6"),
+        BorderBrush = Brush(primary ? "#3aa995" : "#3b4e59"),
+        BorderThickness = new Thickness(1),
+        FontSize = 12.5,
+        FontWeight = primary ? FontWeight.Bold : FontWeight.Normal
+    };
+
+    private static SolidColorBrush Brush(string color) => new(Color.Parse(color));
+
+    private sealed class ChatTarget
+    {
+        public ChatTarget(string label, string targetId)
+        {
+            Label = label;
+            TargetId = targetId;
+        }
+        public string Label { get; }
+        public string TargetId { get; }
+        public override string ToString() => Label;
+    }
+}
