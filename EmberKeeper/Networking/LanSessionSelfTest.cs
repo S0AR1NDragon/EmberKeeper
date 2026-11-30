@@ -223,6 +223,24 @@ public static class LanSessionSelfTest
         };
         await alice.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"не должно сохраниться\"");
         await rejectedInViewOnly.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var clearedSheet = NewSource<LanWireMessage>();
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "character.snapshot" && message.Character == null)
+                clearedSheet.TrySetResult(message);
+        };
+        host.ClearCharacterAssignment(alice.PlayerId!);
+        await clearedSheet.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var updateAfterUnassign = NewSource<LanWireMessage>();
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "error" &&
+                message.Error?.Contains("не назначил", StringComparison.OrdinalIgnoreCase) == true)
+                updateAfterUnassign.TrySetResult(message);
+        };
+        await alice.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"после снятия назначения\"");
+        await updateAfterUnassign.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
     private static TaskCompletionSource<T> NewSource<T>()
