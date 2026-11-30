@@ -29,6 +29,10 @@ public sealed class PlayerMainWindow : Window
     private readonly ComboBox _chatTarget;
     private readonly TextBox _messageInput;
     private readonly Button _sendButton;
+    private readonly Grid _sessionBody;
+    private readonly Grid _compose;
+    private readonly StackPanel _side;
+    private bool _compactLayout;
     private readonly List<ConnectedPlayerInfo> _players = new();
     private LanSessionClient? _client;
     private int _messageCount;
@@ -162,7 +166,7 @@ public sealed class PlayerMainWindow : Window
         shareCard.Child = shareStack;
         _sessionPanel.Children.Add(shareCard);
 
-        var sessionBody = new Grid
+        _sessionBody = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("*,250"),
             ColumnSpacing = 14,
@@ -182,7 +186,7 @@ public sealed class PlayerMainWindow : Window
         Grid.SetRow(messageScroll, 1);
         chatStack.Children.Add(messageScroll);
 
-        var compose = new Grid
+        _compose = new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("150,*,Auto"),
             ColumnSpacing = 7
@@ -193,7 +197,7 @@ public sealed class PlayerMainWindow : Window
             SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch
         };
-        compose.Children.Add(_chatTarget);
+        _compose.Children.Add(_chatTarget);
         _messageInput = new TextBox
         {
             Watermark = "Написать сообщение…",
@@ -201,17 +205,17 @@ public sealed class PlayerMainWindow : Window
             Foreground = Brush("#eef4f7")
         };
         Grid.SetColumn(_messageInput, 1);
-        compose.Children.Add(_messageInput);
+        _compose.Children.Add(_messageInput);
         _sendButton = Button("Отправить", true);
         _sendButton.Click += async (_, _) => await SendMessageAsync();
         Grid.SetColumn(_sendButton, 2);
-        compose.Children.Add(_sendButton);
-        Grid.SetRow(compose, 2);
-        chatStack.Children.Add(compose);
+        _compose.Children.Add(_sendButton);
+        Grid.SetRow(_compose, 2);
+        chatStack.Children.Add(_compose);
         chatCard.Child = chatStack;
-        sessionBody.Children.Add(chatCard);
+        _sessionBody.Children.Add(chatCard);
 
-        var side = new StackPanel { Spacing = 10 };
+        _side = new StackPanel { Spacing = 10 };
         var rosterCard = Card();
         var rosterStack = new StackPanel { Spacing = 7 };
         rosterStack.Children.Add(Label("УЧАСТНИКИ"));
@@ -224,7 +228,7 @@ public sealed class PlayerMainWindow : Window
         };
         rosterStack.Children.Add(_roster);
         rosterCard.Child = rosterStack;
-        side.Children.Add(rosterCard);
+        _side.Children.Add(rosterCard);
 
         var privacyCard = Card();
         privacyCard.Child = new TextBlock
@@ -234,15 +238,70 @@ public sealed class PlayerMainWindow : Window
             Foreground = Brush("#d5b17d"),
             TextWrapping = TextWrapping.Wrap
         };
-        side.Children.Add(privacyCard);
+        _side.Children.Add(privacyCard);
 
-        Grid.SetColumn(side, 1);
-        sessionBody.Children.Add(side);
-        _sessionPanel.Children.Add(sessionBody);
+        Grid.SetColumn(_side, 1);
+        _sessionBody.Children.Add(_side);
+        _sessionPanel.Children.Add(_sessionBody);
         content.Children.Add(_sessionPanel);
 
         Content = root;
+        SizeChanged += (_, _) => ApplyResponsiveLayout();
+        ApplyResponsiveLayout();
         Closed += async (_, _) => await DisconnectAsync();
+    }
+
+    private void ApplyResponsiveLayout()
+    {
+        bool compact = Bounds.Width < 720;
+        if (_compactLayout == compact && _sessionBody.ColumnDefinitions.Count == (compact ? 1 : 2))
+            return;
+
+        _compactLayout = compact;
+        if (compact)
+        {
+            _sessionBody.ColumnDefinitions = new ColumnDefinitions("*");
+            _sessionBody.RowDefinitions = new RowDefinitions("*,Auto");
+            Grid.SetColumn(_side, 0);
+            Grid.SetRow(_side, 1);
+            _sessionBody.ColumnSpacing = 0;
+            _sessionBody.RowSpacing = 10;
+
+            _compose.ColumnDefinitions = new ColumnDefinitions("*");
+            _compose.RowDefinitions = new RowDefinitions("Auto,Auto,Auto");
+            _compose.ColumnSpacing = 0;
+            _compose.RowSpacing = 7;
+            Grid.SetColumn(_chatTarget, 0);
+            Grid.SetRow(_chatTarget, 0);
+            Grid.SetColumn(_messageInput, 0);
+            Grid.SetRow(_messageInput, 1);
+            Grid.SetColumn(_sendButton, 0);
+            Grid.SetRow(_sendButton, 2);
+            _sendButton.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _messageInput.MinHeight = 42;
+        }
+        else
+        {
+            _sessionBody.ColumnDefinitions = new ColumnDefinitions("*,250");
+            _sessionBody.RowDefinitions = new RowDefinitions("*");
+            Grid.SetColumn(_side, 1);
+            Grid.SetRow(_side, 0);
+            _sessionBody.ColumnSpacing = 14;
+            _sessionBody.RowSpacing = 0;
+
+            _compose.ColumnDefinitions = new ColumnDefinitions("150,*,Auto");
+            _compose.RowDefinitions = new RowDefinitions("*");
+            _compose.ColumnSpacing = 7;
+            _compose.RowSpacing = 0;
+            Grid.SetColumn(_chatTarget, 0);
+            Grid.SetRow(_chatTarget, 0);
+            Grid.SetColumn(_messageInput, 1);
+            Grid.SetRow(_messageInput, 0);
+            Grid.SetColumn(_sendButton, 2);
+            Grid.SetRow(_sendButton, 0);
+            _sendButton.HorizontalAlignment = HorizontalAlignment.Right;
+            _messageInput.MinHeight = 0;
+        }
     }
 
     private async System.Threading.Tasks.Task ConnectAsync()
@@ -376,12 +435,20 @@ public sealed class PlayerMainWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            if (_client == null) return;
+            var disconnected = _client;
+            if (disconnected == null) return;
             _connectStatus.Text = reason;
             _sessionPanel.IsVisible = false;
             _connectPanel.IsVisible = true;
             _client = null;
+            _ = DisposeDisconnectedClientAsync(disconnected);
         });
+    }
+
+    private static async System.Threading.Tasks.Task DisposeDisconnectedClientAsync(LanSessionClient client)
+    {
+        await System.Threading.Tasks.Task.Yield();
+        try { await client.DisposeAsync(); } catch { }
     }
 
     private void UpdateRoster(IReadOnlyList<ConnectedPlayerInfo> players)
