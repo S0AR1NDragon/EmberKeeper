@@ -44,6 +44,9 @@ class Program
             try
             {
                 EmberKeeper.Networking.LanSessionSelfTest.RunAsync().GetAwaiter().GetResult();
+                PlayerMapSnapshotFactorySelfTest.Run();
+                File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "lan-selftest.log"),
+                    "OK: LAN transport, chat, permissions and player-safe map projection");
                 Environment.ExitCode = 0;
             }
             catch (Exception ex)
