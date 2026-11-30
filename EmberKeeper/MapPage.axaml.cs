@@ -37,7 +37,9 @@ public partial class MapPage : UserControl
             {
                 try
                 {
-                    AddFromBestiary("Ааракокра аэромант", "4", "Элементаль");
+                    var testName = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ADDBEST_NAME") ?? "Ааракокра аэромант";
+                    var testEd = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ADDBEST_ED") ?? "2024";
+                    AddFromBestiary(testName, "4", "Элементаль", testEd);
                     var tok = _doc.Tokens.LastOrDefault();
                     System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "addbest.txt"),
                         $"token={tok?.Name} hp={tok?.Hp}/{tok?.MaxHp} ac={tok?.Ac} init={tok?.Init} notes={tok?.Notes?.Replace("\n", " | ")}");
@@ -1397,24 +1399,25 @@ public partial class MapPage : UserControl
     }
 
     /// <summary>Хиты/КД/инициатива монстра из статьи бестиария.</summary>
-    private static (int Hp, int Ac, int Init, string Extra) BestiaryStats(string name, string cr, string mtype)
+    private static (int Hp, int Ac, int Init, string Extra) BestiaryStats(string name, string cr, string mtype, string? edition = null)
     {
         int hp = 0, ac = 0, init = 0;
         string extra = "";
         try
         {
-            foreach (var ed in new[] { "2024", "2014" })
+            var editions = edition == "2014" ? new[] { "2014", "2024" } : new[] { "2024", "2014" };
+            foreach (var ed in editions)
             {
                 var entry = DataStore.Load(ed, "bestiary")
                     .FirstOrDefault(x => string.Equals(x.N, name, StringComparison.OrdinalIgnoreCase))
                     ?? DataStore.Load(ed, "bestiary")
                        .FirstOrDefault(x => x.N.StartsWith(name, StringComparison.OrdinalIgnoreCase));
                 if (entry == null) continue;
-                var h = entry.H ?? "";
-                var mAc = System.Text.RegularExpressions.Regex.Match(h, @"Класс Защиты\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                var mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*(\d+)\s*\(([^)]*)\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var h = (entry.H ?? "") + "\n" + string.Join("\n", entry.P ?? new System.Collections.Generic.List<string>());
+                var mAc = System.Text.RegularExpressions.Regex.Match(h, @"Класс (?:Защиты|Доспеха)\s*:?\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*:?\s*(\d+)\s*\(([^)]*)\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (!mHp.Success)
-                    mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*:?\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 var mInit = System.Text.RegularExpressions.Regex.Match(h, @"Инициатива\s*([+\-\u2212]?\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
                 if (mAc.Success && int.TryParse(mAc.Groups[1].Value, out var a)) ac = a;
                 if (mHp.Success && int.TryParse(mHp.Groups[1].Value, out var hpv)) hp = hpv;
@@ -1422,6 +1425,18 @@ public partial class MapPage : UserControl
                 {
                     var iv = mInit.Groups[1].Value.Replace('\u2212', '-');
                     if (int.TryParse(iv, out var ivv)) init = ivv;
+                }
+                else
+                {
+                    // 2014: инициативы нет, берём модификатор Ловкости
+                    var mAgi = System.Text.RegularExpressions.Regex.Match(h,
+                        @"Лов\s*\d+\s*\(\s*([+\-\u2212]?\d*)\s*\)",
+                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                    if (mAgi.Success)
+                    {
+                        var av = mAgi.Groups[1].Value.Replace('\u2212', '-').Trim();
+                        if (int.TryParse(av, out var avv)) init = avv;
+                    }
                 }
                 if (mHp.Success && mHp.Groups.Count > 2 && mHp.Groups[2].Success)
                     extra = "Хиты: " + mHp.Groups[1].Value + " (" + mHp.Groups[2].Value + ")";
@@ -1432,9 +1447,9 @@ public partial class MapPage : UserControl
         return (hp, ac, init, extra);
     }
 
-    public void AddFromBestiary(string name, string cr, string mtype)
+    public void AddFromBestiary(string name, string cr, string mtype, string? edition = null)
     {
-        var stats = BestiaryStats(name, cr, mtype);
+        var stats = BestiaryStats(name, cr, mtype, edition);
         var t = new Token
         {
             Name = name,

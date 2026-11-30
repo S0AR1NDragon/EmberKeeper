@@ -39,7 +39,7 @@ public partial class LibraryView : UserControl
     private string _tab = "main";
     private int? _sub;
 
-    public Action<string, string, string>? AddToMap;
+    public Action<string, string, string, string>? AddToMap;
     public Action<string?>? OpenCondition;
     public Action<string, string, int>? CreateHero;
 
@@ -398,7 +398,7 @@ public partial class LibraryView : UserControl
                 Content = "→ на карту", Classes = { "chip" }, Padding = new Thickness(12, 6), FontSize = 12,
             };
             var nn = x.N; var ccr = x.Cr; var mmt = x.Mt;
-            mapBtn.Click += (_, _) => AddToMap?.Invoke(nn, ccr, mmt);
+            mapBtn.Click += (_, _) => AddToMap?.Invoke(nn, ccr, mmt, _edition);
             topActions.Children.Add(mapBtn);
         }
         topActions.Children.Add(copyBtn);
@@ -466,7 +466,7 @@ public partial class LibraryView : UserControl
 
         // параметры таблицей
         var prms = x.P.Where(p => !p.StartsWith("Источник", StringComparison.OrdinalIgnoreCase)).ToList();
-        if (prms.Count > 0) DetailHost.Children.Add(ParamTable(prms));
+        if (_cat != 6 && prms.Count > 0) DetailHost.Children.Add(ParamTable(prms));
 
         if (_cat == 6)
         {
@@ -514,7 +514,7 @@ public partial class LibraryView : UserControl
                 HorizontalAlignment = HorizontalAlignment.Left,
             };
             var n = x.N; var cr = x.Cr; var mt = x.Mt;
-            btn.Click += (_, _) => AddToMap?.Invoke(n, cr, mt);
+            btn.Click += (_, _) => AddToMap?.Invoke(n, cr, mt, _edition);
             DetailHost.Children.Add(btn);
         }
     }
@@ -1091,7 +1091,9 @@ public partial class LibraryView : UserControl
     private void RenderMonster(LibEntry x)
     {
         var h = (x.H ?? "").Replace("\r\n", "\n");
+        var pLines = x.P ?? new List<string>();
         var lines = h.Split('\n');
+        var statText = h + "\n" + string.Join("\n", pLines);
 
         // подзаголовок: размер/тип/мировоззрение
         string subtitle = "";
@@ -1107,6 +1109,10 @@ public partial class LibraryView : UserControl
             { subtitle = t; break; }
         }
 
+        if (string.IsNullOrWhiteSpace(subtitle) && !string.IsNullOrWhiteSpace(x.S))
+            subtitle = x.S.Trim();
+        subtitle = System.Text.RegularExpressions.Regex.Replace(subtitle, @"\s*\?\s*", " — ").Trim();
+
         if (!string.IsNullOrWhiteSpace(subtitle))
             DetailHost.Children.Add(new TextBlock
             {
@@ -1116,12 +1122,12 @@ public partial class LibraryView : UserControl
             });
 
         // боевые характеристики карточками
-        string ac = Rx(h, @"Класс Защиты\s*(\d+)");
-        string init = StatValue(h, @"Инициатива\s*([+\-−]?\d+)\s*(\([^)]*\))");
-        string hp = StatValue(h, @"Хиты\s*(\d+)\s*(\([^)]*\))");
-        string speed = Rx(h, @"Скорость\s*([^\n•]+)");
-        if (string.IsNullOrWhiteSpace(hp)) hp = Rx(h, @"Хиты\s*(\d+)");
-        if (string.IsNullOrWhiteSpace(init)) init = Rx(h, @"Инициатива\s*([+\-−]?\d+)");
+        string ac = Rx(statText, @"Класс (?:Защиты|Доспеха)\s*:?\s*(\d+)");
+        string init = StatValue(statText, @"Инициатива\s*([+\-−]?\d+)\s*(\([^)]*\))");
+        string hp = StatValue(statText, @"Хиты\s*:?\s*(\d+)\s*(\([^)]*\))");
+        string speed = Rx(statText, @"Скорость\s*:?\s*([^\n•]+)");
+        if (string.IsNullOrWhiteSpace(hp)) hp = Rx(statText, @"Хиты\s*:?\s*(\d+)");
+        if (string.IsNullOrWhiteSpace(init)) init = Rx(statText, @"Инициатива\s*([+\-−]?\d+)");
 
         var chips = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
         void Chip(string label, string value)
@@ -1145,9 +1151,13 @@ public partial class LibraryView : UserControl
         DetailHost.Children.Add(chips);
 
         // характеристики: СИЛ..ХАР (оценка / модификатор / спасбросок)
-        var abil = System.Text.RegularExpressions.Regex.Matches(h,
+        var abil = System.Text.RegularExpressions.Regex.Matches(statText,
             @"(СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР)\s*(\d+)\s*([+\-−]?\d+)\s*([+\-−]?\d+)",
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        var abil14 = System.Text.RegularExpressions.Regex.Match(statText,
+            @"Сил\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)\s*Лов\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)\s*Тел\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)\s*" +
+            @"Инт\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)\s*Мдр\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)\s*Хар\s*(\d+)\s*\(\s*([+\-−]?\d*)\s*\)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
         if (abil.Count >= 6)
         {
             var grid = new Grid
@@ -1162,6 +1172,30 @@ public partial class LibraryView : UserControl
                 cell.Children.Add(new TextBlock { Text = m.Groups[1].Value.ToUpperInvariant(), FontSize = 10.5, LetterSpacing = 0.8, Foreground = Pal.B("#8d7a66"), HorizontalAlignment = HorizontalAlignment.Center });
                 cell.Children.Add(new TextBlock { Text = m.Groups[2].Value, FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Pal.B("#f6e7cf"), HorizontalAlignment = HorizontalAlignment.Center });
                 cell.Children.Add(new TextBlock { Text = m.Groups[3].Value + " / " + m.Groups[4].Value, FontSize = 11, Foreground = Pal.B("#9c8b78"), HorizontalAlignment = HorizontalAlignment.Center });
+                var b = new Border
+                {
+                    Background = Pal.B("#1c1714"), BorderBrush = Pal.B("#2a211a"), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 8), Margin = new Thickness(4),
+                    Child = cell,
+                };
+                Grid.SetColumn(b, i);
+                grid.Children.Add(b);
+            }
+            DetailHost.Children.Add(grid);
+        }
+        else if (abil14.Success)
+        {
+            string[] labels = { "СИЛ", "ЛОВ", "ТЕЛ", "ИНТ", "МДР", "ХАР" };
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*"), Margin = new Thickness(0, 2, 0, 10) };
+            for (int i = 0; i < 6; i++)
+            {
+                var score = abil14.Groups[1 + i * 2].Value;
+                var mod = abil14.Groups[2 + i * 2].Value;
+                if (string.IsNullOrWhiteSpace(mod)) mod = "+0";
+                var cell = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+                cell.Children.Add(new TextBlock { Text = labels[i], FontSize = 10.5, LetterSpacing = 0.8, Foreground = Pal.B("#8d7a66"), HorizontalAlignment = HorizontalAlignment.Center });
+                cell.Children.Add(new TextBlock { Text = score, FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Pal.B("#f6e7cf"), HorizontalAlignment = HorizontalAlignment.Center });
+                cell.Children.Add(new TextBlock { Text = mod, FontSize = 11, Foreground = Pal.B("#9c8b78"), HorizontalAlignment = HorizontalAlignment.Center });
                 var b = new Border
                 {
                     Background = Pal.B("#1c1714"), BorderBrush = Pal.B("#2a211a"), BorderThickness = new Thickness(1),
@@ -1191,6 +1225,24 @@ public partial class LibraryView : UserControl
                     break;
                 }
             }
+        }
+        foreach (var line in pLines)
+        {
+            var t = (line ?? "").Trim();
+            if (t.Length == 0) continue;
+            if (t.StartsWith("Класс ", StringComparison.OrdinalIgnoreCase)) continue;
+            if (t.StartsWith("Хиты", StringComparison.OrdinalIgnoreCase)) continue;
+            if (t.StartsWith("Скорость", StringComparison.OrdinalIgnoreCase)) continue;
+            if (t.StartsWith("+", StringComparison.Ordinal) || t.StartsWith("-", StringComparison.Ordinal)) continue; // мод. характеристики
+            if (t.Contains(":") && (t.StartsWith("Спасброски", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Навыки", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Чувства", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Языки", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Сопротивл", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Уязвим", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Иммунитет", StringComparison.OrdinalIgnoreCase)
+                || t.StartsWith("Сокровища", StringComparison.OrdinalIgnoreCase)))
+                info.Add(t);
         }
         if (info.Count > 0) DetailHost.Children.Add(ParamTable(info));
 
