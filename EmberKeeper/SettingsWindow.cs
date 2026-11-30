@@ -147,7 +147,7 @@ public sealed class SettingsWindow : Window
 
         content.Children.Add(PillGroup("Оформление", new[]
         {
-            ("classic", "Классика"), ("a", "Аврора"), ("b", "Угли"), ("c", "Стекло"),
+            ("minimal", "Минимализм"), ("classic", "Классика"), ("a", "Аврора"), ("b", "Угли"), ("c", "Стекло"),
         }, () => Design.Variant, v => ApplyInterface(v, Design.Layout, Fonts.Current)));
 
         content.Children.Add(PillGroup("Шрифт", new[]
