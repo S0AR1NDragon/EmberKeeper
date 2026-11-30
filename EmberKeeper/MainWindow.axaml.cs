@@ -453,6 +453,7 @@ public partial class MainWindow : Window
         {
             MapSnapshotProvider = () => _map.CurrentPlayerSnapshot
         };
+        window.CharacterChanged += _heroes.ReloadFromStore;
         _lanWindow = window;
         window.Closed += (_, _) =>
         {
