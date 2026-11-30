@@ -638,8 +638,12 @@ public sealed class PlayerMainWindow : Window
 
             var appearance = (_characterAppearance.Text ?? "").Split('|', 3);
             var backstory = (_characterBackstory.Text ?? "").Split('\n', 3);
-            var abilities = ParseNumberList(_characterAbilities.Text, 6, 1, 30, "Характеристики");
-            var hitPoints = ParseNumberList(_characterHitPoints.Text, 3, 0, 9999, "Хиты");
+            var abilities = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.AbilityScores)
+                ? ParseNumberList(_characterAbilities.Text, 6, 1, 30, "Характеристики")
+                : Array.Empty<int>();
+            var hitPoints = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.HitPoints)
+                ? ParseNumberList(_characterHitPoints.Text, 3, 0, 9999, "Хиты")
+                : Array.Empty<int>();
 
             await Send(CharacterField.Name, _characterName.Text ?? "");
             await Send(CharacterField.Appearance, JsonSerializer.Serialize(new
