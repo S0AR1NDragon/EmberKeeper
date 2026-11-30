@@ -20,6 +20,7 @@ public sealed class LanSessionWindow : Window
     private readonly TextBlock _chatLog;
     private readonly ComboBox _chatTarget;
     private readonly TextBox _chatInput;
+    private readonly TextBox _shareText;
     private readonly ComboBox _editMode;
     private readonly Button _startButton;
     private readonly Button _stopButton;
@@ -137,6 +138,31 @@ public sealed class LanSessionWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         body.Children.Add(_players);
+
+        body.Children.Add(Section("ЧТО ВИДЯТ ИГРОКИ"));
+        _shareText = new TextBox
+        {
+            Watermark = "Текст, который появится у всех игроков…",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            MinHeight = 88,
+            Background = Pal.B("#1a2630"),
+            Foreground = Pal.B("#edf3f5")
+        };
+        body.Children.Add(_shareText);
+
+        var shareActions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8
+        };
+        var publishText = MakeButton("Показать текст", true);
+        publishText.Click += (_, _) => PublishText();
+        shareActions.Children.Add(publishText);
+        var clearShare = MakeButton("Очистить экран", false);
+        clearShare.Click += (_, _) => ClearPublishedContent();
+        shareActions.Children.Add(clearShare);
+        body.Children.Add(shareActions);
 
         body.Children.Add(Section("ПРАВА ИГРОКОВ"));
         _editMode = new ComboBox
@@ -288,6 +314,51 @@ public sealed class LanSessionWindow : Window
         _status.Text = "Хост остановлен";
         _startButton.IsEnabled = true;
         _stopButton.IsEnabled = false;
+    }
+
+    private void PublishText()
+    {
+        var host = _host;
+        if (host == null)
+        {
+            _status.Text = "Сначала запусти LAN-хост.";
+            return;
+        }
+
+        var text = _shareText.Text?.Trim() ?? "";
+        if (text.Length == 0)
+        {
+            _status.Text = "Введи текст для публикации игрокам.";
+            return;
+        }
+
+        host.PublishSnapshot(new PlayerSessionSnapshot
+        {
+            SessionId = host.SessionId,
+            DisplayName = CampaignManager.ActiveName,
+            ConnectedPlayers = Array.Empty<string>(),
+            CurrentPresentation = "Сообщение мастера",
+            CurrentText = text
+        });
+        _status.Text = "Текст опубликован для " + host.ConnectedPlayers.Count + " игроков.";
+    }
+
+    private void ClearPublishedContent()
+    {
+        var host = _host;
+        if (host == null)
+        {
+            _status.Text = "Сначала запусти LAN-хост.";
+            return;
+        }
+
+        host.PublishSnapshot(new PlayerSessionSnapshot
+        {
+            SessionId = host.SessionId,
+            DisplayName = CampaignManager.ActiveName,
+            ConnectedPlayers = Array.Empty<string>()
+        });
+        _status.Text = "Экран игроков очищен.";
     }
 
     private void OnPlayersChanged(IReadOnlyList<ConnectedPlayerInfo> players)
