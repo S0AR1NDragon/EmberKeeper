@@ -66,6 +66,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private const int MaxPendingConnections = 24;
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
+    private readonly ConcurrentDictionary<string, string> _characterAssignments = new();
     private readonly ConcurrentDictionary<string, Task> _connectionTasks = new();
     private readonly SemaphoreSlim _connectionGate = new(MaxPendingConnections, MaxPendingConnections);
     private readonly SemaphoreSlim _playerSlots = new(MaxPlayers, MaxPlayers);
@@ -160,6 +161,7 @@ public sealed class LanSessionHost : IAsyncDisposable
 
         foreach (var peer in _peers.Values)
             peer.Close();
+        _characterAssignments.Clear();
 
         if (_acceptTask != null)
         {
@@ -188,6 +190,28 @@ public sealed class LanSessionHost : IAsyncDisposable
 
         _editMode = mode;
         Broadcast(new LanWireMessage { Type = "session.edit-mode", EditMode = mode });
+    }
+
+    /// <summary>
+    /// Назначает лист конкретному подключённому игроку. Клиент не может выбрать
+    /// произвольный CharacterId: сервер принимает изменения только назначенного листа.
+    /// </summary>
+    public void AssignCharacterToPlayer(string playerId, string characterId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new ArgumentException("Не указан игрок.", nameof(playerId));
+        if (string.IsNullOrWhiteSpace(characterId))
+            throw new ArgumentException("Не указан персонаж.", nameof(characterId));
+        if (!_peers.ContainsKey(playerId))
+            throw new InvalidOperationException("Игрок уже отключился.");
+
+        _characterAssignments[playerId] = characterId;
+    }
+
+    public void ClearCharacterAssignment(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId)) return;
+        _characterAssignments.TryRemove(playerId, out _);
     }
 
     /// <summary>
@@ -357,6 +381,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             if (registered && playerId != null)
             {
                 _peers.TryRemove(playerId, out _);
+                _characterAssignments.TryRemove(playerId, out _);
                 peer?.Dispose();
                 _playerSlots.Release();
                 NotifyPlayersChanged();
@@ -433,6 +458,17 @@ public sealed class LanSessionHost : IAsyncDisposable
                     !Enum.IsDefined(field))
                 {
                     await peer.SendAsync(new LanWireMessage { Type = "error", Error = "Некорректное изменение листа." }, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                if (!_characterAssignments.TryGetValue(peer.Id, out var assignedCharacterId) ||
+                    !string.Equals(assignedCharacterId, message.CharacterId, StringComparison.Ordinal))
+                {
+                    await peer.SendAsync(new LanWireMessage
+                    {
+                        Type = "error",
+                        Error = "Мастер ещё не назначил тебе этот лист персонажа."
+                    }, cancellationToken).ConfigureAwait(false);
                     return;
                 }
 
