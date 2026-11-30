@@ -42,13 +42,20 @@ public sealed class PlayerMainWindow : Window
     private readonly TextBox _characterArmorClass;
     private readonly TextBox _characterHitPoints;
     private readonly TextBox _characterSpeed;
+    private readonly TextBox _characterInitiative;
+    private readonly TextBox _characterDarkvision;
+    private readonly TextBox _characterPassivePerception;
+    private readonly TextBox _characterHitDice;
+    private readonly TextBox _characterSpellcasting;
     private readonly TextBox _characterAbilities;
     private readonly TextBox _characterSaves;
     private readonly TextBox _characterSkills;
     private readonly TextBox _characterEquipment;
     private readonly TextBox _characterCurrency;
+    private readonly TextBox _characterAttacks;
     private readonly TextBox _characterSpells;
     private readonly TextBox _characterFeatures;
+    private readonly TextBox _characterFeats;
     private readonly TextBox _characterTraits;
     private readonly TextBox _characterNotes;
     private readonly TextBlock _characterStatus;
@@ -285,12 +292,20 @@ public sealed class PlayerMainWindow : Window
         _characterArmorClass = Field("Класс брони", "10");
         _characterHitPoints = Field("Хиты: текущие / максимум / временные", "12, 12, 0");
         _characterSpeed = Field("Скорость", "30");
+        _characterInitiative = Field("Инициатива", "0");
+        _characterDarkvision = Field("Тёмное зрение", "0");
+        _characterPassivePerception = Field("Пассивное восприятие", "10");
+        _characterHitDice = Field("Кости хитов: кость, текущие, всего", "d8, 1, 1");
+        _characterSpellcasting = Field("Магия: СлЗ, бонус атаки, 9 ячеек", "13, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0");
         _characterAbilities = Field("СИЛ, ЛОВ, ТЕЛ, ИНТ, МДР, ХАР", "10, 10, 10, 10, 10, 10");
         _characterSaves = Field("Спасброски (через запятую)", "str,dex");
         _characterSkills = MultiField("Навыки (через запятую)", 48);
         characterStack.Children.Add(Row(_characterLevel, _characterArmorClass));
         characterStack.Children.Add(_characterHitPoints);
-        characterStack.Children.Add(_characterSpeed);
+        characterStack.Children.Add(Row(_characterSpeed, _characterInitiative));
+        characterStack.Children.Add(Row(_characterDarkvision, _characterPassivePerception));
+        characterStack.Children.Add(_characterHitDice);
+        characterStack.Children.Add(_characterSpellcasting);
         characterStack.Children.Add(_characterAbilities);
         characterStack.Children.Add(_characterSaves);
         characterStack.Children.Add(_characterSkills);
@@ -298,10 +313,14 @@ public sealed class PlayerMainWindow : Window
         characterStack.Children.Add(_characterEquipment);
         _characterCurrency = Field("Деньги", "медь / серебро / золото");
         characterStack.Children.Add(_characterCurrency);
+        _characterAttacks = MultiField("Атаки", 66);
+        characterStack.Children.Add(_characterAttacks);
         _characterSpells = MultiField("Заклинания", 66);
         characterStack.Children.Add(_characterSpells);
         _characterFeatures = MultiField("Умения и особенности", 66);
         characterStack.Children.Add(_characterFeatures);
+        _characterFeats = MultiField("Черты и таланты", 66);
+        characterStack.Children.Add(_characterFeats);
         _characterTraits = MultiField("Черты характера", 58);
         characterStack.Children.Add(_characterTraits);
         _characterNotes = MultiField("Личные заметки", 82);
@@ -638,12 +657,22 @@ public sealed class PlayerMainWindow : Window
 
             var appearance = (_characterAppearance.Text ?? "").Split('|', 3);
             var backstory = (_characterBackstory.Text ?? "").Split('\n', 3);
-            var abilities = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.AbilityScores)
+            var abilities = CanEdit(mode, CharacterField.AbilityScores)
                 ? ParseNumberList(_characterAbilities.Text, 6, 1, 30, "Характеристики")
                 : Array.Empty<int>();
-            var hitPoints = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.HitPoints)
+            var hitPoints = CanEdit(mode, CharacterField.HitPoints)
                 ? ParseNumberList(_characterHitPoints.Text, 3, 0, 9999, "Хиты")
                 : Array.Empty<int>();
+            var hitDiceParts = (_characterHitDice.Text ?? "").Split(',', 3);
+            var hitDiceCounts = CanEdit(mode, CharacterField.HitDice)
+                ? ParseNumberList(string.Join(",", hitDiceParts.Skip(1)), 2, 0, 99, "Кости хитов")
+                : Array.Empty<int>();
+            var spellcasting = CanEdit(mode, CharacterField.Spellcasting)
+                ? ParseNumberList(_characterSpellcasting.Text, 11, -20, 50, "Магия")
+                : Array.Empty<int>();
+            if (spellcasting.Length == 11 &&
+                (spellcasting[0] < 0 || spellcasting.Skip(2).Any(v => v < 0 || v > 20)))
+                throw new InvalidOperationException("СлЗ должна быть от 0 до 50, ячейки — от 0 до 20.");
 
             await Send(CharacterField.Name, _characterName.Text ?? "");
             await Send(CharacterField.Appearance, JsonSerializer.Serialize(new
@@ -676,9 +705,28 @@ public sealed class PlayerMainWindow : Window
                 }));
             await Send(CharacterField.Level, _characterLevel.Text ?? "");
             await Send(CharacterField.Speed, _characterSpeed.Text ?? "");
+            await Send(CharacterField.Initiative, _characterInitiative.Text ?? "");
+            await Send(CharacterField.Darkvision, _characterDarkvision.Text ?? "");
+            await Send(CharacterField.PassivePerception, _characterPassivePerception.Text ?? "");
+            await Send(CharacterField.HitDice, JsonSerializer.Serialize(new
+            {
+                die = hitDiceParts.ElementAtOrDefault(0)?.Trim() ?? "",
+                current = hitDiceCounts.ElementAtOrDefault(0),
+                maximum = hitDiceCounts.ElementAtOrDefault(1)
+            }));
+            await Send(CharacterField.Spellcasting, spellcasting.Length == 11
+                ? JsonSerializer.Serialize(new
+                {
+                    dc = spellcasting[0],
+                    attack = spellcasting[1],
+                    slots = spellcasting.Skip(2).ToArray()
+                })
+                : "");
             await Send(CharacterField.Inventory, _characterEquipment.Text ?? "");
             await Send(CharacterField.Currency, _characterCurrency.Text ?? "");
+            await Send(CharacterField.Attacks, _characterAttacks.Text ?? "");
             await Send(CharacterField.Features, _characterFeatures.Text ?? "");
+            await Send(CharacterField.Feats, _characterFeats.Text ?? "");
             await Send(CharacterField.Spells, _characterSpells.Text ?? "");
             await Send(CharacterField.Notes, _characterNotes.Text ?? "");
 
