@@ -1,0 +1,33 @@
+name: EmberKeeper .NET build
+
+on:
+  push:
+    branches:
+      - redesign/next-generation
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build DM application
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore EmberKeeper/EmberKeeper.csproj
+
+      - name: Build
+        run: dotnet build EmberKeeper/EmberKeeper.csproj --configuration Release --no-restore
