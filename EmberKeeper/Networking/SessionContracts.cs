@@ -132,8 +132,24 @@ public sealed record PlayerVisibleCharacter
 {
     public required string Id { get; init; }
     public required string Name { get; init; }
+    public string Race { get; init; } = "";
+    public string Class { get; init; } = "";
+    public string Subclass { get; init; } = "";
+    public string Background { get; init; } = "";
+    public string Level { get; init; } = "1";
+    public int ArmorClass { get; init; }
     public int? CurrentHitPoints { get; init; }
     public int? MaximumHitPoints { get; init; }
+    public int TemporaryHitPoints { get; init; }
+    public int Speed { get; init; }
+    public int Strength { get; init; } = 10;
+    public int Dexterity { get; init; } = 10;
+    public int Constitution { get; init; } = 10;
+    public int Intelligence { get; init; } = 10;
+    public int Wisdom { get; init; } = 10;
+    public int Charisma { get; init; } = 10;
+    public string Equipment { get; init; } = "";
+    public string Notes { get; init; } = "";
     public IReadOnlyList<string> PublicConditions { get; init; } = Array.Empty<string>();
 }
 
