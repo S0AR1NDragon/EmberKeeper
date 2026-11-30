@@ -82,6 +82,14 @@ public partial class App : Application
                 }, TimeSpan.FromMilliseconds(700));
             }
 
+            if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_UPDATE_DL") == "1")
+            {
+                Avalonia.Threading.DispatcherTimer.RunOnce(() =>
+                {
+                    try { new UpdateWindow().Show(); } catch { }
+                }, TimeSpan.FromMilliseconds(700));
+            }
+
             if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ENCDLG") == "1")
             {
                 Avalonia.Threading.DispatcherTimer.RunOnce(() =>

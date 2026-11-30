@@ -19,7 +19,10 @@ public sealed class UpdateInfo
 /// <summary>Обновления через GitHub Releases: проверка, загрузка установщика, запуск.</summary>
 public static class Updater
 {
-    public static string Version { get; } = AppInfo.Version;
+    public static string Version { get; } =
+        Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_VERSION") is { Length: > 0 } testVersion
+            ? testVersion
+            : AppInfo.Version;
 
     private sealed class Config
     {
@@ -31,7 +34,8 @@ public static class Updater
 
     private static HttpClient CreateHttp()
     {
-        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+        // обновления весят ~90 МБ: короткий таймаут рвал загрузку на медленном канале
+        var http = new HttpClient { Timeout = TimeSpan.FromMinutes(20) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("EmberKeeper-Updater/1.0");
         http.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return http;
@@ -72,6 +76,12 @@ public static class Updater
     {
         get
         {
+            var testDir = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_DOWNLOAD_DIR");
+            if (!string.IsNullOrWhiteSpace(testDir))
+            {
+                try { Directory.CreateDirectory(testDir); } catch { }
+                return testDir;
+            }
             var dir = Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "EmberKeeper", "updates");
@@ -83,6 +93,9 @@ public static class Updater
     /// <summary>Проверяет последний релиз. Возвращает null, если версия актуальна.</summary>
     public static async Task<(UpdateInfo? Info, string Error)> CheckAsync(CancellationToken ct = default)
     {
+        using var checkCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        checkCts.CancelAfter(TimeSpan.FromSeconds(25));
+        ct = checkCts.Token;
         var (repo, assetFilter) = Channel;
         if (string.IsNullOrWhiteSpace(repo))
             return (null, "Канал обновлений не настроен.\n\nСоздайте рядом с программой файл update.json:\n" +
@@ -152,40 +165,90 @@ public static class Updater
     public static async Task<(string? Path, string Error)> DownloadAsync(
         UpdateInfo info, IProgress<double>? progress, CancellationToken ct = default)
     {
-        try
+        var target = Path.Combine(DownloadDir, info.AssetName);
+        var part = target + ".part";
+        Exception? last = null;
+
+        for (int attempt = 1; attempt <= 5; attempt++)
         {
-            var target = Path.Combine(DownloadDir, info.AssetName);
-            using var resp = await Http.GetAsync(info.Url, HttpCompletionOption.ResponseHeadersRead, ct);
-            if (!resp.IsSuccessStatusCode) return (null, "Не удалось скачать файл: " + (int)resp.StatusCode);
-
-            var total = resp.Content.Headers.ContentLength ?? info.Size;
-            if (info.Size > 0 && total > 0 && total != info.Size)
-                return (null, "Размер загрузки не совпадает: " + total + " вместо " + info.Size + ".");
-            await using var src = await resp.Content.ReadAsStreamAsync(ct);
-            await using var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-
-            var buffer = new byte[81920];
-            long read = 0;
-            int n;
-            while ((n = await src.ReadAsync(buffer, ct)) > 0)
+            try
             {
-                await dst.WriteAsync(buffer.AsMemory(0, n), ct);
-                read += n;
-                if (total > 0) progress?.Report((double)read / total);
-            }
+                try
+                {
+                    if (File.Exists(part) && info.Size > 0 && new FileInfo(part).Length > info.Size)
+                        File.Delete(part);
+                }
+                catch { }
 
-            var fi = new FileInfo(target);
-            if (fi.Length < 1024) return (null, "Скачанный файл слишком мал — вероятно, ошибка GitHub.");
-            if (info.AssetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            {
-                using var chk = File.OpenRead(target);
-                if (chk.ReadByte() != 0x4D || chk.ReadByte() != 0x5A)
-                    return (null, "Скачанный файл не является исполняемым (.exe повреждён).");
+                long already = 0;
+                try { if (File.Exists(part)) already = new FileInfo(part).Length; } catch { }
+
+                if (info.Size > 0 && already >= info.Size)
+                {
+                    ValidateAndMove(part, target, info);
+                    Log("download ok (resume complete): " + target + " (" + new FileInfo(target).Length + " байт)");
+                    return (target, "");
+                }
+
+                using var req = new HttpRequestMessage(HttpMethod.Get, info.Url);
+                if (already > 0) req.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(already, null);
+                using var resp = await Http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                if (!resp.IsSuccessStatusCode && resp.StatusCode != System.Net.HttpStatusCode.PartialContent)
+                    throw new InvalidOperationException("HTTP " + (int)resp.StatusCode);
+
+                bool resumed = resp.StatusCode == System.Net.HttpStatusCode.PartialContent && already > 0;
+                var total = resumed ? (resp.Content.Headers.ContentRange?.Length ?? (already + (resp.Content.Headers.ContentLength ?? 0)))
+                                    : (resp.Content.Headers.ContentLength ?? info.Size);
+                {
+                    await using var src = await resp.Content.ReadAsStreamAsync(ct);
+                    await using var dst = new FileStream(part, resumed ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.None);
+                    if (!resumed) already = 0;
+
+                    var buffer = new byte[81920];
+                    long read = already;
+                    int n;
+                    while ((n = await src.ReadAsync(buffer, ct)) > 0)
+                    {
+                        await dst.WriteAsync(buffer.AsMemory(0, n), ct);
+                        read += n;
+                        if (total > 0) progress?.Report(Math.Min(1.0, (double)read / total));
+                    }
+                }
+
+                ValidateAndMove(part, target, info);
+                Log("download ok: " + target + " (" + new FileInfo(target).Length + " байт)");
+                return (target, "");
             }
-            return (target, "");
+            catch (OperationCanceledException)
+            {
+                return (null, "Загрузка отменена.");
+            }
+            catch (Exception ex)
+            {
+                last = ex;
+                Log("download attempt " + attempt + " failed: " + ex.Message);
+                if (attempt < 5) await Task.Delay(1500 * attempt, CancellationToken.None);
+            }
         }
-        catch (OperationCanceledException) { return (null, "Загрузка отменена."); }
-        catch (Exception ex) { return (null, "Ошибка загрузки: " + ex.Message); }
+
+        return (null, "Не удалось скачать обновление за 5 попыток: " + (last?.Message ?? "неизвестная ошибка") +
+                      "\nСкачайте установщик вручную: https://github.com/S0AR1NDragon/EmberKeeper/releases/latest");
+    }
+
+    private static void ValidateAndMove(string part, string target, UpdateInfo info)
+    {
+        var fi = new FileInfo(part);
+        if (fi.Length < 1024) throw new InvalidOperationException("файл слишком мал (" + fi.Length + " байт)");
+        if (info.Size > 0 && fi.Length != info.Size)
+            throw new InvalidOperationException("размер " + fi.Length + " вместо " + info.Size);
+        if (info.AssetName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+        {
+            using var chk = File.OpenRead(part);
+            if (chk.ReadByte() != 0x4D || chk.ReadByte() != 0x5A)
+                throw new InvalidOperationException("скачанный файл не является .exe");
+        }
+        if (File.Exists(target)) File.Delete(target);
+        File.Move(part, target);
     }
 
     /// <summary>Запускает установщик в тихом режиме с перезапуском программы.</summary>
@@ -292,5 +355,5 @@ public static class AppInfo
     public static string Version { get; } =
         typeof(AppInfo).Assembly.GetName().Version is { } v
             ? $"{v.Major}.{v.Minor}.{v.Build}"
-            : "1.0.4";
+            : "1.0.5";
 }

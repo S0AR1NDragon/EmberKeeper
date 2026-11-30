@@ -117,6 +117,33 @@ public sealed class UpdateWindow : Window
             Content = root,
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled,
         };
+
+        if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_UPDATE_DL") == "1")
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            {
+                try
+                {
+                    await CheckAsync();
+                    if (_update == null)
+                    {
+                        System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "update-test.txt"),
+                            "нет обновления; статус: " + _status.Text);
+                        return;
+                    }
+                    var progress = new Progress<double>(p => { _progress.Value = p; });
+                    var (path, error) = await Updater.DownloadAsync(_update, progress);
+                    var msg = path == null
+                        ? "ОШИБКА: " + error
+                        : "OK: " + path + " (" + new System.IO.FileInfo(path).Length + " байт)";
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "update-test.txt"), msg);
+                }
+                catch (Exception ex)
+                {
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "update-test.txt"), "исключение: " + ex);
+                }
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     private ScrollViewer _notesScroll = null!;
@@ -170,9 +197,11 @@ public sealed class UpdateWindow : Window
         var (path, error) = await Updater.DownloadAsync(_update, progress);
         if (path == null)
         {
+            Updater.Log("download error: " + error);
             _status.Text = error;
             _progress.IsVisible = false;
             _installBtn.IsVisible = true;
+            _status.Text = "Не удалось скачать обновление. " + error + "\nСкачайте установщик с GitHub вручную.";
             return;
         }
 
