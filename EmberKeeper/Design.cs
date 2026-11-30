@@ -14,7 +14,7 @@ public static class Design
     public static string Variant { get; private set; } =
         (Environment.GetEnvironmentVariable("EMBERKEEPER_DESIGN") ?? Settings.LoadDesign()).Trim().ToLowerInvariant();
 
-    public static bool Modern => Variant is "a" or "b" or "c";
+    public static bool Modern => Variant is "a" or "b" or "c" or "minimal";
 
     /// <summary>Раскладка: classic / top (меню сверху) / rail (узкая колонка иконок).</summary>
     public static string Layout { get; private set; } =
@@ -24,13 +24,13 @@ public static class Design
 
     public static void Set(string design, string layout)
     {
-        if (design is "a" or "b" or "c" or "classic") Variant = design;
+        if (design is "a" or "b" or "c" or "minimal" or "classic") Variant = design;
         if (layout is "classic" or "top" or "rail") Layout = layout;
         Settings.SaveInterface(Variant, Layout, Fonts.Current);
         ApplyResources();
     }
 
-    public static double Radius => Variant switch { "a" => 16, "b" => 14, "c" => 18, _ => 12 };
+    public static double Radius => Variant switch { "a" => 16, "b" => 14, "c" => 18, "minimal" => 10, _ => 12 };
 
     private static Color A(string hex, byte alpha) => Color.FromArgb(alpha, Pal.C(hex).R, Pal.C(hex).G, Pal.C(hex).B);
 
@@ -97,6 +97,19 @@ public static class Design
         {
             switch (Variant)
             {
+                case "minimal":
+                    res["AppBackdrop"] = new SolidColorBrush(Pal.C("#101719"));
+                    res["AppGlow"] = Brushes.Transparent;
+                    res["AppGlow2"] = Brushes.Transparent;
+                    res["AppVignette"] = Brushes.Transparent;
+                    res["AppSidebar"] = new SolidColorBrush(Pal.C("#131d20"));
+                    res["AppHeader"] = new SolidColorBrush(Pal.C("#131d20"));
+                    res["AppCard"] = new SolidColorBrush(Pal.C("#192528"));
+                    res["AppCardHover"] = new SolidColorBrush(Pal.C("#223337"));
+                    res["AppCardLine"] = new SolidColorBrush(Pal.C("#2b4145"));
+                    res["AppShadow"] = default(BoxShadows);
+                    res["AppRadius"] = new CornerRadius(10);
+                    break;
                 case "a":
                     res["AppBackdrop"] = Gradient(A(accent, 20), bg, 135);
                     res["AppGlow"] = Radial(A(accent, 85), A(accent, 0), new RelativePoint(0.88, 0.03, RelativeUnit.Relative));
@@ -153,6 +166,19 @@ public static class Design
             var l2 = Pal.C("#eee3d2");
             switch (Variant)
             {
+                case "minimal":
+                    res["AppBackdrop"] = new SolidColorBrush(Pal.C("#f4f7f6"));
+                    res["AppGlow"] = Brushes.Transparent;
+                    res["AppGlow2"] = Brushes.Transparent;
+                    res["AppVignette"] = Brushes.Transparent;
+                    res["AppSidebar"] = new SolidColorBrush(Pal.C("#eaf0ef"));
+                    res["AppHeader"] = new SolidColorBrush(Pal.C("#f4f7f6"));
+                    res["AppCard"] = new SolidColorBrush(Pal.C("#ffffff"));
+                    res["AppCardHover"] = new SolidColorBrush(Pal.C("#edf4f2"));
+                    res["AppCardLine"] = new SolidColorBrush(Pal.C("#d7e3e0"));
+                    res["AppShadow"] = default(BoxShadows);
+                    res["AppRadius"] = new CornerRadius(10);
+                    break;
                 case "a":
                     res["AppBackdrop"] = Gradient(l1, l2, 135);
                     res["AppGlow"] = Radial(A(accent, 60), A(accent, 0), new RelativePoint(0.88, 0.03, RelativeUnit.Relative));
