@@ -49,6 +49,7 @@ public sealed class Hero
     public string Attacks { get; set; } = "";
     public string Spells { get; set; } = "";
     public string Equipment { get; set; } = "";
+    public string Currency { get; set; } = "";
     public string Features { get; set; } = "";
     public string Feats { get; set; } = "";
     public string Allies { get; set; } = "";
