@@ -603,6 +603,14 @@ public sealed class LanSessionWindow : Window
         {
             try
             {
+                var host = _host;
+                if (host == null ||
+                    !string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal))
+                {
+                    completion.TrySetResult(false);
+                    return;
+                }
+
                 var heroes = HeroStore.Load();
                 var hero = heroes.FirstOrDefault(h => h.Id == request.CharacterId);
                 if (hero == null) { completion.TrySetResult(false); return; }
@@ -825,8 +833,11 @@ public sealed class LanSessionWindow : Window
                     return;
                 }
 
-                var host = _host;
-                if (host == null) { completion.TrySetResult(false); return; }
+                if (!string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal))
+                {
+                    completion.TrySetResult(false);
+                    return;
+                }
                 await host.PublishCharacterSnapshotAsync(request.PlayerId, CreatePlayerCharacter(hero));
 
                 CharacterChanged?.Invoke();
