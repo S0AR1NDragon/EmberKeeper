@@ -1,8 +1,10 @@
 using System;
 using System.Globalization;
+using System.IO;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using EmberKeeper.Networking;
 
 namespace EmberKeeper.Player;
@@ -11,10 +13,34 @@ namespace EmberKeeper.Player;
 public sealed class PlayerMapPreview : Control
 {
     private PlayerMapSnapshot? _snapshot;
+    private Bitmap? _background;
+    private string? _backgroundId;
 
     public void SetSnapshot(PlayerMapSnapshot? snapshot)
     {
         _snapshot = snapshot;
+        var map = snapshot?.Map;
+        var imageId = map?.BackgroundImageId;
+        if (string.IsNullOrWhiteSpace(imageId))
+        {
+            _background = null;
+            _backgroundId = null;
+        }
+        else if (!string.Equals(imageId, _backgroundId, StringComparison.Ordinal))
+        {
+            _backgroundId = imageId;
+            _background = null;
+            if (!string.IsNullOrWhiteSpace(map?.BackgroundImageBase64))
+            {
+                try
+                {
+                    var bytes = Convert.FromBase64String(map.BackgroundImageBase64);
+                    if (bytes.Length <= 900 * 1024)
+                        _background = new Bitmap(new MemoryStream(bytes));
+                }
+                catch { _background = null; }
+            }
+        }
         InvalidateVisual();
     }
 
@@ -40,7 +66,22 @@ public sealed class PlayerMapPreview : Control
         var mapHeight = cell * map.Rows;
         var left = (bounds.Width - mapWidth) / 2;
         var top = (bounds.Height - mapHeight) / 2;
-        context.FillRectangle(Brush("#111b21"), new Rect(left, top, mapWidth, mapHeight));
+        var mapRect = new Rect(left, top, mapWidth, mapHeight);
+        var gridLeft = left + map.GridOffsetX * cell;
+        var gridTop = top + map.GridOffsetY * cell;
+
+        context.PushClip(mapRect);
+        context.FillRectangle(Brush("#111b21"), mapRect);
+        if (_background != null)
+        {
+            var scale = map.BackgroundScale;
+            if (scale <= 0.0001)
+                scale = map.Columns * (double)Math.Max(1, map.GridSize) / Math.Max(1, _background.PixelSize.Width);
+            var imageWidth = _background.PixelSize.Width * scale / Math.Max(1, map.GridSize) * cell;
+            var imageHeight = _background.PixelSize.Height * scale / Math.Max(1, map.GridSize) * cell;
+            if (double.IsFinite(imageWidth) && double.IsFinite(imageHeight) && imageWidth > 0 && imageHeight > 0)
+                context.DrawImage(_background, new Rect(left, top, imageWidth, imageHeight));
+        }
 
         var cellCount = map.Columns * map.Rows;
         for (var row = 0; row < map.Rows; row++)
@@ -50,18 +91,26 @@ public sealed class PlayerMapPreview : Control
                 var index = row * map.Columns + col;
                 var visible = index < map.VisibleCells.Count && map.VisibleCells[index];
                 var explored = index < map.ExploredCells.Count && map.ExploredCells[index];
-                var fill = !map.FogEnabled || visible
-                    ? "#26383a"
-                    : explored ? "#172126" : "#05090d";
-                context.FillRectangle(Brush(fill),
-                    new Rect(left + col * cell, top + row * cell, cell + 0.5, cell + 0.5));
+                if (map.FogEnabled && !visible)
+                {
+                    var fog = explored
+                        ? new SolidColorBrush(Color.FromArgb(190, 8, 15, 20))
+                        : Brush("#05090d");
+                    context.FillRectangle(fog,
+                        new Rect(gridLeft + col * cell, gridTop + row * cell, cell + 0.5, cell + 0.5));
+                }
+                else if (_background == null)
+                {
+                    context.FillRectangle(Brush("#26383a"),
+                        new Rect(gridLeft + col * cell, gridTop + row * cell, cell + 0.5, cell + 0.5));
+                }
             }
         }
 
         foreach (var template in map.Templates)
         {
-            var cx = left + (template.X + 0.5) * cell;
-            var cy = top + (template.Y + 0.5) * cell;
+            var cx = gridLeft + (template.X + 0.5) * cell;
+            var cy = gridTop + (template.Y + 0.5) * cell;
             var radius = Math.Max(2, template.SizeFeet / Math.Max(1, map.FeetPerCell) * cell / 2);
             var pen = new Pen(Brush("#82b9ad"), 1.5, new DashStyle(new[] { 4d, 3d }, 0));
             if (template.Kind == "square")
@@ -72,8 +121,8 @@ public sealed class PlayerMapPreview : Control
 
         foreach (var prop in map.Props)
         {
-            var x = left + prop.X * cell;
-            var y = top + prop.Y * cell;
+            var x = gridLeft + prop.X * cell;
+            var y = gridTop + prop.Y * cell;
             var size = Math.Max(5, prop.Cells * cell);
             context.FillRectangle(Brush("#b28d5a"), new Rect(x + 2, y + 2, Math.Max(4, size - 4), Math.Max(4, size - 4)));
         }
@@ -82,8 +131,8 @@ public sealed class PlayerMapPreview : Control
         {
             var size = Math.Max(9, token.Cells * cell * 0.78);
             var center = new Point(
-                left + (token.X + token.Cells / 2) * cell,
-                top + (token.Y + token.Cells / 2) * cell);
+                gridLeft + (token.X + token.Cells / 2) * cell,
+                gridTop + (token.Y + token.Cells / 2) * cell);
             context.DrawEllipse(Brush(SafeColor(token.Color)), new Pen(Brush("#eaf2ef"), 1),
                 center, size / 2, size / 2);
             if (cell >= 26 && !string.IsNullOrWhiteSpace(token.Name))
@@ -101,16 +150,17 @@ public sealed class PlayerMapPreview : Control
             var gridPen = new Pen(new SolidColorBrush(Color.FromArgb(95, 220, 232, 230)), 0.7);
             for (var col = 0; col <= map.Columns; col++)
             {
-                var x = left + col * cell;
-                context.DrawLine(gridPen, new Point(x, top), new Point(x, top + mapHeight));
+                var x = gridLeft + col * cell;
+                context.DrawLine(gridPen, new Point(x, gridTop), new Point(x, gridTop + mapHeight));
             }
             for (var row = 0; row <= map.Rows; row++)
             {
-                var y = top + row * cell;
-                context.DrawLine(gridPen, new Point(left, y), new Point(left + mapWidth, y));
+                var y = gridTop + row * cell;
+                context.DrawLine(gridPen, new Point(gridLeft, y), new Point(gridLeft + mapWidth, y));
             }
         }
 
+        context.PopClip();
         if (cellCount != map.VisibleCells.Count)
             DrawCentered(context, "Часть карты недоступна для отображения.", bounds);
     }
