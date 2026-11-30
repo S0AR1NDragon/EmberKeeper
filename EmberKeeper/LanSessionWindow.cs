@@ -719,6 +719,54 @@ public sealed class LanSessionWindow : Window
                         if (valid) hero.Speed = speed;
                         break;
 
+                    case CharacterField.Initiative:
+                        valid = int.TryParse(value, out var initiative) && initiative is >= -20 and <= 50;
+                        if (valid) hero.Init = initiative;
+                        break;
+
+                    case CharacterField.Darkvision:
+                        valid = int.TryParse(value, out var darkvision) && darkvision is >= 0 and <= 500;
+                        if (valid) hero.Darkvision = darkvision;
+                        break;
+
+                    case CharacterField.PassivePerception:
+                        valid = int.TryParse(value, out var passivePerception) && passivePerception is >= 0 and <= 100;
+                        if (valid) hero.Pp = passivePerception;
+                        break;
+
+                    case CharacterField.Spellcasting:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            var spellDc = 0;
+                            var spellAtk = 0;
+                            valid = TryReadInt(root, "dc", 0, 50, out spellDc) &&
+                                    TryReadInt(root, "attack", -20, 50, out spellAtk) &&
+                                    root.TryGetProperty("slots", out var slots) &&
+                                    slots.ValueKind == JsonValueKind.Array &&
+                                    slots.GetArrayLength() == 9;
+                            var parsedSlots = new List<int>();
+                            if (valid)
+                            {
+                                foreach (var slot in slots.EnumerateArray())
+                                {
+                                    if (!slot.TryGetInt32(out var count) || count is < 0 or > 20)
+                                    {
+                                        valid = false;
+                                        break;
+                                    }
+                                    parsedSlots.Add(count);
+                                }
+                            }
+                            if (valid)
+                            {
+                                hero.SpellDc = spellDc;
+                                hero.SpellAtk = spellAtk;
+                                hero.Slots = parsedSlots;
+                            }
+                        }
+                        break;
+
                     case CharacterField.HitDice:
                         using (var fields = JsonDocument.Parse(value))
                         {
@@ -745,8 +793,16 @@ public sealed class LanSessionWindow : Window
                         hero.Currency = CleanPlayerText(value, 1000);
                         break;
 
+                    case CharacterField.Attacks:
+                        hero.Attacks = value;
+                        break;
+
                     case CharacterField.Features:
                         hero.Features = value;
+                        break;
+
+                    case CharacterField.Feats:
+                        hero.Feats = value;
                         break;
 
                     case CharacterField.Spells:
