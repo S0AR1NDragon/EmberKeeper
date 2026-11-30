@@ -32,6 +32,9 @@ public static class LanSessionSelfTest
         if (host.ConnectedPlayers.Count != 2)
             throw new InvalidOperationException("Список подключённых игроков не совпадает с числом клиентов.");
 
+        host.AssignCharacterToPlayer(alice.PlayerId!, "hero-1");
+        host.AssignCharacterToPlayer(bob.PlayerId!, "hero-2");
+
         // Проверяем политики видимости до реального обмена данными.
         if (SessionAccessPolicy.CanView(SessionRole.Player, alice.PlayerId, null, PlayerDataVisibility.Hidden))
             throw new InvalidOperationException("Скрытые данные доступны игроку.");
@@ -117,6 +120,16 @@ public static class LanSessionSelfTest
             privateSeenByHost.Task.WaitAsync(TimeSpan.FromSeconds(5)));
 
         host.SetCharacterEditMode(CharacterEditMode.LimitedAccess);
+
+        var wrongOwnerRejected = NewSource<LanWireMessage>();
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "error" &&
+                message.Error?.Contains("не назначил", StringComparison.OrdinalIgnoreCase) == true)
+                wrongOwnerRejected.TrySetResult(message);
+        };
+        await bob.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"чужой лист\"");
+        await wrongOwnerRejected.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var rejected = NewSource<LanWireMessage>();
         alice.MessageReceived += message =>
