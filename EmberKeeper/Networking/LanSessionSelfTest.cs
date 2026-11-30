@@ -94,18 +94,63 @@ public static class LanSessionSelfTest
                 bobSnapshot.TrySetResult(message);
         };
 
+        var testMapBytes = Convert.ToBase64String(new byte[128 * 1024]);
+        var testMap = new PlayerMapSnapshot
+        {
+            Name = "Тестовая карта",
+            BackgroundImageId = "test-image-sha",
+            BackgroundImageBase64 = testMapBytes,
+            Columns = 1,
+            Rows = 1,
+            GridSize = 64,
+            VisibleCells = new[] { true },
+            ExploredCells = new[] { true }
+        };
         host.PublishSnapshot(new PlayerSessionSnapshot
         {
             SessionId = host.SessionId,
             DisplayName = "Тестовая кампания",
             ConnectedPlayers = Array.Empty<string>(),
             CurrentPresentation = "Сообщение мастера",
-            CurrentText = "тестовая заметка на экране"
+            CurrentText = "тестовая заметка на экране",
+            Map = testMap
         });
 
         await Task.WhenAll(
             aliceSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)),
             bobSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
+        if (aliceSnapshot.Task.Result.Snapshot?.Map?.BackgroundImageBase64?.Length != testMapBytes.Length ||
+            bobSnapshot.Task.Result.Snapshot?.Map?.BackgroundImageBase64?.Length != testMapBytes.Length)
+            throw new InvalidOperationException("Фоновое изображение карты не дошло до обоих клиентов.");
+
+        var aliceLightSnapshot = NewSource<LanWireMessage>();
+        var bobLightSnapshot = NewSource<LanWireMessage>();
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "session.snapshot" && message.Snapshot?.CurrentText == "следующее обновление")
+                aliceLightSnapshot.TrySetResult(message);
+        };
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "session.snapshot" && message.Snapshot?.CurrentText == "следующее обновление")
+                bobLightSnapshot.TrySetResult(message);
+        };
+        host.PublishSnapshot(new PlayerSessionSnapshot
+        {
+            SessionId = host.SessionId,
+            DisplayName = "Тестовая кампания",
+            ConnectedPlayers = Array.Empty<string>(),
+            CurrentPresentation = "Сообщение мастера",
+            CurrentText = "следующее обновление",
+            Map = testMap
+        });
+        await Task.WhenAll(
+            aliceLightSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+            bobLightSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        if (aliceLightSnapshot.Task.Result.Snapshot?.Map?.BackgroundImageBase64 != null ||
+            bobLightSnapshot.Task.Result.Snapshot?.Map?.BackgroundImageBase64 != null)
+            throw new InvalidOperationException("Повторное обновление переслало уже полученное фоновое изображение.");
 
         var aliceGeneral = NewSource<LanWireMessage>();
         var bobGeneral = NewSource<LanWireMessage>();
