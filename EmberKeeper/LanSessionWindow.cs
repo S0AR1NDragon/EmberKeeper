@@ -827,7 +827,9 @@ public sealed class LanSessionWindow : Window
                         break;
                 }
 
-                if (!valid || !HeroStore.TrySave(heroes))
+                if (!valid ||
+                    !string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal) ||
+                    !HeroStore.TrySave(heroes))
                 {
                     completion.TrySetResult(false);
                     return;
