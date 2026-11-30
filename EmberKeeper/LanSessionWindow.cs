@@ -13,6 +13,7 @@ namespace EmberKeeper;
 public sealed class LanSessionWindow : Window
 {
     private readonly TextBox _portBox;
+    private readonly ComboBox _interfaceBox;
     private readonly TextBlock _status;
     private readonly TextBlock _address;
     private readonly TextBlock _pairingCode;
@@ -74,6 +75,15 @@ public sealed class LanSessionWindow : Window
 
         var body = new StackPanel { Spacing = 14, Margin = new Thickness(0, 20, 0, 12) };
         Grid.SetRow(body, 1);
+
+        body.Children.Add(Section("СЕТЕВОЙ АДАПТЕР"));
+        _interfaceBox = new ComboBox
+        {
+            ItemsSource = LanSessionHost.GetLocalIPv4Addresses(),
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        body.Children.Add(_interfaceBox);
 
         body.Children.Add(Section("ПОДКЛЮЧЕНИЕ"));
         var portRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 };
@@ -310,6 +320,12 @@ public sealed class LanSessionWindow : Window
             _status.Text = "Укажи порт от 1024 до 65535.";
             return;
         }
+        if (_interfaceBox.SelectedItem is not string localIp ||
+            !System.Net.IPAddress.TryParse(localIp, out var bindAddress))
+        {
+            _status.Text = "Не найден частный IPv4-адрес. Подключи компьютер к домашней Wi-Fi или Ethernet сети.";
+            return;
+        }
 
         _startButton.IsEnabled = false;
         _status.Text = "Запускаю хост…";
@@ -318,13 +334,10 @@ public sealed class LanSessionWindow : Window
             var host = new LanSessionHost(CampaignManager.ActiveName);
             host.PlayersChanged += OnPlayersChanged;
             host.ChatReceived += OnChatReceived;
-            await host.StartAsync(port);
+            await host.StartAsync(bindAddress!, port);
             _host = host;
             _pairingCode.Text = host.PairingCode;
-            var addresses = LanSessionHost.GetLocalIPv4Addresses();
-            _address.Text = addresses.Count == 0
-                ? "Не удалось определить IPv4-адрес. Проверь подключение к Wi-Fi или Ethernet."
-                : string.Join(Environment.NewLine, addresses.Select(ip => ip + ":" + host.Port));
+            _address.Text = localIp + ":" + host.Port;
             _status.Text = "Хост запущен · порт " + host.Port;
             _players.Text = "Пока никто не подключился.";
             RefreshHeroChoices();
