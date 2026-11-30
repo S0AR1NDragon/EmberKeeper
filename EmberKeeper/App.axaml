@@ -26,6 +26,38 @@
   <Application.Styles>
     <FluentTheme />
 
+    <!-- единый шрифт приложения: смена в настройках меняет весь текст -->
+    <Style Selector="Window">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="Button">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="ComboBoxItem">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="CheckBox">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="NumericUpDown">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+    <Style Selector="ToolTip">
+      <Setter Property="FontFamily" Value="{DynamicResource AppBodyFont}" />
+    </Style>
+
     <!-- общий стиль кнопок: убирает синие акценты Fluent во всех окнах -->
     <Style Selector="Button">
       <Setter Property="Background" Value="{DynamicResource AppPanel2}" />

@@ -30,6 +30,7 @@ public partial class App : Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             Pal.Set(Settings.LoadDark(), Settings.LoadStyle());
+            Fonts.ApplyResources();
 
             // лицензионная защита: без действующей лицензии программа не запускается
             var testKey = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_LICENSE");
