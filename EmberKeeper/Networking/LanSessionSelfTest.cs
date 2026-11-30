@@ -173,10 +173,25 @@ public static class LanSessionSelfTest
         await rejected.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         var acceptedUpdate = NewSource<SessionCharacterUpdateRequested>();
-        host.CharacterUpdateHandler = request =>
+        var refreshedSheet = NewSource<LanWireMessage>();
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "character.snapshot" &&
+                message.Character?.Id == "hero-1" &&
+                message.Character.Name == "Лист обновлён мастером")
+                refreshedSheet.TrySetResult(message);
+        };
+        host.CharacterUpdateHandler = async request =>
         {
             acceptedUpdate.TrySetResult(request);
-            return Task.FromResult(true);
+            await host.PublishCharacterSnapshotAsync(request.PlayerId, new PlayerVisibleCharacter
+            {
+                Id = request.CharacterId,
+                Name = "Лист обновлён мастером",
+                CurrentHitPoints = 22,
+                MaximumHitPoints = 30
+            });
+            return true;
         };
 
         var acceptedAck = NewSource<LanWireMessage>();
@@ -188,7 +203,16 @@ public static class LanSessionSelfTest
         await alice.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"личная заметка\"");
         await Task.WhenAll(
             acceptedUpdate.Task.WaitAsync(TimeSpan.FromSeconds(5)),
-            acceptedAck.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+            acceptedAck.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+            refreshedSheet.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        if (acceptedUpdate.Task.Result.PlayerId != alice.PlayerId ||
+            acceptedUpdate.Task.Result.Field != CharacterField.Notes ||
+            refreshedSheet.Task.Result.Character?.Name != "Лист обновлён мастером")
+            throw new InvalidOperationException("Обновлённый мастером лист не вернулся назначенному игроку.");
+
+        await Task.Delay(150);
+        if (bobSawAliceCharacter)
+            throw new InvalidOperationException("Обновление приватного листа утекло другому игроку.");
 
         host.SetCharacterEditMode(CharacterEditMode.ViewOnly);
         var rejectedInViewOnly = NewSource<LanWireMessage>();
