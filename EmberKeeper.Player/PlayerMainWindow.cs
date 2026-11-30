@@ -46,6 +46,7 @@ public sealed class PlayerMainWindow : Window
     private readonly TextBox _characterSaves;
     private readonly TextBox _characterSkills;
     private readonly TextBox _characterEquipment;
+    private readonly TextBox _characterCurrency;
     private readonly TextBox _characterSpells;
     private readonly TextBox _characterFeatures;
     private readonly TextBox _characterTraits;
@@ -295,6 +296,8 @@ public sealed class PlayerMainWindow : Window
         characterStack.Children.Add(_characterSkills);
         _characterEquipment = MultiField("Снаряжение", 66);
         characterStack.Children.Add(_characterEquipment);
+        _characterCurrency = Field("Деньги", "медь / серебро / золото");
+        characterStack.Children.Add(_characterCurrency);
         _characterSpells = MultiField("Заклинания", 66);
         characterStack.Children.Add(_characterSpells);
         _characterFeatures = MultiField("Умения и особенности", 66);
@@ -668,6 +671,7 @@ public sealed class PlayerMainWindow : Window
             await Send(CharacterField.Level, _characterLevel.Text ?? "");
             await Send(CharacterField.Speed, _characterSpeed.Text ?? "");
             await Send(CharacterField.Inventory, _characterEquipment.Text ?? "");
+            await Send(CharacterField.Currency, _characterCurrency.Text ?? "");
             await Send(CharacterField.Features, _characterFeatures.Text ?? "");
             await Send(CharacterField.Spells, _characterSpells.Text ?? "");
             await Send(CharacterField.Notes, _characterNotes.Text ?? "");
@@ -724,6 +728,7 @@ public sealed class PlayerMainWindow : Window
         _characterSaves.IsEnabled = CanEdit(effective, CharacterField.SavingThrows);
         _characterSkills.IsEnabled = CanEdit(effective, CharacterField.Skills);
         _characterEquipment.IsEnabled = CanEdit(effective, CharacterField.Inventory);
+        _characterCurrency.IsEnabled = CanEdit(effective, CharacterField.Currency);
         _characterSpells.IsEnabled = CanEdit(effective, CharacterField.Spells);
         _characterFeatures.IsEnabled = CanEdit(effective, CharacterField.Features);
         _characterTraits.IsEnabled = CanEdit(effective, CharacterField.Personality);
@@ -734,7 +739,7 @@ public sealed class PlayerMainWindow : Window
             {
                 _characterName, _characterAppearance, _characterBackstory, _characterLevel,
                 _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
-                _characterSaves, _characterSkills, _characterEquipment, _characterSpells,
+                _characterSaves, _characterSkills, _characterEquipment, _characterCurrency, _characterSpells,
                 _characterFeatures, _characterTraits, _characterNotes
             }.Any(control => control.IsEnabled);
     }
@@ -758,7 +763,7 @@ public sealed class PlayerMainWindow : Window
             {
                 _characterName, _characterAppearance, _characterBackstory, _characterLevel,
                 _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
-                _characterSaves, _characterSkills, _characterEquipment, _characterSpells,
+                _characterSaves, _characterSkills, _characterEquipment, _characterCurrency, _characterSpells,
                 _characterFeatures, _characterTraits, _characterNotes
             }) control.Text = "";
             _characterStatus.Text = "Лист появится после назначения мастером.";
@@ -786,6 +791,7 @@ public sealed class PlayerMainWindow : Window
             _characterSaves.Text = character.SavingThrows;
             _characterSkills.Text = character.Skills;
             _characterEquipment.Text = character.Equipment;
+            _characterCurrency.Text = character.Currency;
             _characterSpells.Text = character.Spells;
             _characterFeatures.Text = character.Features;
             _characterTraits.Text = character.Traits;
