@@ -28,6 +28,16 @@ public sealed class LanSessionWindow : Window
     private readonly Button _stopButton;
     private LanSessionHost? _host;
     private readonly List<string> _recentChat = new();
+    private bool _showMap;
+    private string? _publishedText;
+
+    public Func<PlayerMapSnapshot?>? MapSnapshotProvider { get; set; }
+
+    public void PublishMapSnapshot(PlayerMapSnapshot? snapshot)
+    {
+        if (!_showMap || _host == null) return;
+        _host.PublishSnapshot(CreatePlayerSnapshot(snapshot));
+    }
 
     public LanSessionWindow()
     {
@@ -185,6 +195,9 @@ public sealed class LanSessionWindow : Window
         var publishText = MakeButton("Показать текст", true);
         publishText.Click += (_, _) => PublishText();
         shareActions.Children.Add(publishText);
+        var publishMap = MakeButton("Показать карту", false);
+        publishMap.Click += (_, _) => PublishMap();
+        shareActions.Children.Add(publishMap);
         var clearShare = MakeButton("Очистить экран", false);
         clearShare.Click += (_, _) => ClearPublishedContent();
         shareActions.Children.Add(clearShare);
@@ -360,14 +373,9 @@ public sealed class LanSessionWindow : Window
             return;
         }
 
-        host.PublishSnapshot(new PlayerSessionSnapshot
-        {
-            SessionId = host.SessionId,
-            DisplayName = CampaignManager.ActiveName,
-            ConnectedPlayers = Array.Empty<string>(),
-            CurrentPresentation = "Сообщение мастера",
-            CurrentText = text
-        });
+        _publishedText = text;
+        _showMap = false;
+        host.PublishSnapshot(CreatePlayerSnapshot(null));
         _status.Text = "Текст опубликован для " + host.ConnectedPlayers.Count + " игроков.";
     }
 
@@ -380,13 +388,47 @@ public sealed class LanSessionWindow : Window
             return;
         }
 
-        host.PublishSnapshot(new PlayerSessionSnapshot
+        _showMap = false;
+        _publishedText = null;
+        host.PublishSnapshot(CreatePlayerSnapshot(null));
+        _status.Text = "Экран игроков очищен.";
+    }
+
+    private void PublishMap()
+    {
+        var host = _host;
+        if (host == null)
+        {
+            _status.Text = "Сначала запусти LAN-хост.";
+            return;
+        }
+
+        var map = MapSnapshotProvider?.Invoke();
+        if (map == null)
+        {
+            _status.Text = "Не удалось подготовить безопасную версию карты. Проверь её размер.";
+            return;
+        }
+
+        _showMap = true;
+        _publishedText = null;
+        host.PublishSnapshot(CreatePlayerSnapshot(map));
+        _status.Text = "Карта «" + map.Name + "» опубликована для игроков.";
+    }
+
+    private PlayerSessionSnapshot CreatePlayerSnapshot(PlayerMapSnapshot? map)
+    {
+        var host = _host ?? throw new InvalidOperationException("LAN-хост не запущен.");
+        return new PlayerSessionSnapshot
         {
             SessionId = host.SessionId,
             DisplayName = CampaignManager.ActiveName,
-            ConnectedPlayers = Array.Empty<string>()
-        });
-        _status.Text = "Экран игроков очищен.";
+            ConnectedPlayers = host.ConnectedPlayers.Select(p => p.DisplayName).ToArray(),
+            CurrentPresentation = _showMap ? "Игровая карта" :
+                !string.IsNullOrWhiteSpace(_publishedText) ? "Сообщение мастера" : null,
+            CurrentText = _publishedText,
+            Map = _showMap ? map : null
+        };
     }
 
     private void OnPlayersChanged(IReadOnlyList<ConnectedPlayerInfo> players)
