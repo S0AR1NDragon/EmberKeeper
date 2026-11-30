@@ -104,6 +104,7 @@ public sealed class PlayerMainWindow : Window
         var content = new Grid();
         Grid.SetRow(content, 1);
         root.Children.Add(content);
+        var contentStack = new StackPanel { Spacing = 14 };
 
         _connectPanel = new StackPanel
         {
@@ -145,7 +146,7 @@ public sealed class PlayerMainWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         _connectPanel.Children.Add(_connectStatus);
-        content.Children.Add(_connectPanel);
+        contentStack.Children.Add(_connectPanel);
 
         _sessionPanel = new StackPanel { Spacing = 12, IsVisible = false };
         var sessionHeader = new Grid
@@ -330,7 +331,13 @@ public sealed class PlayerMainWindow : Window
         Grid.SetColumn(_side, 1);
         _sessionBody.Children.Add(_side);
         _sessionPanel.Children.Add(_sessionBody);
-        content.Children.Add(_sessionPanel);
+        contentStack.Children.Add(_sessionPanel);
+        content.Children.Add(new ScrollViewer
+        {
+            Content = contentStack,
+            VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        });
 
         Content = root;
         SizeChanged += (_, _) => ApplyResponsiveLayout();
@@ -349,6 +356,7 @@ public sealed class PlayerMainWindow : Window
         {
             _sessionBody.ColumnDefinitions = new ColumnDefinitions("*");
             _sessionBody.RowDefinitions = new RowDefinitions("*,Auto");
+            _sessionBody.Height = 520;
             Grid.SetColumn(_side, 0);
             Grid.SetRow(_side, 1);
             _sessionBody.ColumnSpacing = 0;
@@ -371,6 +379,7 @@ public sealed class PlayerMainWindow : Window
         {
             _sessionBody.ColumnDefinitions = new ColumnDefinitions("*,250");
             _sessionBody.RowDefinitions = new RowDefinitions("*");
+            _sessionBody.Height = 520;
             Grid.SetColumn(_side, 1);
             Grid.SetRow(_side, 0);
             _sessionBody.ColumnSpacing = 14;
