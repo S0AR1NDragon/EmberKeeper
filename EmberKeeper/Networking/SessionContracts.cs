@@ -162,6 +162,7 @@ public sealed record PlayerVisibleCharacter
     public string Attacks { get; init; } = "";
     public string Spells { get; init; } = "";
     public string Equipment { get; init; } = "";
+    public string Currency { get; init; } = "";
     public string Features { get; init; } = "";
     public string Feats { get; init; } = "";
     public string Allies { get; init; } = "";
