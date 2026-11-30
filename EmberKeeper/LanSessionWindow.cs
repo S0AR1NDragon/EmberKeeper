@@ -844,12 +844,17 @@ public sealed class LanSessionWindow : Window
                         break;
                 }
 
+                if (!valid ||
+                    !string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal))
+                {
+                    completion.TrySetResult(false);
+                    return;
+                }
+
                 var saved = targetCampaignDir == null
                     ? HeroStore.TrySave(heroes)
                     : HeroStore.TrySaveFor(targetCampaignDir, heroes);
-                if (!valid ||
-                    !string.Equals(host.GetAssignedCharacterId(request.PlayerId), request.CharacterId, StringComparison.Ordinal) ||
-                    !saved)
+                if (!saved)
                 {
                     completion.TrySetResult(false);
                     return;
