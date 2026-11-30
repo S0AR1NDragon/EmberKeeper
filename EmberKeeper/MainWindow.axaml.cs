@@ -58,6 +58,7 @@ public partial class MainWindow : Window
         _home = new HomePage();
         _lib = new LibraryView();
         _map = new MapPage();
+        _map.PlayerSnapshotChanged += snapshot => _lanWindow?.PublishMapSnapshot(snapshot);
         _init = new InitPage();
         _slides = new SlidesPage();
         _heroes = new HeroesPage();
@@ -448,7 +449,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        var window = new LanSessionWindow();
+        var window = new LanSessionWindow
+        {
+            MapSnapshotProvider = () => _map.CurrentPlayerSnapshot
+        };
         _lanWindow = window;
         window.Closed += (_, _) =>
         {
