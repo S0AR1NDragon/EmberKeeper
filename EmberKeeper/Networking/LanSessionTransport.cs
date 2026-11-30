@@ -62,8 +62,13 @@ public sealed class LanSessionHost : IAsyncDisposable
     public const int DefaultPort = 36741;
     public const int MaxMessageBytes = 64 * 1024;
     public const int MaxChatLength = 2000;
+    public const int MaxPlayers = 12;
+    private const int MaxPendingConnections = 24;
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
+    private readonly ConcurrentDictionary<string, Task> _connectionTasks = new();
+    private readonly SemaphoreSlim _connectionGate = new(MaxPendingConnections, MaxPendingConnections);
+    private readonly SemaphoreSlim _playerSlots = new(MaxPlayers, MaxPlayers);
     private readonly string _sessionId = Guid.NewGuid().ToString("N");
     private readonly string _sessionName;
     private readonly object _snapshotLock = new();
@@ -162,6 +167,12 @@ public sealed class LanSessionHost : IAsyncDisposable
             catch (ObjectDisposedException) { }
             catch (SocketException) { }
         }
+        var pending = _connectionTasks.Values.ToArray();
+        if (pending.Length > 0)
+        {
+            try { await Task.WhenAll(pending).ConfigureAwait(false); }
+            catch { }
+        }
 
         _pairingCode = "";
         Port = 0;
@@ -256,7 +267,16 @@ public sealed class LanSessionHost : IAsyncDisposable
             catch (SocketException) when (cancellationToken.IsCancellationRequested) { break; }
 
             client.NoDelay = true;
-            _ = HandlePeerAsync(client, cancellationToken);
+            if (!_connectionGate.Wait(0))
+            {
+                client.Close();
+                continue;
+            }
+            var connectionId = Guid.NewGuid().ToString("N");
+            var task = HandlePeerAsync(client, cancellationToken);
+            _connectionTasks[connectionId] = task;
+            _ = task.ContinueWith(_ => _connectionTasks.TryRemove(connectionId, out var ignored),
+                CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
         }
     }
 
@@ -264,12 +284,15 @@ public sealed class LanSessionHost : IAsyncDisposable
     {
         string? playerId = null;
         Peer? peer = null;
+        bool slotReserved = false;
+        bool registered = false;
         try
         {
             using (client)
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(serverToken))
             {
                 var stream = client.GetStream();
+                linked.CancelAfter(TimeSpan.FromSeconds(10));
                 var hello = await ReadMessageAsync(stream, linked.Token).ConfigureAwait(false);
                 if (hello == null || !string.Equals(hello.Type, "hello", StringComparison.Ordinal))
                 {
@@ -283,11 +306,20 @@ public sealed class LanSessionHost : IAsyncDisposable
                     return;
                 }
 
+                if (!_playerSlots.Wait(0))
+                {
+                    await TrySendErrorAsync(stream, "В сессии уже максимальное число игроков (12).", linked.Token).ConfigureAwait(false);
+                    return;
+                }
+                slotReserved = true;
+
                 var displayName = CleanDisplayName(hello.DisplayName);
                 playerId = Guid.NewGuid().ToString("N");
                 peer = new Peer(playerId, displayName, client, stream);
                 if (!_peers.TryAdd(playerId, peer))
                     return;
+                registered = true;
+                linked.CancelAfter(Timeout.InfiniteTimeSpan);
 
                 PlayerSessionSnapshot? currentSnapshot;
                 lock (_snapshotLock) currentSnapshot = _snapshot;
@@ -321,12 +353,18 @@ public sealed class LanSessionHost : IAsyncDisposable
         catch (JsonException) { }
         finally
         {
-            if (playerId != null)
+            if (registered && playerId != null)
             {
                 _peers.TryRemove(playerId, out _);
                 peer?.Dispose();
+                _playerSlots.Release();
                 NotifyPlayersChanged();
             }
+            else if (slotReserved)
+            {
+                _playerSlots.Release();
+            }
+            _connectionGate.Release();
         }
     }
 
@@ -517,11 +555,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             try { Client.Close(); } catch { }
         }
 
-        public void Dispose()
-        {
-            Close();
-            _sendLock.Dispose();
-        }
+        public void Dispose() => Close();
     }
 }
 
