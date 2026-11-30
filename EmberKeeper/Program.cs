@@ -39,6 +39,21 @@ class Program
             return;
         }
 
+        if (args.Length > 0 && args[0] == "--network-selftest")
+        {
+            try
+            {
+                EmberKeeper.Networking.LanSessionSelfTest.RunAsync().GetAwaiter().GetResult();
+                Environment.ExitCode = 0;
+            }
+            catch (Exception ex)
+            {
+                try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "lan-selftest.log"), ex.ToString()); } catch { }
+                Environment.ExitCode = 1;
+            }
+            return;
+        }
+
         if (args.Length > 0 && args[0] == "--selftest")
         {
             SelfTest();
