@@ -18,6 +18,8 @@ public sealed class LanSessionWindow : Window
     private readonly TextBlock _pairingCode;
     private readonly TextBlock _players;
     private readonly TextBlock _chatLog;
+    private readonly ComboBox _chatTarget;
+    private readonly TextBox _chatInput;
     private readonly ComboBox _editMode;
     private readonly Button _startButton;
     private readonly Button _stopButton;
@@ -172,6 +174,33 @@ public sealed class LanSessionWindow : Window
         chatCard.Child = _chatLog;
         body.Children.Add(chatCard);
 
+        var chatComposer = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto"),
+            ColumnSpacing = 8
+        };
+        _chatTarget = new ComboBox
+        {
+            ItemsSource = new[] { new ChatTarget("Общий чат", null) },
+            SelectedIndex = 0,
+            Width = 150,
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        chatComposer.Children.Add(_chatTarget);
+        _chatInput = new TextBox
+        {
+            Watermark = "Сообщение игрокам…",
+            Background = Pal.B("#1a2630"),
+            Foreground = Pal.B("#edf3f5")
+        };
+        Grid.SetColumn(_chatInput, 1);
+        chatComposer.Children.Add(_chatInput);
+        var sendChat = MakeButton("Отправить", true);
+        sendChat.Click += async (_, _) => await SendChatAsync();
+        Grid.SetColumn(sendChat, 2);
+        chatComposer.Children.Add(sendChat);
+        body.Children.Add(chatComposer);
+
         var warning = new TextBlock
         {
             Text = "Безопасность: подключайте только знакомых участников в доверенной локальной сети. Код защищает вход в сессию, но текущая версия транспорта не шифрует трафик. Не открывайте порт роутера в интернет.",
@@ -268,7 +297,43 @@ public sealed class LanSessionWindow : Window
             _players.Text = players.Count == 0
                 ? "Пока никто не подключился."
                 : string.Join(Environment.NewLine, players.Select((p, i) => (i + 1) + ". " + p.DisplayName));
+
+            var selected = _chatTarget.SelectedItem as ChatTarget;
+            var targets = new List<ChatTarget> { new("Общий чат", null) };
+            targets.AddRange(players.Select(p => new ChatTarget(p.DisplayName + " · личный", p.Id)));
+            _chatTarget.ItemsSource = targets;
+            var selectedIndex = selected?.PlayerId == null
+                ? 0
+                : targets.FindIndex(t => t.PlayerId == selected.PlayerId);
+            _chatTarget.SelectedIndex = selectedIndex >= 0 ? selectedIndex : 0;
         });
+    }
+
+    private async System.Threading.Tasks.Task SendChatAsync()
+    {
+        var host = _host;
+        if (host == null) return;
+        var text = _chatInput.Text?.Trim() ?? "";
+        if (text.Length == 0) return;
+
+        try
+        {
+            var target = _chatTarget.SelectedItem as ChatTarget;
+            if (target?.PlayerId == null)
+                await host.BroadcastToPlayersAsync(text);
+            else
+                await host.SendPrivateMessageToPlayerAsync(target.PlayerId, text);
+
+            var suffix = target?.PlayerId == null ? "" : " · личное";
+            _recentChat.Add("Мастер" + suffix + ": " + text);
+            while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+            _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
+            _chatInput.Text = "";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Не удалось отправить сообщение: " + ex.Message;
+        }
     }
 
     private void OnChatReceived(SessionChatReceived message)
@@ -309,6 +374,18 @@ public sealed class LanSessionWindow : Window
         CornerRadius = new CornerRadius(10),
         Padding = new Thickness(14)
     };
+
+    private sealed class ChatTarget
+    {
+        public ChatTarget(string label, string? playerId)
+        {
+            Label = label;
+            PlayerId = playerId;
+        }
+        public string Label { get; }
+        public string? PlayerId { get; }
+        public override string ToString() => Label;
+    }
 
     private static Button MakeButton(string text, bool primary) => new()
     {
