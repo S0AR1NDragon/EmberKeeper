@@ -225,11 +225,33 @@ public sealed class LanSessionHost : IAsyncDisposable
         if (!_peers.ContainsKey(playerId))
             throw new InvalidOperationException("Игрок уже отключился.");
 
+        var assignedToAnother = _characterAssignments.Any(pair =>
+            pair.Key != playerId &&
+            string.Equals(pair.Value, characterId, StringComparison.Ordinal));
+        if (assignedToAnother)
+            throw new InvalidOperationException("Этот лист уже назначен другому игроку.");
+
         if (_characterAssignments.TryGetValue(playerId, out var previous) &&
             !string.Equals(previous, characterId, StringComparison.Ordinal))
             _playerCharacterSnapshots.TryRemove(playerId, out _);
 
         _characterAssignments[playerId] = characterId;
+    }
+
+    public string? GetAssignedPlayerId(string characterId)
+    {
+        if (string.IsNullOrWhiteSpace(characterId)) return null;
+        return _characterAssignments.FirstOrDefault(pair =>
+            string.Equals(pair.Value, characterId, StringComparison.Ordinal)).Key;
+    }
+
+    public async Task PublishCharacterSnapshotForCharacterAsync(PlayerVisibleCharacter snapshot)
+    {
+        if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+        var playerId = GetAssignedPlayerId(snapshot.Id);
+        if (playerId == null)
+            throw new InvalidOperationException("Этот лист никому не назначен.");
+        await PublishCharacterSnapshotAsync(playerId, snapshot).ConfigureAwait(false);
     }
 
     /// <summary>
