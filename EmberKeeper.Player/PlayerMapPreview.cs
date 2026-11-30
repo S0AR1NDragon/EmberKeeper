@@ -69,6 +69,7 @@ public sealed class PlayerMapPreview : Control
         var mapRect = new Rect(left, top, mapWidth, mapHeight);
         var gridLeft = left + map.GridOffsetX * cell;
         var gridTop = top + map.GridOffsetY * cell;
+        var cellCount = map.Columns * map.Rows;
 
         using (context.PushClip(mapRect))
         {
@@ -84,7 +85,6 @@ public sealed class PlayerMapPreview : Control
                 context.DrawImage(_background, new Rect(left, top, imageWidth, imageHeight));
         }
 
-        var cellCount = map.Columns * map.Rows;
         for (var row = 0; row < map.Rows; row++)
         {
             for (var col = 0; col < map.Columns; col++)
