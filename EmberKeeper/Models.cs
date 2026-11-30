@@ -55,6 +55,17 @@ public static class DataStore
             {
                 list = JsonSerializer.Deserialize<List<LibEntry>>(File.ReadAllText(path)) ?? new();
                 foreach (var e in list) Clean(e);
+                if (cat == "items")
+                {
+                    // Редкость по умолчанию: у каждого предмета она должна быть
+                    var magicTypes = new[] { "чудесный предмет", "кольцо", "палочка", "жезл", "посох", "зелье", "свиток" };
+                    foreach (var e in list)
+                    {
+                        if (!string.IsNullOrWhiteSpace(e.Rar)) { e.Rar = e.Rar.Trim().ToLowerInvariant(); continue; }
+                        var t = (e.Typ ?? "").Trim().ToLowerInvariant();
+                        e.Rar = Array.IndexOf(magicTypes, t) >= 0 ? "необычный" : "обычный";
+                    }
+                }
             }
         }
         catch { }
@@ -93,6 +104,18 @@ public static class DataStore
 
     private static void Clean(LibEntry e)
     {
+        // Убирает дубль заголовка в начале описания
+        try
+        {
+            var hh = e.H ?? "";
+            if (!string.IsNullOrWhiteSpace(e.N) && hh.StartsWith(e.N, StringComparison.OrdinalIgnoreCase))
+            {
+                var rest = hh[e.N.Length..].TrimStart('\n', ' ', '-', '—', ':');
+                if (rest.Length > 0) e.H = rest;
+            }
+        }
+        catch { }
+
         e.N = CleanText(e.N);
         e.E = CleanText(e.E);
         e.S = CleanText(e.S);

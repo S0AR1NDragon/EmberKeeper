@@ -28,6 +28,20 @@ public sealed class GlossaryPage : UserControl
         ("Бессознательный", "Недееспособен, падает, скорость 0. Броски атаки в упор с преимуществом и критические."),
     };
 
+    public static IReadOnlyList<(string Term, string Desc)> AllConditions => Entries;
+
+    public void Select(string term)
+    {
+        try
+        {
+            _search.Text = term;
+            var btn = _list.Children.OfType<Button>().FirstOrDefault(b =>
+                string.Equals((b.Content as string) ?? "", term, StringComparison.OrdinalIgnoreCase));
+            if (btn != null) btn.Focus();
+        }
+        catch { }
+    }
+
     private readonly TextBox _search;
     private readonly StackPanel _list;
     private readonly TextBlock _desc;

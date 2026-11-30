@@ -40,6 +40,7 @@ public partial class LibraryView : UserControl
     private int? _sub;
 
     public Action<string, string, string>? AddToMap;
+    public Action<string?>? OpenCondition;
     public Action<string, string, int>? CreateHero;
 
     public LibraryView()
@@ -87,6 +88,13 @@ public partial class LibraryView : UserControl
             RenderDetail();
         }
         else if (libTest == "table") { _tab = "table"; RenderDetail(); }
+
+        var testArticle = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ARTICLE");
+        if (!string.IsNullOrEmpty(testArticle))
+        {
+            var parts = testArticle.Split(':', 3);
+            if (parts.Length == 3) OpenEntry(parts[1], parts[2], parts[0]);
+        }
     }
 
     public void OpenBestiary(string search)
@@ -98,6 +106,37 @@ public partial class LibraryView : UserControl
         Reload();
         Ed2014.Classes.Set("on", true);
         Ed2024.Classes.Set("on", false);
+    }
+
+    /// <summary>Открыть статью по категории/названию (для ссылок в тексте).</summary>
+    public void OpenEntry(string cat, string name, string edition = "2014")
+    {
+        if (cat == "codex") { OpenCondition?.Invoke(name); return; }
+        int idx = Array.FindIndex(Cats, c => c.Key == cat);
+        if (idx < 0) return;
+        _edition = edition == "2024" ? "2024" : "2014";
+        Ed2014.Classes.Set("on", _edition == "2014");
+        Ed2024.Classes.Set("on", _edition == "2024");
+        _cat = idx;
+        _q = "";
+        if (SearchBox != null) SearchBox.Text = "";
+        _tab = "main";
+        Reload();
+        int fi = _view.FindIndex(e => string.Equals(e.N, name, StringComparison.OrdinalIgnoreCase));
+        if (fi < 0) fi = _view.FindIndex(e => e.N.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+        if (fi >= 0)
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    LibList.SelectedIndex = fi;
+                    RenderDetail();
+                    DetailScroll.Offset = new Avalonia.Vector(0, 0);
+                }
+                catch { }
+            }, Avalonia.Threading.DispatcherPriority.Background);
+        }
     }
 
     public void SearchIn(string edition, string cat, string query)
@@ -342,8 +381,20 @@ public partial class LibraryView : UserControl
             var clip = TopLevel.GetTopLevel(this)?.Clipboard;
             if (clip != null) await clip.SetTextAsync(x.N + "\n\n" + x.H);
         };
-        Grid.SetColumn(copyBtn, 2);
-        headRow.Children.Add(copyBtn);
+        var topActions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top };
+        if (_cat == 6)
+        {
+            var mapBtn = new Button
+            {
+                Content = "→ на карту", Classes = { "chip" }, Padding = new Thickness(12, 6), FontSize = 12,
+            };
+            var nn = x.N; var ccr = x.Cr; var mmt = x.Mt;
+            mapBtn.Click += (_, _) => AddToMap?.Invoke(nn, ccr, mmt);
+            topActions.Children.Add(mapBtn);
+        }
+        topActions.Children.Add(copyBtn);
+        Grid.SetColumn(topActions, 2);
+        headRow.Children.Add(topActions);
         DetailHost.Children.Add(headRow);
 
         // бейджи: редакция, категория, источник
@@ -351,8 +402,15 @@ public partial class LibraryView : UserControl
         meta.Children.Add(Badge(_edition, "#d99b4a"));
         meta.Children.Add(Spacer());
         meta.Children.Add(Badge(Cats[_cat].Title, "#b7a794"));
+        if (_cat == 4 && x.Lvl != null) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(x.LevelText, "#6d9fe0")); }
+        if (_cat == 4 && !string.IsNullOrWhiteSpace(x.Sch)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(Cap(x.Sch), "#8d9ee0")); }
+        if (_cat == 4)
+            foreach (var cls in x.Cls.Where(c => !string.IsNullOrWhiteSpace(c)))
+            { meta.Children.Add(Spacer()); meta.Children.Add(Badge(cls, "#b7a794")); }
+        if (!string.IsNullOrWhiteSpace(x.Typ)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(Cap(x.Typ), "#a0a0a0")); }
+        if (!string.IsNullOrWhiteSpace(x.Rar)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(Cap(x.Rar), RarityHex(x.Rar))); }
         if (!string.IsNullOrWhiteSpace(x.Cr)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge("ОП " + x.Cr, "#c98a6a")); }
-        if (!string.IsNullOrWhiteSpace(x.Rar)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(x.Rar, "#b58fc9")); }
+        if (!string.IsNullOrWhiteSpace(x.Mt)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(x.Mt, "#8fae94")); }
         foreach (var prm in x.P.Where(p => p.StartsWith("Источник", StringComparison.OrdinalIgnoreCase)))
         {
             meta.Children.Add(Spacer());
@@ -392,10 +450,30 @@ public partial class LibraryView : UserControl
         var prms = x.P.Where(p => !p.StartsWith("Источник", StringComparison.OrdinalIgnoreCase)).ToList();
         if (prms.Count > 0) DetailHost.Children.Add(ParamTable(prms));
 
-        // текст статьи по абзацам
-        if (!string.IsNullOrWhiteSpace(x.H))
-            foreach (var paragraph in SplitParagraphs(x.H))
-                DetailHost.Children.Add(ParagraphBlock(paragraph));
+        if (_cat == 6)
+        {
+            RenderMonster(x);
+        }
+        else
+        {
+            if (!string.IsNullOrWhiteSpace(x.H))
+            {
+                if (_cat == 4) DetailHost.Children.Add(SectionTitle("Описание"));
+                foreach (var paragraph in SplitParagraphs(x.H))
+                {
+                    if (_cat == 4 && (paragraph.StartsWith("Используя ячейку", StringComparison.OrdinalIgnoreCase)
+                        || paragraph.Contains("большего уровня", StringComparison.OrdinalIgnoreCase)))
+                        DetailHost.Children.Add(Callout("На более высоком уровне", paragraph));
+                    else
+                        DetailHost.Children.Add(ParagraphBlock(paragraph));
+                }
+            }
+            if (x.Tb is { Count: > 0 } && !string.IsNullOrWhiteSpace(x.H))
+            {
+                DetailHost.Children.Add(SectionTitle("Таблица"));
+                DetailHost.Children.Add(DataTable(x.Tb));
+            }
+        }
 
         // остальные данные — показать таблицу сразу, если она есть и текст пустой
         if (string.IsNullOrWhiteSpace(x.H) && x.Tb is { Count: > 0 })
@@ -720,7 +798,7 @@ public partial class LibraryView : UserControl
         Margin = new Thickness(0, 14, 0, 2),
     };
 
-    private static Control FeatureRow(int level, string title, string body, bool isSub = false)
+    private Control FeatureRow(int level, string title, string body, bool isSub = false)
     {
         var sp = new StackPanel { Spacing = 3 };
         var head = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -745,15 +823,13 @@ public partial class LibraryView : UserControl
         });
         sp.Children.Add(head);
         if (!string.IsNullOrWhiteSpace(body))
-            sp.Children.Add(new TextBlock
+            foreach (var paragraph in SplitParagraphs(body))
             {
-                Text = body,
-                FontSize = 13,
-                LineHeight = 20,
-                Foreground = Pal.B("#c9b8a4"),
-                TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 2, 0, 0),
-            });
+                var c = ParagraphBlock(paragraph);
+                c.Margin = new Thickness(0, 2, 0, 0);
+                if (c is TextBlock tb) { tb.FontSize = 13; tb.LineHeight = 20; tb.Foreground = Pal.B("#c9b8a4"); }
+                sp.Children.Add(c);
+            }
 
         return new Border
         {
@@ -968,6 +1044,187 @@ public partial class LibraryView : UserControl
         };
     }
 
+    private static string Rx(string text, string pattern)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(text, pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value.Trim() : "";
+        }
+        catch { return ""; }
+    }
+
+    private static string StatValue(string text, string pattern)
+    {
+        try
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(text, pattern,
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Singleline);
+            if (!m.Success) return "";
+            return m.Groups.Count > 2 && m.Groups[2].Success && !string.IsNullOrWhiteSpace(m.Groups[2].Value)
+                ? m.Groups[1].Value.Trim() + " " + m.Groups[2].Value.Trim()
+                : m.Groups[1].Value.Trim();
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>Лист монстра: характеристики, способности и блоки действий.</summary>
+    private void RenderMonster(LibEntry x)
+    {
+        var h = (x.H ?? "").Replace("\r\n", "\n");
+        var lines = h.Split('\n');
+
+        // подзаголовок: размер/тип/мировоззрение
+        string subtitle = "";
+        foreach (var raw in lines)
+        {
+            var t = raw.Trim().TrimStart('•', ' ').Trim();
+            if (t.Length < 8) continue;
+            if (t.StartsWith("Класс Защиты", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("Хиты", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("Скорость", StringComparison.OrdinalIgnoreCase)) continue;
+            if (System.Text.RegularExpressions.Regex.IsMatch(t,
+                @"^(Крошечн|Маленьк|Средн|Больш|Огромн|Громадн)", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            { subtitle = t; break; }
+        }
+
+        if (!string.IsNullOrWhiteSpace(subtitle))
+            DetailHost.Children.Add(new TextBlock
+            {
+                Text = subtitle, FontSize = 14, FontStyle = FontStyle.Italic,
+                Foreground = Pal.B("#c9b8a4"), Margin = new Thickness(0, 4, 0, 8),
+                TextWrapping = TextWrapping.Wrap,
+            });
+
+        // боевые характеристики карточками
+        string ac = Rx(h, @"Класс Защиты\s*(\d+)");
+        string init = StatValue(h, @"Инициатива\s*([+\-−]?\d+)\s*(\([^)]*\))");
+        string hp = StatValue(h, @"Хиты\s*(\d+)\s*(\([^)]*\))");
+        string speed = Rx(h, @"Скорость\s*([^\n•]+)");
+        if (string.IsNullOrWhiteSpace(hp)) hp = Rx(h, @"Хиты\s*(\d+)");
+        if (string.IsNullOrWhiteSpace(init)) init = Rx(h, @"Инициатива\s*([+\-−]?\d+)");
+
+        var chips = new WrapPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+        void Chip(string label, string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return;
+            var sp = new StackPanel { Spacing = 1 };
+            sp.Children.Add(new TextBlock { Text = label.ToUpperInvariant(), FontSize = 9.5, LetterSpacing = 0.6, Foreground = Pal.B("#8d7a66") });
+            sp.Children.Add(new TextBlock { Text = value, FontSize = 14, FontWeight = FontWeight.SemiBold, Foreground = Pal.B("#efe3d2") });
+            chips.Children.Add(new Border
+            {
+                Background = Pal.B("#1c1714"), BorderBrush = Pal.B("#2a211a"), BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8), Margin = new Thickness(0, 0, 8, 8),
+                MinWidth = 92, Child = sp,
+            });
+        }
+        Chip("Класс защиты", ac);
+        Chip("Инициатива", init);
+        Chip("Хиты", hp);
+        Chip("Скорость", speed);
+        Chip("Опасность", x.Cr);
+        DetailHost.Children.Add(chips);
+
+        // характеристики: СИЛ..ХАР (оценка / модификатор / спасбросок)
+        var abil = System.Text.RegularExpressions.Regex.Matches(h,
+            @"(СИЛ|ЛОВ|ТЕЛ|ИНТ|МДР|ХАР)\s*(\d+)\s*([+\-−]?\d+)\s*([+\-−]?\d+)",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (abil.Count >= 6)
+        {
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,*,*,*,*,*"),
+                Margin = new Thickness(0, 2, 0, 10),
+            };
+            for (int i = 0; i < 6; i++)
+            {
+                var m = abil[i];
+                var cell = new StackPanel { Spacing = 2, HorizontalAlignment = HorizontalAlignment.Center };
+                cell.Children.Add(new TextBlock { Text = m.Groups[1].Value.ToUpperInvariant(), FontSize = 10.5, LetterSpacing = 0.8, Foreground = Pal.B("#8d7a66"), HorizontalAlignment = HorizontalAlignment.Center });
+                cell.Children.Add(new TextBlock { Text = m.Groups[2].Value, FontSize = 20, FontWeight = FontWeight.Bold, Foreground = Pal.B("#f6e7cf"), HorizontalAlignment = HorizontalAlignment.Center });
+                cell.Children.Add(new TextBlock { Text = m.Groups[3].Value + " / " + m.Groups[4].Value, FontSize = 11, Foreground = Pal.B("#9c8b78"), HorizontalAlignment = HorizontalAlignment.Center });
+                var b = new Border
+                {
+                    Background = Pal.B("#1c1714"), BorderBrush = Pal.B("#2a211a"), BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(10), Padding = new Thickness(8, 8), Margin = new Thickness(4),
+                    Child = cell,
+                };
+                Grid.SetColumn(b, i);
+                grid.Children.Add(b);
+            }
+            DetailHost.Children.Add(grid);
+        }
+
+        // строки сведений: навыки, чувства, языки, сопротивления...
+        var info = new List<string>();
+        foreach (var raw in lines)
+        {
+            var t = raw.Trim();
+            if (!t.StartsWith("•", StringComparison.Ordinal) && !t.StartsWith("-", StringComparison.Ordinal)) continue;
+            var body = t[1..].Trim();
+            foreach (var key in new[] { "Спасброски", "Навыки", "Сопротивление", "Уязвимость", "Иммунитет",
+                                        "Чувства", "Языки", "Среда обитания", "Сокровища", "Опасность" })
+            {
+                if (body.StartsWith(key, StringComparison.OrdinalIgnoreCase))
+                {
+                    var val = body[key.Length..].Trim();
+                    if (!string.IsNullOrWhiteSpace(val)) info.Add(key + ": " + val);
+                    break;
+                }
+            }
+        }
+        if (info.Count > 0) DetailHost.Children.Add(ParamTable(info));
+
+        // блоки действий/реакций
+        string[] sectionNames = { "Особенности", "Действия", "Бонусные действия", "Реакции", "Легендарные действия", "Логово" };
+        int pos = 0;
+        var sections = new List<(string Name, string Body)>();
+        var order = new List<(int Pos, string Name)>();
+        foreach (var name in sectionNames)
+        {
+            var idx = h.IndexOf("• " + name, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0) idx = h.IndexOf("\n" + name, StringComparison.OrdinalIgnoreCase);
+            if (idx >= 0) order.Add((idx, name));
+        }
+        order.Sort((a, b) => a.Pos.CompareTo(b.Pos));
+        for (int i = 0; i < order.Count; i++)
+        {
+            int start = order[i].Pos;
+            int end = i + 1 < order.Count ? order[i + 1].Pos : h.Length;
+            var body = h[start..end].Replace("• " + order[i].Name, "").Replace("\n" + order[i].Name, "").Trim();
+            if (body.Length > 0) sections.Add((order[i].Name, body));
+        }
+
+        if (sections.Count == 0)
+        {
+            // нет структуры — обычный текст
+            foreach (var paragraph in SplitParagraphs(h)) DetailHost.Children.Add(ParagraphBlock(paragraph));
+        }
+        else
+        {
+            foreach (var (name, body) in sections)
+            {
+                DetailHost.Children.Add(SectionTitle(name));
+                foreach (var paragraph in SplitParagraphs(body))
+                {
+                    if (paragraph.StartsWith("•", StringComparison.Ordinal)) { DetailHost.Children.Add(ParagraphBlock(paragraph)); continue; }
+                    var dot = paragraph.IndexOf('.');
+                    if (dot > 0 && dot < 80)
+                    {
+                        var head = paragraph[..(dot + 1)];
+                        var rest = paragraph[(dot + 1)..].Trim();
+                        var sp = new StackPanel { Spacing = 3, Margin = new Thickness(0, 4, 0, 4) };
+                        sp.Children.Add(new TextBlock { Text = head, FontSize = 14, FontWeight = FontWeight.Bold, Foreground = Pal.B("#f0c27b"), TextWrapping = TextWrapping.Wrap });
+                        if (rest.Length > 0) sp.Children.Add(ParagraphBlock(rest));
+                        DetailHost.Children.Add(sp);
+                    }
+                    else DetailHost.Children.Add(ParagraphBlock(paragraph));
+                }
+            }
+        }
+    }
+
     private static IEnumerable<string> SplitParagraphs(string text)
     {
         var parts = text.Replace("\r\n", "\n").Split('\n');
@@ -985,17 +1242,90 @@ public partial class LibraryView : UserControl
         if (buffer.Length > 0) yield return buffer.Trim();
     }
 
-    private static Control ParagraphBlock(string text)
+    private Control ParagraphBlock(string text)
     {
         bool bullet = text.StartsWith("•", StringComparison.Ordinal) || text.StartsWith("-", StringComparison.Ordinal);
-        return new TextBlock
+        var color = Pal.B(bullet ? "#c9b8a4" : "#e9dccb");
+        var margin = new Thickness(bullet ? 16 : 0, 3, 0, 3);
+
+        var pieces = LibraryLinks.Tokenize(text, _edition);
+        bool hasLinks = pieces.Any(p => p.IsLink);
+        if (!hasLinks)
         {
-            Text = text,
-            TextWrapping = TextWrapping.Wrap,
-            FontSize = 14,
-            LineHeight = 23,
-            Foreground = Pal.B(bullet ? "#c9b8a4" : "#e9dccb"),
-            Margin = new Thickness(bullet ? 16 : 0, 3, 0, 3),
+            return new TextBlock
+            {
+                Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+                LineHeight = 23, Foreground = color, Margin = margin,
+            };
+        }
+
+        var panel = new WrapPanel { Orientation = Orientation.Horizontal, Margin = margin };
+        foreach (var piece in pieces)
+        {
+            if (!piece.IsLink)
+            {
+                panel.Children.Add(new TextBlock
+                {
+                    Text = piece.Text, TextWrapping = TextWrapping.Wrap, FontSize = 14,
+                    LineHeight = 23, Foreground = color,
+                });
+            }
+            else
+            {
+                var t = piece.Target!;
+                var link = new Button
+                {
+                    Content = piece.Text,
+                    Padding = new Thickness(0),
+                    Margin = new Thickness(0),
+                    Background = Brushes.Transparent,
+                    BorderThickness = new Thickness(0),
+                    Foreground = Pal.B("#e0b072"),
+                    FontSize = 14,
+                    Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                    VerticalAlignment = VerticalAlignment.Top,
+                };
+                ToolTip.SetTip(link, "Открыть: " + piece.Text);
+                var target = t;
+                link.Click += (_, _) => OpenEntry(target.Cat, target.Name, target.Edition);
+                panel.Children.Add(link);
+            }
+        }
+        return panel;
+    }
+
+    private static string Cap(string s) =>
+        string.IsNullOrEmpty(s) ? s : char.ToUpperInvariant(s[0]) + s[1..];
+
+    private Control Callout(string title, string text)
+    {
+        var sp = new StackPanel { Spacing = 4 };
+        sp.Children.Add(new TextBlock
+        {
+            Text = title.ToUpperInvariant(), FontSize = 10.5, LetterSpacing = 0.8,
+            FontWeight = FontWeight.Bold, Foreground = Pal.B("#e0b072"),
+        });
+        sp.Children.Add(ParagraphBlock(text));
+        return new Border
+        {
+            Background = Pal.B("#221b16"),
+            BorderBrush = Pal.B("#4a3728"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(14, 10),
+            Margin = new Thickness(0, 8, 0, 4),
+            Child = sp,
         };
     }
+
+    private static string RarityHex(string rar) => rar switch
+    {
+        "обычный" => "#9c8b78",
+        "необычный" => "#6fae74",
+        "редкий" => "#6d9fe0",
+        "очень редкий" => "#a07ce0",
+        "легендарный" => "#e0a94a",
+        "артефакт" => "#cf6a7d",
+        _ => "#b7a794",
+    };
 }
