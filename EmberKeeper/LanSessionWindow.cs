@@ -526,6 +526,30 @@ public sealed class LanSessionWindow : Window
 
     public event Action? CharacterChanged;
 
+    /// <summary>Публикует изменения из мастерского листа только игроку, которому назначен этот герой.</summary>
+    public void PublishCharacterSnapshot(Hero hero)
+    {
+        var host = _host;
+        if (host == null || hero == null) return;
+
+        var playerId = host.GetAssignedPlayerId(hero.Id);
+        if (playerId == null) return;
+
+        _ = PublishAsync();
+        async System.Threading.Tasks.Task PublishAsync()
+        {
+            try
+            {
+                await host.PublishCharacterSnapshotAsync(playerId, CreatePlayerCharacter(hero));
+            }
+            catch (Exception ex)
+            {
+                Dispatcher.UIThread.Post(() =>
+                    _status.Text = "Не удалось обновить лист игрока: " + ex.Message);
+            }
+        }
+    }
+
     private static PlayerVisibleCharacter CreatePlayerCharacter(Hero hero) => new()
     {
         Id = hero.Id,
