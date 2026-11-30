@@ -233,7 +233,11 @@ public sealed class LanSessionHost : IAsyncDisposable
 
         if (!_characterAssignments.TryGetValue(playerId, out var previous) ||
             !string.Equals(previous, characterId, StringComparison.Ordinal))
+        {
             _playerCharacterSnapshots.TryRemove(playerId, out _);
+            if (_peers.TryGetValue(playerId, out var assignedPeer))
+                _ = assignedPeer.SendAsync(new LanWireMessage { Type = "character.snapshot", Character = null });
+        }
 
         _characterAssignments[playerId] = characterId;
     }
@@ -282,6 +286,8 @@ public sealed class LanSessionHost : IAsyncDisposable
         if (string.IsNullOrWhiteSpace(playerId)) return;
         _characterAssignments.TryRemove(playerId, out _);
         _playerCharacterSnapshots.TryRemove(playerId, out _);
+        if (_peers.TryGetValue(playerId, out var peer))
+            _ = peer.SendAsync(new LanWireMessage { Type = "character.snapshot", Character = null });
     }
 
     /// <summary>
