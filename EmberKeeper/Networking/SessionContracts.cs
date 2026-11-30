@@ -146,6 +146,8 @@ public sealed record PlayerSessionSnapshot
     public IReadOnlyList<PlayerVisibleCharacter> VisibleCharacters { get; init; } =
         Array.Empty<PlayerVisibleCharacter>();
     public string? CurrentPresentation { get; init; }
+    /// <summary>Текст, опубликованный мастером на экран игроков.</summary>
+    public string? CurrentText { get; init; }
     public string? CurrentSceneImage { get; init; }
     public string? CurrentMapImage { get; init; }
 }
