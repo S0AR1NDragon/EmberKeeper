@@ -137,6 +137,60 @@ public sealed record PlayerVisibleCharacter
     public IReadOnlyList<string> PublicConditions { get; init; } = Array.Empty<string>();
 }
 
+/// <summary>Один токен карты, который мастер разрешил показать игрокам.</summary>
+public sealed record PlayerVisibleMapToken
+{
+    public required string Id { get; init; }
+    public required string Name { get; init; }
+    public double X { get; init; }
+    public double Y { get; init; }
+    public double Cells { get; init; } = 1;
+    public string Color { get; init; } = "#d99b4a";
+    public string Type { get; init; } = "mob";
+}
+
+/// <summary>Публичный предмет карты. Скрытые предметы и их названия в снимок не попадают.</summary>
+public sealed record PlayerVisibleMapProp
+{
+    public required string Name { get; init; }
+    public string Icon { get; init; } = "box";
+    public double X { get; init; }
+    public double Y { get; init; }
+    public double Cells { get; init; } = 1;
+}
+
+/// <summary>Публичный шаблон области на карте.</summary>
+public sealed record PlayerVisibleMapTemplate
+{
+    public string Kind { get; init; } = "circle";
+    public double X { get; init; }
+    public double Y { get; init; }
+    public double SizeFeet { get; init; }
+    public double Angle { get; init; }
+}
+
+/// <summary>
+/// Безопасная проекция карты. В ней нет локального пути фона, стен мастера,
+/// ссылок на внутренние модели, скрытых токенов/предметов/шаблонов или их заметок.
+/// Маски ячеек передаются в порядке строк: индекс = row * Columns + column.
+/// </summary>
+public sealed record PlayerMapSnapshot
+{
+    public required string Name { get; init; }
+    public int Columns { get; init; }
+    public int Rows { get; init; }
+    public int GridSize { get; init; }
+    public int FeetPerCell { get; init; }
+    public string GridShape { get; init; } = "square";
+    public bool GridVisible { get; init; }
+    public bool FogEnabled { get; init; }
+    public IReadOnlyList<bool> VisibleCells { get; init; } = Array.Empty<bool>();
+    public IReadOnlyList<bool> ExploredCells { get; init; } = Array.Empty<bool>();
+    public IReadOnlyList<PlayerVisibleMapToken> Tokens { get; init; } = Array.Empty<PlayerVisibleMapToken>();
+    public IReadOnlyList<PlayerVisibleMapProp> Props { get; init; } = Array.Empty<PlayerVisibleMapProp>();
+    public IReadOnlyList<PlayerVisibleMapTemplate> Templates { get; init; } = Array.Empty<PlayerVisibleMapTemplate>();
+}
+
 /// <summary>Минимальный снимок сессии для клиента игрока — без секретов мастера и чужих листов.</summary>
 public sealed record PlayerSessionSnapshot
 {
@@ -145,6 +199,7 @@ public sealed record PlayerSessionSnapshot
     public required IReadOnlyList<string> ConnectedPlayers { get; init; }
     public IReadOnlyList<PlayerVisibleCharacter> VisibleCharacters { get; init; } =
         Array.Empty<PlayerVisibleCharacter>();
+    public PlayerMapSnapshot? Map { get; init; }
     public string? CurrentPresentation { get; init; }
     /// <summary>Текст, опубликованный мастером на экран игроков.</summary>
     public string? CurrentText { get; init; }
