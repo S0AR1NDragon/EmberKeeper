@@ -218,6 +218,13 @@ public sealed record PlayerVisibleMapTemplate
 public sealed record PlayerMapSnapshot
 {
     public required string Name { get; init; }
+    /// <summary>SHA-256 of the player-safe, resized background image.</summary>
+    public string? BackgroundImageId { get; init; }
+    /// <summary>Base64 image bytes, sent only when the player does not have this image yet.</summary>
+    public string? BackgroundImageBase64 { get; init; }
+    public double BackgroundScale { get; init; }
+    public double GridOffsetX { get; init; }
+    public double GridOffsetY { get; init; }
     public int Columns { get; init; }
     public int Rows { get; init; }
     public int GridSize { get; init; }
