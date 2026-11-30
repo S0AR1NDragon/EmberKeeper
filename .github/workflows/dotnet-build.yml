@@ -34,3 +34,6 @@ jobs:
 
       - name: LAN transport self-test
         run: dotnet run --project EmberKeeper/EmberKeeper.csproj --configuration Release --no-build -- --network-selftest
+
+      - name: Build Player application
+        run: dotnet build EmberKeeper.Player/EmberKeeper.Player.csproj --configuration Release
