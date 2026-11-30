@@ -487,6 +487,8 @@ public sealed class PlayerMainWindow : Window
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(snapshot.CurrentPresentation))
             parts.Add(snapshot.CurrentPresentation);
+        if (!string.IsNullOrWhiteSpace(snapshot.CurrentText))
+            parts.Add(snapshot.CurrentText);
         if (!string.IsNullOrWhiteSpace(snapshot.CurrentMapImage))
             parts.Add("Мастер передаёт игровую карту.");
         if (!string.IsNullOrWhiteSpace(snapshot.CurrentSceneImage))
