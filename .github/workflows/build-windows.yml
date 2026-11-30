@@ -1,0 +1,37 @@
+name: EmberKeeper Windows build
+
+on:
+  push:
+    branches:
+      - redesign/emberkeeper-workspace-v2
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Restore
+        run: dotnet restore EmberKeeper/EmberKeeper.csproj
+      - name: Build
+        run: dotnet build EmberKeeper/EmberKeeper.csproj -c Release --no-restore
+      - name: Publish portable app
+        run: dotnet publish EmberKeeper/EmberKeeper.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/EmberKeeper
+      - name: Package portable app
+        shell: pwsh
+        run: Compress-Archive -Path "dist/EmberKeeper/*" -DestinationPath "dist/EmberKeeper-Windows-x64.zip" -CompressionLevel Optimal
+      - name: Upload build
+        uses: actions/upload-artifact@v4
+        with:
+          name: EmberKeeper-Windows-x64
+          path: dist/EmberKeeper-Windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
