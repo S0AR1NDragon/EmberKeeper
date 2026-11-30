@@ -740,9 +740,10 @@ public sealed class LanSessionWindow : Window
                             var root = fields.RootElement;
                             var spellDc = 0;
                             var spellAtk = 0;
+                            JsonElement slots = default;
                             valid = TryReadInt(root, "dc", 0, 50, out spellDc) &&
                                     TryReadInt(root, "attack", -20, 50, out spellAtk) &&
-                                    root.TryGetProperty("slots", out var slots) &&
+                                    root.TryGetProperty("slots", out slots) &&
                                     slots.ValueKind == JsonValueKind.Array &&
                                     slots.GetArrayLength() == 9;
                             var parsedSlots = new List<int>();
