@@ -12,7 +12,7 @@ namespace EmberKeeper;
 public partial class MainWindow : Window
 {
     // индексы разделов (совпадают с порядком Nav)
-    private const int IxHome = 0, IxMap = 1, IxInit = 2, IxSlides = 3, IxHeroes = 4, IxLib = 5, IxNpc = 6, IxRel = 7, IxCodex = 8;
+    private const int IxHome = 0, IxMap = 1, IxInit = 2, IxSlides = 3, IxHeroes = 4, IxLib = 5, IxNpc = 6, IxRel = 7, IxCodex = 8, IxBest = 9;
 
     public static readonly (string Icon, string Label, string Hint)[] Nav =
     {
@@ -25,6 +25,7 @@ public partial class MainWindow : Window
         ("users", "НПС", "Персонажи мастера"),
         ("link", "Связи", "Отношения и фракции"),
         ("sparkle", "Справочник", "Состояния"),
+        ("skull", "Мой бестиарий", "Свои монстры"),
     };
 
     private readonly HomePage _home;
@@ -36,6 +37,7 @@ public partial class MainWindow : Window
     private readonly NpcPage _npcs;
     private readonly RelationsPage _relations;
     private readonly GlossaryPage _glossary;
+    private readonly HomebrewBestiaryPage _homebrew;
 
     private readonly List<Border> _navItems = new();
     private readonly List<TextBlock> _navLabels = new();
@@ -60,6 +62,7 @@ public partial class MainWindow : Window
         _npcs = new NpcPage();
         _relations = new RelationsPage();
         _glossary = new GlossaryPage();
+        _homebrew = new HomebrewBestiaryPage();
 
         _home.Navigate = ShowTab;
         _home.OnExport = ExportCampaign;
@@ -75,6 +78,7 @@ public partial class MainWindow : Window
         _lib.AddToMap = (name, cr, mt, ed) => { _map.AddFromBestiary(name, cr, mt, ed); ShowTab(IxMap); };
         _lib.OpenCondition = term => { ShowTab(IxCodex); _glossary.Select(term ?? ""); };
         _lib.CreateHero = (klass, sub, hitDie) => { _heroes.CreateFromClass(klass, sub, hitDie); ShowTab(IxHeroes); };
+        _homebrew.ToMap = m => { _map.AddCustomMonster(m); ShowTab(IxMap); };
 
         SetupTopbar();
         ApplyLayoutChrome();
@@ -314,6 +318,7 @@ public partial class MainWindow : Window
             IxNpc => _npcs,
             IxRel => _relations,
             IxCodex => _glossary,
+            IxBest => _homebrew,
             _ => (Control)_lib,
         };
 

@@ -31,6 +31,24 @@ public partial class MapPage : UserControl
         _doc = _book.Maps[_book.Active];
         _view = new MapView(_doc) { DoubleClick = () => OpenQuickForSelected() };
 
+        var testMap = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_CUSTOMMAP");
+        if (!string.IsNullOrEmpty(testMap))
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    LoadCustomMap(testMap);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "custommap.txt"),
+                        "maps=" + _book.Maps.Count + "; active=" + _book.Active + "; name=" + _doc.Name + "; bg=" + (_doc.Background ?? "") + "; cols=" + _doc.Cols + "; rows=" + _doc.Rows);
+                }
+                catch (Exception ex)
+                {
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "custommap.txt"), "ошибка: " + ex);
+                }
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
+
         var testEnc = Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ENC");
         if (!string.IsNullOrEmpty(testEnc))
         {
@@ -1481,6 +1499,99 @@ public partial class MapPage : UserControl
         }
         catch { }
         return (hp, ac, init, extra);
+    }
+
+
+    /// <summary>Загрузить свою картинку карты как новую локацию.</summary>
+    private async void OnLoadCustomMap(object? sender, RoutedEventArgs e)
+    {
+        var owner = TopLevel.GetTopLevel(this) as Window;
+        var path = await FilePickerDialog.Pick(owner, "Выбрать картинку карты",
+            "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif");
+        if (string.IsNullOrEmpty(path)) return;
+        LoadCustomMap(path);
+    }
+
+    private void LoadCustomMap(string path)
+    {
+        try
+        {
+            SaveAll();
+            var name = System.IO.Path.GetFileNameWithoutExtension(path);
+            if (string.IsNullOrWhiteSpace(name)) name = "Своя карта";
+            var doc = MapStore.NewMap(name);
+            var dest = CopyExternalBackground(path);
+            if (!string.IsNullOrEmpty(dest)) doc.Background = dest;
+
+            _book.Maps.Add(doc);
+            _book.Active = _book.Maps.Count - 1;
+            RefreshLocations();
+            BindMap(doc);
+
+            if (!string.IsNullOrEmpty(dest))
+            {
+                var sz = ImageSize(dest);
+                if (sz.Width > 0 && sz.Height > 0) FitMapToImage(sz);
+                _view.SetBackground(dest);
+                _doc.EnsureVision();
+            }
+            SaveAll();
+            Sync();
+            _view.InvalidateVisual();
+        }
+        catch { }
+    }
+
+    /// <summary>Скопировать внешнюю картинку в папку кампании.</summary>
+    private static string? CopyExternalBackground(string path)
+    {
+        try
+        {
+            if (!System.IO.File.Exists(path)) return null;
+            var destDir = System.IO.Path.Combine(AppPaths.Dir, "backgrounds");
+            System.IO.Directory.CreateDirectory(destDir);
+            var baseName = System.IO.Path.GetFileNameWithoutExtension(path);
+            var ext = System.IO.Path.GetExtension(path);
+            if (string.IsNullOrEmpty(ext)) ext = ".png";
+            var safe = new string(baseName.Where(c => !System.IO.Path.GetInvalidFileNameChars().Contains(c)).ToArray());
+            if (string.IsNullOrWhiteSpace(safe)) safe = "map";
+            var dest = System.IO.Path.Combine(destDir, safe + ext);
+            if (System.IO.File.Exists(dest)) dest = System.IO.Path.Combine(destDir, safe + "-" + DateTime.Now.ToString("HHmmss") + ext);
+            System.IO.File.Copy(path, dest, true);
+            return dest;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>Поставить своего монстра из личного бестиария на карту.</summary>
+    public void AddCustomMonster(HomebrewMonster m)
+    {
+        if (m == null) return;
+        var notes = "Свой монстр";
+        if (!string.IsNullOrWhiteSpace(m.Cr)) notes += " · ОП " + m.Cr;
+        if (!string.IsNullOrWhiteSpace(m.Type)) notes += " · " + m.Type;
+        if (!string.IsNullOrWhiteSpace(m.Attacks)) notes += "\n" + m.Attacks.Trim();
+        if (!string.IsNullOrWhiteSpace(m.Features)) notes += "\n" + m.Features.Trim();
+        if (!string.IsNullOrWhiteSpace(m.Notes)) notes += "\n" + m.Notes.Trim();
+
+        var t = new Token
+        {
+            Name = string.IsNullOrWhiteSpace(m.Name) ? "Монстр" : m.Name,
+            Type = "mob",
+            Ref = m.Name,
+            Color = "#7c2a2c",
+            X = 5 + _doc.Tokens.Count % 10,
+            Y = 5 + _doc.Tokens.Count / 10,
+            Hp = Math.Max(1, m.Hp),
+            MaxHp = Math.Max(1, m.Hp),
+            Ac = m.Ac,
+            Notes = notes,
+        };
+        _doc.Tokens.Add(t);
+        SaveAll();
+        _view.SetSelected(t);
+        Sync();
+        _view.InvalidateVisual();
     }
 
     public void AddFromBestiary(string name, string cr, string mtype, string? edition = null)

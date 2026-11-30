@@ -83,6 +83,7 @@
         <TextBlock Text="Локация:" VerticalAlignment="Center" Foreground="{DynamicResource C_9c8b78}" FontSize="12" Margin="0,0,8,0" />
         <ComboBox x:Name="LocCombo" Width="200" Margin="0,0,6,6" SelectionChanged="OnLocationChanged" />
         <Button Classes="tool" Content="Добавить" Click="OnAddLocation" />
+          <Button Classes="tool" Content="Своя карта…" Click="OnLoadCustomMap" />
         <Button Classes="tool" Content="Удалить" Click="OnDeleteLocation" />
         <Button Classes="tool" Content="Имя" Click="OnRenameLocation" />
         <Border Width="1" Background="{DynamicResource C_2a211a}" Margin="6,2,12,8" />
