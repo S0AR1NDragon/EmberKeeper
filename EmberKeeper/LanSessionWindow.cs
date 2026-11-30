@@ -17,6 +17,8 @@ public sealed class LanSessionWindow : Window
     private readonly TextBlock _address;
     private readonly TextBlock _pairingCode;
     private readonly TextBlock _players;
+    private readonly ComboBox _assignmentPlayer;
+    private readonly ComboBox _assignmentHero;
     private readonly TextBlock _chatLog;
     private readonly ComboBox _chatTarget;
     private readonly TextBox _chatInput;
@@ -138,6 +140,30 @@ public sealed class LanSessionWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         body.Children.Add(_players);
+
+        body.Children.Add(Section("НАЗНАЧЕНИЕ ЛИСТОВ ПЕРСОНАЖЕЙ"));
+        var assignmentGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*"),
+            ColumnSpacing = 8
+        };
+        _assignmentPlayer = new ComboBox
+        {
+            ItemsSource = Array.Empty<PlayerChoice>(),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        _assignmentHero = new ComboBox
+        {
+            ItemsSource = HeroStore.Load().Select(h => new HeroChoice(h.Id, h.Name)).ToArray(),
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        assignmentGrid.Children.Add(_assignmentPlayer);
+        Grid.SetColumn(_assignmentHero, 1);
+        assignmentGrid.Children.Add(_assignmentHero);
+        body.Children.Add(assignmentGrid);
+        var assignButton = MakeButton("Назначить лист выбранному игроку", true);
+        assignButton.Click += (_, _) => AssignSelectedCharacter();
+        body.Children.Add(assignButton);
 
         body.Children.Add(Section("ЧТО ВИДЯТ ИГРОКИ"));
         _shareText = new TextBox
@@ -288,6 +314,8 @@ public sealed class LanSessionWindow : Window
                 : string.Join(Environment.NewLine, addresses.Select(ip => ip + ":" + host.Port));
             _status.Text = "Хост запущен · порт " + host.Port;
             _players.Text = "Пока никто не подключился.";
+            RefreshHeroChoices();
+            RefreshAssignmentPlayers(Array.Empty<ConnectedPlayerInfo>());
             _editMode.SelectedIndex = 0;
             _stopButton.IsEnabled = true;
         }
@@ -369,6 +397,8 @@ public sealed class LanSessionWindow : Window
                 ? "Пока никто не подключился."
                 : string.Join(Environment.NewLine, players.Select((p, i) => (i + 1) + ". " + p.DisplayName));
 
+            RefreshAssignmentPlayers(players);
+
             var selected = _chatTarget.SelectedItem as ChatTarget;
             var targets = new List<ChatTarget> { new("Общий чат", null) };
             targets.AddRange(players.Select(p => new ChatTarget(p.DisplayName + " · личный", p.Id)));
@@ -378,6 +408,54 @@ public sealed class LanSessionWindow : Window
                 : targets.FindIndex(t => t.PlayerId == selected.PlayerId);
             _chatTarget.SelectedIndex = selectedIndex >= 0 ? selectedIndex : 0;
         });
+    }
+
+    private void RefreshAssignmentPlayers(IReadOnlyList<ConnectedPlayerInfo> players)
+    {
+        var selected = _assignmentPlayer.SelectedItem as PlayerChoice;
+        var choices = players.Select(p => new PlayerChoice(p.Id, p.DisplayName)).ToList();
+        _assignmentPlayer.ItemsSource = choices;
+        var index = selected == null ? 0 : choices.FindIndex(p => p.PlayerId == selected.PlayerId);
+        _assignmentPlayer.SelectedIndex = choices.Count == 0 ? -1 : (index >= 0 ? index : 0);
+    }
+
+    private void RefreshHeroChoices()
+    {
+        var selected = _assignmentHero.SelectedItem as HeroChoice;
+        var choices = HeroStore.Load()
+            .Select(h => new HeroChoice(h.Id, h.Name))
+            .OrderBy(h => h.Name, StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        _assignmentHero.ItemsSource = choices;
+        var index = selected == null ? 0 : choices.FindIndex(h => h.CharacterId == selected.CharacterId);
+        _assignmentHero.SelectedIndex = choices.Count == 0 ? -1 : (index >= 0 ? index : 0);
+    }
+
+    private void AssignSelectedCharacter()
+    {
+        var host = _host;
+        if (host == null)
+        {
+            _status.Text = "Сначала запусти LAN-хост.";
+            return;
+        }
+
+        if (_assignmentPlayer.SelectedItem is not PlayerChoice player ||
+            _assignmentHero.SelectedItem is not HeroChoice hero)
+        {
+            _status.Text = "Выбери подключённого игрока и персонажа.";
+            return;
+        }
+
+        try
+        {
+            host.AssignCharacterToPlayer(player.PlayerId, hero.CharacterId);
+            _status.Text = $"Игроку «{player.Name}» назначен лист «{hero.Name}».";
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Не удалось назначить лист: " + ex.Message;
+        }
     }
 
     private async System.Threading.Tasks.Task SendChatAsync()
@@ -445,6 +523,30 @@ public sealed class LanSessionWindow : Window
         CornerRadius = new CornerRadius(10),
         Padding = new Thickness(14)
     };
+
+    private sealed class PlayerChoice
+    {
+        public PlayerChoice(string playerId, string name)
+        {
+            PlayerId = playerId;
+            Name = name;
+        }
+        public string PlayerId { get; }
+        public string Name { get; }
+        public override string ToString() => Name;
+    }
+
+    private sealed class HeroChoice
+    {
+        public HeroChoice(string characterId, string name)
+        {
+            CharacterId = characterId;
+            Name = name;
+        }
+        public string CharacterId { get; }
+        public string Name { get; }
+        public override string ToString() => Name;
+    }
 
     private sealed class ChatTarget
     {
