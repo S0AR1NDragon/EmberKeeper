@@ -187,14 +187,29 @@ public static class HeroStore
 
     /// <summary>Сохранить героев в конкретную кампанию.</summary>
     public static void SaveFor(string dir, List<Hero> list)
+        => TrySaveFor(dir, list);
+
+    /// <summary>
+    /// Надёжно сохраняет героев конкретной кампании и сообщает об ошибке вызывающему коду.
+    /// </summary>
+    public static bool TrySaveFor(string dir, List<Hero> list)
     {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        var path = System.IO.Path.Combine(dir, "heroes.json");
+        var tempPath = path + ".tmp";
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(System.IO.Path.Combine(dir, "heroes.json"),
-                JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, path, true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            return false;
+        }
     }
 
     /// <summary>Все герои из всех кампаний (для режима «Все герои»).</summary>
