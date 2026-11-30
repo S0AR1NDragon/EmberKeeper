@@ -35,6 +35,30 @@ public static class LanSessionSelfTest
         host.AssignCharacterToPlayer(alice.PlayerId!, "hero-1");
         host.AssignCharacterToPlayer(bob.PlayerId!, "hero-2");
 
+        var aliceCharacter = NewSource<LanWireMessage>();
+        var bobSawAliceCharacter = false;
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "character.snapshot" && message.Character?.Id == "hero-1")
+                aliceCharacter.TrySetResult(message);
+        };
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "character.snapshot" && message.Character?.Id == "hero-1")
+                bobSawAliceCharacter = true;
+        };
+        await host.PublishCharacterSnapshotAsync(alice.PlayerId!, new PlayerVisibleCharacter
+        {
+            Id = "hero-1",
+            Name = "Лист Алисы",
+            CurrentHitPoints = 22,
+            MaximumHitPoints = 30
+        });
+        var receivedCharacter = await aliceCharacter.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(150);
+        if (receivedCharacter.Character?.Name != "Лист Алисы" || bobSawAliceCharacter)
+            throw new InvalidOperationException("Лист персонажа не был изолирован для назначенного игрока.");
+
         // Проверяем политики видимости до реального обмена данными.
         if (SessionAccessPolicy.CanView(SessionRole.Player, alice.PlayerId, null, PlayerDataVisibility.Hidden))
             throw new InvalidOperationException("Скрытые данные доступны игроку.");
