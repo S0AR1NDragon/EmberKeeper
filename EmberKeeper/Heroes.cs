@@ -143,14 +143,28 @@ public static class HeroStore
         return new();
     }
 
-    public static void Save(List<Hero> list)
+    public static void Save(List<Hero> list) => TrySave(list);
+
+    /// <summary>
+    /// Сохранение с результатом для операций сетевой синхронизации.
+    /// Временный файл создаётся рядом с основным, затем атомарно заменяет его.
+    /// </summary>
+    public static bool TrySave(List<Hero> list)
     {
+        var tempPath = Path + ".tmp";
         try
         {
             Directory.CreateDirectory(AppPaths.Dir);
-            File.WriteAllText(Path, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, Path, true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            return false;
+        }
     }
 
     /// <summary>Загрузить героев из конкретной кампании.</summary>
