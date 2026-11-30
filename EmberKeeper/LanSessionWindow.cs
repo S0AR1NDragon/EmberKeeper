@@ -590,24 +590,139 @@ public sealed class LanSessionWindow : Window
                 }
 
                 var value = CleanPlayerText(document.RootElement.GetString() ?? "", 6000);
+                bool valid = true;
+
                 switch (request.Field)
                 {
                     case CharacterField.Name:
                         if (value.Length == 0) { completion.TrySetResult(false); return; }
                         hero.Name = value[..Math.Min(value.Length, 80)];
                         break;
+
+                    case CharacterField.Appearance:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            hero.Race = ReadString(root, "race", hero.Race, 80);
+                            hero.Class = ReadString(root, "class", hero.Class, 80);
+                            hero.Subclass = ReadString(root, "subclass", hero.Subclass, 80);
+                        }
+                        break;
+
+                    case CharacterField.Personality:
+                        hero.Traits = value;
+                        break;
+
+                    case CharacterField.Backstory:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            hero.Background = ReadString(root, "background", hero.Background, 120);
+                            hero.Goals = ReadString(root, "goals", hero.Goals, 3000);
+                            hero.Allies = ReadString(root, "allies", hero.Allies, 3000);
+                        }
+                        break;
+
+                    case CharacterField.AbilityScores:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            valid = TryReadInt(root, "str", 1, 30, out var str) &&
+                                    TryReadInt(root, "dex", 1, 30, out var dex) &&
+                                    TryReadInt(root, "con", 1, 30, out var con) &&
+                                    TryReadInt(root, "int", 1, 30, out var intel) &&
+                                    TryReadInt(root, "wis", 1, 30, out var wis) &&
+                                    TryReadInt(root, "cha", 1, 30, out var cha);
+                            if (valid)
+                            {
+                                hero.Str = str;
+                                hero.Dex = dex;
+                                hero.Con = con;
+                                hero.Int = intel;
+                                hero.Wis = wis;
+                                hero.Cha = cha;
+                            }
+                        }
+                        break;
+
+                    case CharacterField.SavingThrows:
+                        hero.Saves = CleanPlayerText(value, 256);
+                        break;
+
+                    case CharacterField.Skills:
+                        hero.Skills = CleanPlayerText(value, 512);
+                        break;
+
+                    case CharacterField.ArmorClass:
+                        valid = int.TryParse(value, out var ac) && ac is >= 0 and <= 50;
+                        if (valid) hero.Ac = ac;
+                        break;
+
+                    case CharacterField.HitPoints:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            valid = TryReadInt(root, "hp", 0, 9999, out var hp) &&
+                                    TryReadInt(root, "maxHp", 0, 9999, out var maxHp) &&
+                                    TryReadInt(root, "tempHp", 0, 9999, out var tempHp);
+                            if (valid && maxHp >= hp)
+                            {
+                                hero.Hp = hp;
+                                hero.MaxHp = maxHp;
+                                hero.TempHp = tempHp;
+                            }
+                            else valid = false;
+                        }
+                        break;
+
+                    case CharacterField.Level:
+                        valid = int.TryParse(value, out var level) && level is >= 1 and <= 20;
+                        if (valid) hero.Level = level.ToString();
+                        break;
+
+                    case CharacterField.Speed:
+                        valid = int.TryParse(value, out var speed) && speed is >= 0 and <= 200;
+                        if (valid) hero.Speed = speed;
+                        break;
+
+                    case CharacterField.HitDice:
+                        using (var fields = JsonDocument.Parse(value))
+                        {
+                            var root = fields.RootElement;
+                            hero.HitDice = ReadString(root, "die", hero.HitDice, 24);
+                            valid = TryReadInt(root, "current", 0, 99, out var current) &&
+                                    TryReadInt(root, "maximum", 0, 99, out var maximum) &&
+                                    current <= maximum;
+                            if (valid)
+                            {
+                                hero.HitDiceCurrent = current;
+                                hero.HitDiceMax = maximum;
+                            }
+                        }
+                        break;
+
                     case CharacterField.Inventory:
                         hero.Equipment = value;
                         break;
+
+                    case CharacterField.Features:
+                        hero.Features = value;
+                        break;
+
+                    case CharacterField.Spells:
+                        hero.Spells = value;
+                        break;
+
                     case CharacterField.Notes:
                         hero.Notes = value;
                         break;
+
                     default:
-                        completion.TrySetResult(false);
-                        return;
+                        valid = false;
+                        break;
                 }
 
-                if (!HeroStore.TrySave(heroes))
+                if (!valid || !HeroStore.TrySave(heroes))
                 {
                     completion.TrySetResult(false);
                     return;
@@ -631,6 +746,29 @@ public sealed class LanSessionWindow : Window
         });
 
         return completion.Task;
+    }
+
+    private static string ReadString(JsonElement root, string property, string fallback, int maxLength)
+    {
+        if (!root.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.String)
+            return fallback;
+        return CleanPlayerText(value.GetString() ?? "", maxLength);
+    }
+
+    private static bool TryReadInt(JsonElement root, string property, int minimum, int maximum, out int result)
+    {
+        result = 0;
+        if (!root.TryGetProperty(property, out var value)) return false;
+        if (value.ValueKind == JsonValueKind.Number)
+        {
+            if (!value.TryGetInt32(out result)) return false;
+        }
+        else if (value.ValueKind == JsonValueKind.String)
+        {
+            if (!int.TryParse(value.GetString(), out result)) return false;
+        }
+        else return false;
+        return result >= minimum && result <= maximum;
     }
 
     private static string CleanPlayerText(string value, int maxLength)
