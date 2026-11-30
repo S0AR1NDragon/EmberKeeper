@@ -1,6 +1,9 @@
 using System;
+using System.IO;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Avalonia.Media.Imaging;
 using EmberKeeper.Networking;
 
 namespace EmberKeeper;
@@ -15,7 +18,12 @@ public static class PlayerMapSnapshotFactory
     private const int MaxTokens = 100;
     private const int MaxProps = 80;
     private const int MaxTemplates = 80;
+    private const int MaxBackgroundBytes = 900 * 1024;
     private static readonly Regex HexColor = new("^#[0-9a-fA-F]{6}$", RegexOptions.Compiled);
+    private static readonly object BackgroundCacheLock = new();
+    private static readonly System.Collections.Generic.Dictionary<string, CachedBackground> BackgroundCache =
+        new(StringComparer.OrdinalIgnoreCase);
+    private sealed record CachedBackground(long Length, DateTime LastWriteUtc, string Id, string Base64);
 
     public static PlayerMapSnapshot? Create(MapDoc? map)
     {
@@ -111,9 +119,16 @@ public static class PlayerMapSnapshotFactory
                 }).ToArray()
             : Array.Empty<PlayerVisibleMapTemplate>();
 
+        var background = CreateBackground(map.Background);
+
         return new PlayerMapSnapshot
         {
             Name = SafeText(map.Name, 80),
+            BackgroundImageId = background.Id,
+            BackgroundImageBase64 = background.Base64,
+            BackgroundScale = SafeNumber(map.BgScale),
+            GridOffsetX = Math.Clamp(SafeNumber(map.GridOffX), -100, 100),
+            GridOffsetY = Math.Clamp(SafeNumber(map.GridOffY), -100, 100),
             Columns = columns,
             Rows = rows,
             GridSize = Math.Clamp(map.GridSize, 8, 300),
@@ -127,6 +142,46 @@ public static class PlayerMapSnapshotFactory
             Props = props,
             Templates = templates
         };
+    }
+
+    private static (string? Id, string? Base64) CreateBackground(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return (null, null);
+
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists) return (null, null);
+
+            lock (BackgroundCacheLock)
+            {
+                if (BackgroundCache.TryGetValue(path, out var cached) &&
+                    cached.Length == info.Length && cached.LastWriteUtc == info.LastWriteTimeUtc)
+                    return (cached.Id, cached.Base64);
+            }
+
+            // Ограничиваем ширину и итоговый размер. Приоритет — прислать фоновое изображение,
+            // а не раздувать сообщения и память Player-клиента.
+            foreach (var width in new[] { 1600, 1200, 900 })
+            {
+                var bitmap = ImageCache.Get(path, width);
+                if (bitmap == null) break;
+
+                using var output = new MemoryStream();
+                bitmap.Save(output);
+                if (output.Length > MaxBackgroundBytes) continue;
+
+                var bytes = output.ToArray();
+                var id = Convert.ToHexString(SHA256.HashData(bytes));
+                var base64 = Convert.ToBase64String(bytes);
+                lock (BackgroundCacheLock)
+                    BackgroundCache[path] = new CachedBackground(info.Length, info.LastWriteTimeUtc, id, base64);
+                return (id, base64);
+            }
+        }
+        catch { }
+
+        return (null, null);
     }
 
     private static string SafeText(string? value, int maxLength)
