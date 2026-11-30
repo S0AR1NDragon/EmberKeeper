@@ -660,18 +660,20 @@ public sealed class PlayerMainWindow : Window
             }));
             await Send(CharacterField.Personality, _characterTraits.Text ?? "");
 
-            await Send(CharacterField.AbilityScores, JsonSerializer.Serialize(new
-            {
-                str = abilities[0], dex = abilities[1], con = abilities[2],
-                @int = abilities[3], wis = abilities[4], cha = abilities[5]
-            }));
+            if (abilities.Length == 6)
+                await Send(CharacterField.AbilityScores, JsonSerializer.Serialize(new
+                {
+                    str = abilities[0], dex = abilities[1], con = abilities[2],
+                    @int = abilities[3], wis = abilities[4], cha = abilities[5]
+                }));
             await Send(CharacterField.SavingThrows, _characterSaves.Text ?? "");
             await Send(CharacterField.Skills, _characterSkills.Text ?? "");
             await Send(CharacterField.ArmorClass, _characterArmorClass.Text ?? "");
-            await Send(CharacterField.HitPoints, JsonSerializer.Serialize(new
-            {
-                hp = hitPoints[0], maxHp = hitPoints[1], tempHp = hitPoints[2]
-            }));
+            if (hitPoints.Length == 3)
+                await Send(CharacterField.HitPoints, JsonSerializer.Serialize(new
+                {
+                    hp = hitPoints[0], maxHp = hitPoints[1], tempHp = hitPoints[2]
+                }));
             await Send(CharacterField.Level, _characterLevel.Text ?? "");
             await Send(CharacterField.Speed, _characterSpeed.Text ?? "");
             await Send(CharacterField.Inventory, _characterEquipment.Text ?? "");
