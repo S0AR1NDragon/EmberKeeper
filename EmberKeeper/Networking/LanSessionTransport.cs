@@ -87,6 +87,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     public event Action<IReadOnlyList<ConnectedPlayerInfo>>? PlayersChanged;
     public event Action<SessionChatReceived>? ChatReceived;
     public event Action<SessionCharacterUpdateRequested>? CharacterUpdateRequested;
+    public Func<SessionCharacterUpdateRequested, Task<bool>>? CharacterUpdateHandler { get; set; }
 
     public bool IsRunning => _listener != null;
     public int Port { get; private set; }
@@ -120,8 +121,8 @@ public sealed class LanSessionHost : IAsyncDisposable
     {
         if (IsRunning)
             throw new InvalidOperationException("LAN-сессия уже запущена.");
-        if (port < 1024 || port > 65535)
-            throw new ArgumentOutOfRangeException(nameof(port), "Порт должен быть в диапазоне 1024–65535.");
+        if (port < 0 || port > 65535)
+            throw new ArgumentOutOfRangeException(nameof(port), "Порт должен быть в диапазоне 0–65535.");
 
         _pairingCode = CreatePairingCode();
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -441,9 +442,40 @@ public sealed class LanSessionHost : IAsyncDisposable
                     return;
                 }
 
-                RaiseSafely(CharacterUpdateRequested, new SessionCharacterUpdateRequested(
-                    peer.Id, peer.DisplayName, field, message.CharacterId, message.ValueJson));
-                await peer.SendAsync(new LanWireMessage { Type = "character.update-accepted", CharacterId = message.CharacterId, Field = field.ToString() }, cancellationToken).ConfigureAwait(false);
+                var updateRequest = new SessionCharacterUpdateRequested(
+                    peer.Id, peer.DisplayName, field, message.CharacterId, message.ValueJson);
+                var handler = CharacterUpdateHandler;
+                if (handler == null)
+                {
+                    await peer.SendAsync(new LanWireMessage
+                    {
+                        Type = "error",
+                        Error = "Синхронизация листов пока не подключена в приложении мастера."
+                    }, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                bool applied;
+                try { applied = await handler(updateRequest).ConfigureAwait(false); }
+                catch { applied = false; }
+
+                if (!applied)
+                {
+                    await peer.SendAsync(new LanWireMessage
+                    {
+                        Type = "error",
+                        Error = "Мастер не подтвердил это изменение листа."
+                    }, cancellationToken).ConfigureAwait(false);
+                    return;
+                }
+
+                RaiseSafely(CharacterUpdateRequested, updateRequest);
+                await peer.SendAsync(new LanWireMessage
+                {
+                    Type = "character.update-accepted",
+                    CharacterId = message.CharacterId,
+                    Field = field.ToString()
+                }, cancellationToken).ConfigureAwait(false);
                 break;
             }
             case "ping":
