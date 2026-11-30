@@ -170,8 +170,8 @@ public static class Settings
     private sealed class Data
     {
         public bool Dark { get; set; } = true;
-        public string Style { get; set; } = "amber";
-        public string Design { get; set; } = "b";
+        public string Style { get; set; } = "teal";
+        public string Design { get; set; } = "minimal";
         public string Layout { get; set; } = "rail";
         public string Fonts { get; set; } = "f5";
         public System.Collections.Generic.List<int> NavOrder { get; set; } = new();
