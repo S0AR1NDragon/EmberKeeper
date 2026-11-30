@@ -128,6 +128,84 @@ public sealed class SettingsWindow : Window
 
         content.Children.Add(new TextBlock
         {
+            Text = "Свой акцентный цвет", FontSize = 11, LetterSpacing = 0.6,
+            Foreground = Pal.B("#9c8b78"), Margin = new Thickness(0, 2, 0, 0),
+        });
+        var customAccent = new TextBox
+        {
+            Text = string.IsNullOrWhiteSpace(Pal.CustomAccent) ? "#45B9C7" : Pal.CustomAccent,
+            Watermark = "#45B9C7",
+            Width = 150,
+            Padding = new Thickness(10, 7),
+            CornerRadius = new CornerRadius(8),
+            Background = Pal.B("#1c242a"),
+            Foreground = Pal.B("#efe3d2"),
+            BorderBrush = Pal.B("#303b42"),
+            BorderThickness = new Thickness(1),
+        };
+        var customAccentRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        customAccentRow.Children.Add(customAccent);
+        var applyAccent = new Button
+        {
+            Content = "Применить",
+            Padding = new Thickness(13, 7),
+            CornerRadius = new CornerRadius(8),
+            Background = Pal.B("#cf9245"),
+            Foreground = Pal.B("#100d0b"),
+            BorderBrush = Pal.B("#cf9245"),
+            BorderThickness = new Thickness(1),
+        };
+        applyAccent.Click += (_, _) =>
+        {
+            try
+            {
+                var parsed = Color.Parse(customAccent.Text ?? "");
+                var normalized = $"#{parsed.R:X2}{parsed.G:X2}{parsed.B:X2}";
+                Settings.SaveCustomAccent(normalized);
+                Pal.Set(Pal.Dark, Pal.Style);
+                if (Owner is MainWindow main)
+                {
+                    var state = main.WindowState;
+                    var next = new MainWindow { WindowState = state };
+                    next.Show();
+                    main.Close();
+                }
+                Close();
+            }
+            catch
+            {
+                customAccent.BorderBrush = new SolidColorBrush(Color.Parse("#d46c7d"));
+            }
+        };
+        customAccentRow.Children.Add(applyAccent);
+        var resetAccent = new Button
+        {
+            Content = "Сбросить",
+            Padding = new Thickness(11, 7),
+            CornerRadius = new CornerRadius(8),
+            Background = Pal.B("#1c242a"),
+            Foreground = Pal.B("#efe3d2"),
+            BorderBrush = Pal.B("#303b42"),
+            BorderThickness = new Thickness(1),
+        };
+        resetAccent.Click += (_, _) =>
+        {
+            Settings.SaveCustomAccent("");
+            Pal.Set(Pal.Dark, Pal.Style);
+            if (Owner is MainWindow main)
+            {
+                var state = main.WindowState;
+                var next = new MainWindow { WindowState = state };
+                next.Show();
+                main.Close();
+            }
+            Close();
+        };
+        customAccentRow.Children.Add(resetAccent);
+        content.Children.Add(customAccentRow);
+
+        content.Children.Add(new TextBlock
+        {
             Text = "Освещённость", FontSize = 11, LetterSpacing = 0.6, Foreground = Pal.B("#9c8b78"),
             Margin = new Thickness(0, 2, 0, 0),
         });
