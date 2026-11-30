@@ -231,7 +231,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         if (assignedToAnother)
             throw new InvalidOperationException("Этот лист уже назначен другому игроку.");
 
-        if (_characterAssignments.TryGetValue(playerId, out var previous) &&
+        if (!_characterAssignments.TryGetValue(playerId, out var previous) ||
             !string.Equals(previous, characterId, StringComparison.Ordinal))
             _playerCharacterSnapshots.TryRemove(playerId, out _);
 
@@ -281,6 +281,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     {
         if (string.IsNullOrWhiteSpace(playerId)) return;
         _characterAssignments.TryRemove(playerId, out _);
+        _playerCharacterSnapshots.TryRemove(playerId, out _);
     }
 
     /// <summary>
