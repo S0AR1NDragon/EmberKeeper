@@ -47,11 +47,13 @@ public partial class MainWindow : Window
 
     private int _current = -1;
     private bool _sidebarVisible = true;
+    private LanSessionWindow? _lanWindow;
 
     public MainWindow()
     {
         InitializeComponent();
         Icon = Brand.WindowIcon();
+        Closed += (_, _) => _lanWindow?.Close();
 
         _home = new HomePage();
         _lib = new LibraryView();
@@ -437,6 +439,24 @@ public partial class MainWindow : Window
     }
 
     private void OnPlayerScreen(object? sender, RoutedEventArgs e) => _map.ShowPlayerView();
+
+    private void OnLanSession(object? sender, RoutedEventArgs e)
+    {
+        if (_lanWindow != null)
+        {
+            _lanWindow.Activate();
+            return;
+        }
+
+        var window = new LanSessionWindow();
+        _lanWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_lanWindow, window))
+                _lanWindow = null;
+        };
+        window.Show(this);
+    }
 
     private async void OnGlobalSearch(object? sender, RoutedEventArgs e)
     {
