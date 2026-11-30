@@ -30,6 +30,24 @@ public partial class MapPage : UserControl
         _book = MapStore.Load();
         _doc = _book.Maps[_book.Active];
         _view = new MapView(_doc) { DoubleClick = () => OpenQuickForSelected() };
+
+        if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_ADDBEST") == "1")
+        {
+            Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+            {
+                try
+                {
+                    AddFromBestiary("Ааракокра аэромант", "4", "Элементаль");
+                    var tok = _doc.Tokens.LastOrDefault();
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "addbest.txt"),
+                        $"token={tok?.Name} hp={tok?.Hp}/{tok?.MaxHp} ac={tok?.Ac} init={tok?.Init} notes={tok?.Notes?.Replace("\n", " | ")}");
+                }
+                catch (Exception ex)
+                {
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "addbest.txt"), "ошибка: " + ex.Message);
+                }
+            }, Avalonia.Threading.DispatcherPriority.Loaded);
+        }
         InitializeComponent();
 
         if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_PREVIEW") == "1")
@@ -1378,8 +1396,45 @@ public partial class MapPage : UserControl
         _view.InvalidateVisual();
     }
 
+    /// <summary>Хиты/КД/инициатива монстра из статьи бестиария.</summary>
+    private static (int Hp, int Ac, int Init, string Extra) BestiaryStats(string name, string cr, string mtype)
+    {
+        int hp = 0, ac = 0, init = 0;
+        string extra = "";
+        try
+        {
+            foreach (var ed in new[] { "2024", "2014" })
+            {
+                var entry = DataStore.Load(ed, "bestiary")
+                    .FirstOrDefault(x => string.Equals(x.N, name, StringComparison.OrdinalIgnoreCase))
+                    ?? DataStore.Load(ed, "bestiary")
+                       .FirstOrDefault(x => x.N.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+                if (entry == null) continue;
+                var h = entry.H ?? "";
+                var mAc = System.Text.RegularExpressions.Regex.Match(h, @"Класс Защиты\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*(\d+)\s*\(([^)]*)\)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (!mHp.Success)
+                    mHp = System.Text.RegularExpressions.Regex.Match(h, @"Хиты\s*(\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                var mInit = System.Text.RegularExpressions.Regex.Match(h, @"Инициатива\s*([+\-\u2212]?\d+)", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (mAc.Success && int.TryParse(mAc.Groups[1].Value, out var a)) ac = a;
+                if (mHp.Success && int.TryParse(mHp.Groups[1].Value, out var hpv)) hp = hpv;
+                if (mInit.Success)
+                {
+                    var iv = mInit.Groups[1].Value.Replace('\u2212', '-');
+                    if (int.TryParse(iv, out var ivv)) init = ivv;
+                }
+                if (mHp.Success && mHp.Groups.Count > 2 && mHp.Groups[2].Success)
+                    extra = "Хиты: " + mHp.Groups[1].Value + " (" + mHp.Groups[2].Value + ")";
+                break;
+            }
+        }
+        catch { }
+        return (hp, ac, init, extra);
+    }
+
     public void AddFromBestiary(string name, string cr, string mtype)
     {
+        var stats = BestiaryStats(name, cr, mtype);
         var t = new Token
         {
             Name = name,
@@ -1388,7 +1443,13 @@ public partial class MapPage : UserControl
             Color = "#7c2a2c",
             X = 5 + _doc.Tokens.Count % 10,
             Y = 5 + _doc.Tokens.Count / 10,
-            Notes = (string.IsNullOrEmpty(cr) ? "" : "Опасность: " + cr + "\n") + (string.IsNullOrEmpty(mtype) ? "" : "Тип: " + mtype),
+            Hp = stats.Hp > 0 ? stats.Hp : 10,
+            MaxHp = stats.Hp > 0 ? stats.Hp : 10,
+            Ac = stats.Ac > 0 ? stats.Ac : 10,
+            Init = stats.Init,
+            Notes = (string.IsNullOrEmpty(cr) ? "" : "Опасность: " + cr + "\n")
+                    + (string.IsNullOrEmpty(mtype) ? "" : "Тип: " + mtype)
+                    + (stats.Extra.Length > 0 ? "\n" + stats.Extra : ""),
         };
         _doc.Tokens.Add(t);
         SaveAll();
@@ -1415,17 +1476,19 @@ public partial class MapPage : UserControl
         {
             for (int i = 0; i < g.Count; i++)
             {
+                var stats = BestiaryStats(g.Name, "", "");
                 _doc.Tokens.Add(new Token
                 {
                     Name = g.Count > 1 ? $"{g.Name} {i + 1}" : g.Name,
                     Type = "mob",
                     Ref = g.Name,
+                    Hp = g.Hp > 0 ? g.Hp : (stats.Hp > 0 ? stats.Hp : 10),
+                    MaxHp = g.Hp > 0 ? g.Hp : (stats.Hp > 0 ? stats.Hp : 10),
+                    Ac = g.Ac > 0 ? g.Ac : (stats.Ac > 0 ? stats.Ac : 10),
+                    Init = stats.Init,
                     Color = g.Color,
                     X = startX + idx % cols,
                     Y = startY + idx / cols,
-                    Hp = g.Hp,
-                    MaxHp = g.Hp,
-                    Ac = g.Ac,
                     Notes = notes,
                 });
                 idx++;

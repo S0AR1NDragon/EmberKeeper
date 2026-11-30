@@ -93,7 +93,16 @@ public partial class LibraryView : UserControl
         if (!string.IsNullOrEmpty(testArticle))
         {
             var parts = testArticle.Split(':', 3);
-            if (parts.Length == 3) OpenEntry(parts[1], parts[2], parts[0]);
+            if (parts.Length == 3)
+            {
+                OpenEntry(parts[1], parts[2], parts[0]);
+                if (Environment.GetEnvironmentVariable("EMBERKEEPER_TEST_SCROLL") == "1")
+                    Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                    {
+                        try { DetailScroll.Offset = new Avalonia.Vector(0, DetailScroll.Extent.Height); }
+                        catch { }
+                    }, Avalonia.Threading.DispatcherPriority.Background);
+            }
         }
     }
 
@@ -409,6 +418,15 @@ public partial class LibraryView : UserControl
             { meta.Children.Add(Spacer()); meta.Children.Add(Badge(cls, "#b7a794")); }
         if (!string.IsNullOrWhiteSpace(x.Typ)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(Cap(x.Typ), "#a0a0a0")); }
         if (!string.IsNullOrWhiteSpace(x.Rar)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(Cap(x.Rar), RarityHex(x.Rar))); }
+        var priceLine = x.P.FirstOrDefault(p => p.StartsWith("Рекомендованная стоимость", StringComparison.OrdinalIgnoreCase)
+                                              || p.StartsWith("Стоимость", StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(priceLine))
+        {
+            var pi = priceLine.IndexOf(':');
+            var priceVal = pi > 0 ? priceLine[(pi + 1)..].Trim() : priceLine;
+            meta.Children.Add(Spacer());
+            meta.Children.Add(Badge(priceVal, "#d9c07a"));
+        }
         if (!string.IsNullOrWhiteSpace(x.Cr)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge("ОП " + x.Cr, "#c98a6a")); }
         if (!string.IsNullOrWhiteSpace(x.Mt)) { meta.Children.Add(Spacer()); meta.Children.Add(Badge(x.Mt, "#8fae94")); }
         foreach (var prm in x.P.Where(p => p.StartsWith("Источник", StringComparison.OrdinalIgnoreCase)))
@@ -1248,7 +1266,7 @@ public partial class LibraryView : UserControl
         var color = Pal.B(bullet ? "#c9b8a4" : "#e9dccb");
         var margin = new Thickness(bullet ? 16 : 0, 3, 0, 3);
 
-        var pieces = LibraryLinks.Tokenize(text, _edition);
+        var pieces = LibraryLinks.Tokenize(text, _edition, _cur?.N);
         bool hasLinks = pieces.Any(p => p.IsLink);
         if (!hasLinks)
         {
