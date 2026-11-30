@@ -230,6 +230,13 @@ public partial class HeroesPage : UserControl
         ApplyFilter();
     }
 
+    /// <summary>Перечитать листы после изменений, полученных от подключённых игроков.</summary>
+    public void ReloadFromStore()
+    {
+        _heroes = _allMode ? HeroStore.LoadAll() : HeroStore.Load();
+        Refresh();
+    }
+
     private Hero? Cur => HeroList.SelectedItem as Hero;
 
     public void OpenByName(string name)
