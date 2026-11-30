@@ -34,6 +34,8 @@ public sealed class LanWireMessage
     public string? PrivacyNotice { get; set; }
     public CharacterEditMode? EditMode { get; set; }
     public PlayerSessionSnapshot? Snapshot { get; set; }
+    /// <summary>Лист, назначенный именно этому игроку. Не рассылается остальным участникам.</summary>
+    public PlayerVisibleCharacter? Character { get; set; }
     public IReadOnlyList<ConnectedPlayerInfo>? Players { get; set; }
     public DateTimeOffset? SentAt { get; set; }
 }
@@ -67,6 +69,7 @@ public sealed class LanSessionHost : IAsyncDisposable
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly ConcurrentDictionary<string, string> _characterAssignments = new();
+    private readonly ConcurrentDictionary<string, PlayerVisibleCharacter> _playerCharacterSnapshots = new();
     private readonly ConcurrentDictionary<string, Task> _connectionTasks = new();
     private readonly SemaphoreSlim _connectionGate = new(MaxPendingConnections, MaxPendingConnections);
     private readonly SemaphoreSlim _playerSlots = new(MaxPlayers, MaxPlayers);
@@ -178,6 +181,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         foreach (var peer in _peers.Values)
             peer.Close();
         _characterAssignments.Clear();
+        _playerCharacterSnapshots.Clear();
 
         if (_acceptTask != null)
         {
@@ -221,7 +225,34 @@ public sealed class LanSessionHost : IAsyncDisposable
         if (!_peers.ContainsKey(playerId))
             throw new InvalidOperationException("Игрок уже отключился.");
 
+        if (_characterAssignments.TryGetValue(playerId, out var previous) &&
+            !string.Equals(previous, characterId, StringComparison.Ordinal))
+            _playerCharacterSnapshots.TryRemove(playerId, out _);
+
         _characterAssignments[playerId] = characterId;
+    }
+
+    /// <summary>
+    /// Отправляет и кэширует безопасную копию только назначенному владельцу.
+    /// Этот DTO никогда не добавляется в общий снимок игровой сессии.
+    /// </summary>
+    public Task PublishCharacterSnapshotAsync(string playerId, PlayerVisibleCharacter snapshot)
+    {
+        if (string.IsNullOrWhiteSpace(playerId))
+            throw new ArgumentException("Не указан игрок.", nameof(playerId));
+        if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+        if (!_characterAssignments.TryGetValue(playerId, out var assignedId) ||
+            !string.Equals(assignedId, snapshot.Id, StringComparison.Ordinal))
+            throw new InvalidOperationException("Этот персонаж не назначен выбранному игроку.");
+        if (!_peers.TryGetValue(playerId, out var peer))
+            throw new InvalidOperationException("Игрок уже отключился.");
+
+        _playerCharacterSnapshots[playerId] = snapshot;
+        return peer.SendAsync(new LanWireMessage
+        {
+            Type = "character.snapshot",
+            Character = snapshot
+        });
     }
 
     public void ClearCharacterAssignment(string playerId)
@@ -374,6 +405,8 @@ public sealed class LanSessionHost : IAsyncDisposable
                     PrivacyNotice = "Важно: мастер может просматривать все сообщения, включая личные переписки между игроками.",
                     EditMode = _editMode,
                     Snapshot = currentSnapshot,
+                    Character = _playerCharacterSnapshots.TryGetValue(playerId, out var assignedCharacter)
+                        ? assignedCharacter : null,
                     Players = GetPlayers()
                 }, linked.Token).ConfigureAwait(false);
 
@@ -398,6 +431,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             {
                 _peers.TryRemove(playerId, out _);
                 _characterAssignments.TryRemove(playerId, out _);
+                _playerCharacterSnapshots.TryRemove(playerId, out _);
                 peer?.Dispose();
                 _playerSlots.Release();
                 NotifyPlayersChanged();
