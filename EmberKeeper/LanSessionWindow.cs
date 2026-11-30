@@ -628,12 +628,18 @@ public sealed class LanSessionWindow : Window
                         using (var fields = JsonDocument.Parse(value))
                         {
                             var root = fields.RootElement;
-                            valid = TryReadInt(root, "str", 1, 30, out var str) &&
-                                    TryReadInt(root, "dex", 1, 30, out var dex) &&
-                                    TryReadInt(root, "con", 1, 30, out var con) &&
-                                    TryReadInt(root, "int", 1, 30, out var intel) &&
-                                    TryReadInt(root, "wis", 1, 30, out var wis) &&
-                                    TryReadInt(root, "cha", 1, 30, out var cha);
+                            var str = 0;
+                            var dex = 0;
+                            var con = 0;
+                            var intel = 0;
+                            var wis = 0;
+                            var cha = 0;
+                            valid = TryReadInt(root, "str", 1, 30, out str) &&
+                                    TryReadInt(root, "dex", 1, 30, out dex) &&
+                                    TryReadInt(root, "con", 1, 30, out con) &&
+                                    TryReadInt(root, "int", 1, 30, out intel) &&
+                                    TryReadInt(root, "wis", 1, 30, out wis) &&
+                                    TryReadInt(root, "cha", 1, 30, out cha);
                             if (valid)
                             {
                                 hero.Str = str;
@@ -663,9 +669,12 @@ public sealed class LanSessionWindow : Window
                         using (var fields = JsonDocument.Parse(value))
                         {
                             var root = fields.RootElement;
-                            valid = TryReadInt(root, "hp", 0, 9999, out var hp) &&
-                                    TryReadInt(root, "maxHp", 0, 9999, out var maxHp) &&
-                                    TryReadInt(root, "tempHp", 0, 9999, out var tempHp);
+                            var hp = 0;
+                            var maxHp = 0;
+                            var tempHp = 0;
+                            valid = TryReadInt(root, "hp", 0, 9999, out hp) &&
+                                    TryReadInt(root, "maxHp", 0, 9999, out maxHp) &&
+                                    TryReadInt(root, "tempHp", 0, 9999, out tempHp);
                             if (valid && maxHp >= hp)
                             {
                                 hero.Hp = hp;
@@ -691,8 +700,10 @@ public sealed class LanSessionWindow : Window
                         {
                             var root = fields.RootElement;
                             hero.HitDice = ReadString(root, "die", hero.HitDice, 24);
-                            valid = TryReadInt(root, "current", 0, 99, out var current) &&
-                                    TryReadInt(root, "maximum", 0, 99, out var maximum) &&
+                            var current = 0;
+                            var maximum = 0;
+                            valid = TryReadInt(root, "current", 0, 99, out current) &&
+                                    TryReadInt(root, "maximum", 0, 99, out maximum) &&
                                     current <= maximum;
                             if (valid)
                             {
