@@ -124,6 +124,9 @@ public static class LanSessionSelfTest
             bobSnapshot.Task.Result.Snapshot?.Map?.BackgroundImageBase64?.Length != testMapBytes.Length)
             throw new InvalidOperationException("Фоновое изображение карты не дошло до обоих клиентов.");
 
+        // Дожидаемся, пока сервер зафиксирует факт успешной отправки фонового ресурса.
+        await Task.Delay(100);
+
         var aliceLightSnapshot = NewSource<LanWireMessage>();
         var bobLightSnapshot = NewSource<LanWireMessage>();
         alice.MessageReceived += message =>
