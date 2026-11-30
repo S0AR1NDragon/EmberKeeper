@@ -34,6 +34,14 @@ public static class LanSessionSelfTest
 
         host.AssignCharacterToPlayer(alice.PlayerId!, "hero-1");
         host.AssignCharacterToPlayer(bob.PlayerId!, "hero-2");
+        if (host.GetAssignedPlayerId("hero-1") != alice.PlayerId)
+            throw new InvalidOperationException("Сервер не сохранил владельца листа.");
+
+        bool duplicateAssignmentRejected = false;
+        try { host.AssignCharacterToPlayer(bob.PlayerId!, "hero-1"); }
+        catch (InvalidOperationException) { duplicateAssignmentRejected = true; }
+        if (!duplicateAssignmentRejected)
+            throw new InvalidOperationException("Сервер разрешил назначить один лист двум игрокам.");
 
         var aliceCharacter = NewSource<LanWireMessage>();
         var bobSawAliceCharacter = false;
