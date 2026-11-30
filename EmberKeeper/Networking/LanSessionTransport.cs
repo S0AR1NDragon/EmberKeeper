@@ -293,7 +293,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             {
                 var stream = client.GetStream();
                 linked.CancelAfter(TimeSpan.FromSeconds(10));
-                var hello = await ReadMessageAsync(stream, linked.Token).ConfigureAwait(false);
+                var hello = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                 if (hello == null || !string.Equals(hello.Type, "hello", StringComparison.Ordinal))
                 {
                     await TrySendErrorAsync(stream, "Первым сообщением должен быть hello.", linked.Token).ConfigureAwait(false);
@@ -340,7 +340,7 @@ public sealed class LanSessionHost : IAsyncDisposable
 
                 while (!linked.IsCancellationRequested && client.Connected)
                 {
-                    var message = await ReadMessageAsync(stream, linked.Token).ConfigureAwait(false);
+                    var message = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                     if (message == null) break;
                     await HandleClientMessageAsync(peer, message, linked.Token).ConfigureAwait(false);
                 }
