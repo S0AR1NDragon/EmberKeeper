@@ -23,6 +23,7 @@ public sealed class PlayerMainWindow : Window
     private readonly StackPanel _sessionPanel;
     private readonly TextBlock _sessionTitle;
     private readonly TextBlock _shareInfo;
+    private readonly PlayerMapPreview _mapPreview;
     private readonly TextBlock _roster;
     private readonly TextBlock _editPermission;
     private readonly StackPanel _messages;
@@ -163,6 +164,14 @@ public sealed class PlayerMainWindow : Window
             TextWrapping = TextWrapping.Wrap
         };
         shareStack.Children.Add(_shareInfo);
+        _mapPreview = new PlayerMapPreview
+        {
+            Height = 300,
+            MinHeight = 180,
+            ClipToBounds = true,
+            IsVisible = false
+        };
+        shareStack.Children.Add(_mapPreview);
         shareCard.Child = shareStack;
         _sessionPanel.Children.Add(shareCard);
 
@@ -489,10 +498,15 @@ public sealed class PlayerMainWindow : Window
             parts.Add(snapshot.CurrentPresentation);
         if (!string.IsNullOrWhiteSpace(snapshot.CurrentText))
             parts.Add(snapshot.CurrentText);
-        if (!string.IsNullOrWhiteSpace(snapshot.CurrentMapImage))
+        if (snapshot.Map != null)
+            parts.Add("Карта: " + snapshot.Map.Name);
+        else if (!string.IsNullOrWhiteSpace(snapshot.CurrentMapImage))
             parts.Add("Мастер передаёт игровую карту.");
         if (!string.IsNullOrWhiteSpace(snapshot.CurrentSceneImage))
             parts.Add("Мастер передаёт изображение сцены.");
+
+        _mapPreview.SetSnapshot(snapshot.Map);
+        _mapPreview.IsVisible = snapshot.Map != null;
         _shareInfo.Text = parts.Count == 0
             ? "Мастер пока ничего не показывает."
             : string.Join(Environment.NewLine, parts);
