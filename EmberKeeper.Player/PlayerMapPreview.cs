@@ -19,7 +19,7 @@ public sealed class PlayerMapPreview : Control
     public void SetSnapshot(PlayerMapSnapshot? snapshot)
     {
         _snapshot = snapshot;
-        var map = snapshot?.Map;
+        var map = snapshot;
         var imageId = map?.BackgroundImageId;
         if (string.IsNullOrWhiteSpace(imageId))
         {
@@ -70,7 +70,8 @@ public sealed class PlayerMapPreview : Control
         var gridLeft = left + map.GridOffsetX * cell;
         var gridTop = top + map.GridOffsetY * cell;
 
-        context.PushClip(mapRect);
+        using (context.PushClip(mapRect))
+        {
         context.FillRectangle(Brush("#111b21"), mapRect);
         if (_background != null)
         {
@@ -160,7 +161,7 @@ public sealed class PlayerMapPreview : Control
             }
         }
 
-        context.PopClip();
+        }
         if (cellCount != map.VisibleCells.Count)
             DrawCentered(context, "Часть карты недоступна для отображения.", bounds);
     }
