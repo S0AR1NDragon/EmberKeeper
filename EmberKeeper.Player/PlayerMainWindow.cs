@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -33,6 +34,16 @@ public sealed class PlayerMainWindow : Window
     private readonly Grid _sessionBody;
     private readonly Grid _compose;
     private readonly StackPanel _side;
+    private readonly TextBlock _characterSummary;
+    private readonly TextBox _characterName;
+    private readonly TextBox _characterEquipment;
+    private readonly TextBox _characterNotes;
+    private readonly TextBlock _characterStatus;
+    private readonly Button _saveCharacterButton;
+    private string? _characterId;
+    private CharacterEditMode? _currentEditMode;
+    private bool _savingCharacter;
+    private PlayerVisibleCharacter? _pendingCharacterSnapshot;
     private bool _compactLayout;
     private readonly List<ConnectedPlayerInfo> _players = new();
     private LanSessionClient? _client;
@@ -239,6 +250,44 @@ public sealed class PlayerMainWindow : Window
         rosterCard.Child = rosterStack;
         _side.Children.Add(rosterCard);
 
+        var characterCard = Card();
+        var characterStack = new StackPanel { Spacing = 8 };
+        characterStack.Children.Add(Label("МОЙ ПЕРСОНАЖ"));
+        _characterSummary = new TextBlock
+        {
+            Text = "Мастер ещё не назначил тебе лист персонажа.",
+            FontSize = 11.5,
+            Foreground = Brush("#aebfc6"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        characterStack.Children.Add(_characterSummary);
+        _characterName = Field("Имя персонажа", "только твой лист");
+        characterStack.Children.Add(_characterName);
+        _characterEquipment = Field("Снаряжение", "предметы и экипировка");
+        _characterEquipment.AcceptsReturn = true;
+        _characterEquipment.TextWrapping = TextWrapping.Wrap;
+        _characterEquipment.MinHeight = 66;
+        characterStack.Children.Add(_characterEquipment);
+        _characterNotes = Field("Заметки", "личные заметки персонажа");
+        _characterNotes.AcceptsReturn = true;
+        _characterNotes.TextWrapping = TextWrapping.Wrap;
+        _characterNotes.MinHeight = 82;
+        characterStack.Children.Add(_characterNotes);
+        _saveCharacterButton = Button("Сохранить лист", true);
+        _saveCharacterButton.IsEnabled = false;
+        _saveCharacterButton.Click += async (_, _) => await SaveCharacterAsync();
+        characterStack.Children.Add(_saveCharacterButton);
+        _characterStatus = new TextBlock
+        {
+            Text = "Лист появится после назначения мастером.",
+            FontSize = 10.5,
+            Foreground = Brush("#91a7af"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        characterStack.Children.Add(_characterStatus);
+        characterCard.Child = characterStack;
+        _side.Children.Add(characterCard);
+
         var privacyCard = Card();
         privacyCard.Child = new TextBlock
         {
@@ -343,9 +392,10 @@ public sealed class PlayerMainWindow : Window
             _sessionTitle.Text = string.IsNullOrWhiteSpace(welcome.DisplayName)
                 ? "Игровая сессия"
                 : welcome.DisplayName;
-            _editPermission.Text = EditModeText(welcome.EditMode);
+            ApplyEditMode(welcome.EditMode);
             UpdateRoster(welcome.Players ?? Array.Empty<ConnectedPlayerInfo>());
             UpdateShare(welcome.Snapshot);
+            UpdateCharacter(welcome.Character);
             AddMessage("Система", welcome.PrivacyNotice ?? "Подключение выполнено.");
             _connectPanel.IsVisible = false;
             _sessionPanel.IsVisible = true;
@@ -372,6 +422,9 @@ public sealed class PlayerMainWindow : Window
         _sessionPanel.IsVisible = false;
         _connectPanel.IsVisible = true;
         _connectStatus.Text = "Отключено от игровой сессии.";
+        UpdateCharacter(null);
+        _currentEditMode = null;
+        _editPermission.Text = "Права листа: —";
         _messages.Children.Clear();
         _messageCount = 0;
     }
@@ -418,7 +471,13 @@ public sealed class PlayerMainWindow : Window
                     UpdateShare(message.Snapshot);
                     break;
                 case "session.edit-mode":
-                    _editPermission.Text = EditModeText(message.EditMode);
+                    ApplyEditMode(message.EditMode);
+                    break;
+                case "character.snapshot":
+                    UpdateCharacter(message.Character);
+                    break;
+                case "character.update-accepted":
+                    _characterStatus.Text = "Изменение принято мастером и сохранено.";
                     break;
                 case "chat.message":
                     var sender = message.PlayerId == "gm"
@@ -510,6 +569,105 @@ public sealed class PlayerMainWindow : Window
         _shareInfo.Text = parts.Count == 0
             ? "Мастер пока ничего не показывает."
             : string.Join(Environment.NewLine, parts);
+    }
+
+    private async System.Threading.Tasks.Task SaveCharacterAsync()
+    {
+        var client = _client;
+        var characterId = _characterId;
+        if (client == null || string.IsNullOrWhiteSpace(characterId))
+        {
+            _characterStatus.Text = "Лист ещё не назначен мастером.";
+            return;
+        }
+
+        var mode = _currentEditMode ?? CharacterEditMode.ViewOnly;
+        var sent = 0;
+        _savingCharacter = true;
+        _characterStatus.Text = "Отправляю изменения мастеру…";
+        try
+        {
+            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Name))
+            {
+                await client.SendCharacterUpdateAsync(characterId, CharacterField.Name,
+                    JsonSerializer.Serialize(_characterName.Text ?? ""));
+                sent++;
+            }
+            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Inventory))
+            {
+                await client.SendCharacterUpdateAsync(characterId, CharacterField.Inventory,
+                    JsonSerializer.Serialize(_characterEquipment.Text ?? ""));
+                sent++;
+            }
+            if (SessionAccessPolicy.CanEditCharacter(SessionRole.Player, mode, CharacterField.Notes))
+            {
+                await client.SendCharacterUpdateAsync(characterId, CharacterField.Notes,
+                    JsonSerializer.Serialize(_characterNotes.Text ?? ""));
+                sent++;
+            }
+
+            _characterStatus.Text = sent == 0
+                ? "Сейчас мастер разрешил только просмотр."
+                : "Изменения отправлены. Жду подтверждения сервера.";
+        }
+        catch (Exception ex)
+        {
+            _characterStatus.Text = "Не удалось отправить изменения: " + ex.Message;
+        }
+        finally
+        {
+            _savingCharacter = false;
+            if (_pendingCharacterSnapshot != null)
+            {
+                var latest = _pendingCharacterSnapshot;
+                _pendingCharacterSnapshot = null;
+                UpdateCharacter(latest);
+            }
+        }
+    }
+
+    private void ApplyEditMode(CharacterEditMode? mode)
+    {
+        _currentEditMode = mode;
+        _editPermission.Text = EditModeText(mode);
+        var effective = mode ?? CharacterEditMode.ViewOnly;
+        _characterName.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Name);
+        _characterEquipment.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Inventory);
+        _characterNotes.IsEnabled = SessionAccessPolicy.CanEditCharacter(SessionRole.Player, effective, CharacterField.Notes);
+        _saveCharacterButton.IsEnabled = !string.IsNullOrWhiteSpace(_characterId) &&
+            (_characterName.IsEnabled || _characterEquipment.IsEnabled || _characterNotes.IsEnabled);
+    }
+
+    private void UpdateCharacter(PlayerVisibleCharacter? character)
+    {
+        if (_savingCharacter)
+        {
+            _pendingCharacterSnapshot = character;
+            return;
+        }
+
+        _characterId = character?.Id;
+        if (character == null)
+        {
+            _characterSummary.Text = "Мастер ещё не назначил тебе лист персонажа.";
+            _characterName.Text = "";
+            _characterEquipment.Text = "";
+            _characterNotes.Text = "";
+            _characterStatus.Text = "Лист появится после назначения мастером.";
+        }
+        else
+        {
+            var identity = string.Join(" · ", new[] { character.Race, character.Class, character.Subclass }
+                .Where(value => !string.IsNullOrWhiteSpace(value)));
+            _characterSummary.Text =
+                $"{character.Name} · {identity} · ур. {character.Level} · КД {character.ArmorClass} · " +
+                $"ХП {character.CurrentHitPoints?.ToString() ?? "—"}/{character.MaximumHitPoints?.ToString() ?? "—"}";
+            _characterName.Text = character.Name;
+            _characterEquipment.Text = character.Equipment;
+            _characterNotes.Text = character.Notes;
+            _characterStatus.Text = "Это только твой лист. Изменения подтверждает компьютер мастера.";
+        }
+        ApplyEditMode(_currentEditMode);
     }
 
     private void AddMessage(string sender, string text)
