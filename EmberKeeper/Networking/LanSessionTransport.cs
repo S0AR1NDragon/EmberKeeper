@@ -62,7 +62,9 @@ public sealed record SessionCharacterUpdateRequested(
 public sealed class LanSessionHost : IAsyncDisposable
 {
     public const int DefaultPort = 36741;
+    // Client-to-host commands stay small. Server-to-player snapshots may include a capped map image.
     public const int MaxMessageBytes = 64 * 1024;
+    public const int MaxServerMessageBytes = 2 * 1024 * 1024;
     public const int MaxChatLength = 2000;
     public const int MaxPlayers = 12;
     private const int MaxPendingConnections = 24;
@@ -70,6 +72,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly ConcurrentDictionary<string, string> _characterAssignments = new();
     private readonly ConcurrentDictionary<string, PlayerVisibleCharacter> _playerCharacterSnapshots = new();
+    private readonly ConcurrentDictionary<string, string> _mapBackgroundSent = new();
     private readonly ConcurrentDictionary<string, Task> _connectionTasks = new();
     private readonly SemaphoreSlim _connectionGate = new(MaxPendingConnections, MaxPendingConnections);
     private readonly SemaphoreSlim _playerSlots = new(MaxPlayers, MaxPlayers);
@@ -182,6 +185,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             peer.Close();
         _characterAssignments.Clear();
         _playerCharacterSnapshots.Clear();
+        _mapBackgroundSent.Clear();
 
         if (_acceptTask != null)
         {
@@ -315,7 +319,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         lock (_snapshotLock)
             _snapshot = safeSnapshot;
 
-        Broadcast(new LanWireMessage { Type = "session.snapshot", Snapshot = safeSnapshot });
+        _ = BroadcastSnapshotAsync(safeSnapshot);
     }
 
     public Task SendPrivateMessageToPlayerAsync(string playerId, string text)
@@ -444,6 +448,9 @@ public sealed class LanSessionHost : IAsyncDisposable
                         ? assignedCharacter : null,
                     Players = GetPlayers()
                 }, linked.Token).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(currentSnapshot?.Map?.BackgroundImageId) &&
+                    !string.IsNullOrWhiteSpace(currentSnapshot.Map.BackgroundImageBase64))
+                    _mapBackgroundSent[playerId] = currentSnapshot.Map.BackgroundImageId;
 
                 NotifyPlayersChanged();
 
@@ -467,6 +474,7 @@ public sealed class LanSessionHost : IAsyncDisposable
                 _peers.TryRemove(playerId, out _);
                 _characterAssignments.TryRemove(playerId, out _);
                 _playerCharacterSnapshots.TryRemove(playerId, out _);
+                _mapBackgroundSent.TryRemove(playerId, out _);
                 peer?.Dispose();
                 _playerSlots.Release();
                 NotifyPlayersChanged();
@@ -654,6 +662,43 @@ public sealed class LanSessionHost : IAsyncDisposable
     private void Broadcast(LanWireMessage message)
         => _ = BroadcastAsync(message);
 
+    private async Task BroadcastSnapshotAsync(PlayerSessionSnapshot snapshot)
+    {
+        var imageId = snapshot.Map?.BackgroundImageId;
+        var peers = _peers.Values.ToArray();
+        foreach (var peer in peers)
+        {
+            var peerSnapshot = snapshot;
+            if (string.IsNullOrWhiteSpace(imageId))
+            {
+                _mapBackgroundSent.TryRemove(peer.Id, out _);
+            }
+            else if (_mapBackgroundSent.TryGetValue(peer.Id, out var sentId) &&
+                     string.Equals(sentId, imageId, StringComparison.Ordinal))
+            {
+                // The player already has this asset. Keep the lightweight live map update.
+                peerSnapshot = snapshot with
+                {
+                    Map = snapshot.Map! with { BackgroundImageBase64 = null }
+                };
+            }
+
+            try
+            {
+                await peer.SendAsync(new LanWireMessage
+                {
+                    Type = "session.snapshot",
+                    Snapshot = peerSnapshot
+                }).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(imageId) &&
+                    !string.IsNullOrWhiteSpace(snapshot.Map?.BackgroundImageBase64))
+                    _mapBackgroundSent[peer.Id] = imageId;
+            }
+            catch (IOException) { }
+            catch (ObjectDisposedException) { }
+        }
+    }
+
     private async Task BroadcastAsync(LanWireMessage message, CancellationToken cancellationToken = default)
     {
         var peers = _peers.Values.ToArray();
@@ -699,7 +744,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         public async Task SendAsync(LanWireMessage message, CancellationToken cancellationToken = default)
         {
             await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-            try { await LanProtocol.WriteAsync(Stream, message, cancellationToken).ConfigureAwait(false); }
+            try { await LanProtocol.WriteAsync(Stream, message, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false); }
             finally { _sendLock.Release(); }
         }
 
@@ -751,7 +796,7 @@ public sealed class LanSessionClient : IAsyncDisposable
             DisplayName = displayName
         }, cancellationToken).ConfigureAwait(false);
 
-        var response = await LanProtocol.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+        var response = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
         if (response == null)
         {
             client.Dispose();
@@ -843,7 +888,7 @@ public sealed class LanSessionClient : IAsyncDisposable
             if (stream == null) return;
             while (!cancellationToken.IsCancellationRequested)
             {
-                var message = await LanProtocol.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
+                var message = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
                 if (message == null) break;
                 try { MessageReceived?.Invoke(message); } catch { }
             }
@@ -872,10 +917,11 @@ internal static class LanProtocol
         MaxDepth = 32
     };
 
-    public static async Task WriteAsync(Stream stream, LanWireMessage message, CancellationToken cancellationToken)
+    public static async Task WriteAsync(Stream stream, LanWireMessage message, CancellationToken cancellationToken,
+        int maxBytes = LanSessionHost.MaxMessageBytes)
     {
         var payload = JsonSerializer.SerializeToUtf8Bytes(message, JsonOptions);
-        if (payload.Length > LanSessionHost.MaxMessageBytes)
+        if (payload.Length > maxBytes)
             throw new InvalidDataException("Сетевое сообщение превышает допустимый размер.");
 
         var frame = new byte[payload.Length + 1];
@@ -885,7 +931,8 @@ internal static class LanProtocol
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<LanWireMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken)
+    public static async Task<LanWireMessage?> ReadAsync(Stream stream, CancellationToken cancellationToken,
+        int maxBytes = LanSessionHost.MaxMessageBytes)
     {
         var buffer = new ArrayBufferWriter<byte>();
         var one = new byte[1];
@@ -898,7 +945,7 @@ internal static class LanProtocol
                 throw new EndOfStreamException("Соединение оборвалось внутри сообщения.");
             }
             if (one[0] == (byte)'\n') break;
-            if (buffer.WrittenCount >= LanSessionHost.MaxMessageBytes)
+            if (buffer.WrittenCount >= maxBytes)
                 throw new InvalidDataException("Сетевое сообщение слишком большое.");
             buffer.GetSpan(1)[0] = one[0];
             buffer.Advance(1);
