@@ -32,6 +32,46 @@ public static class LanSessionSelfTest
         if (host.ConnectedPlayers.Count != 2)
             throw new InvalidOperationException("Список подключённых игроков не совпадает с числом клиентов.");
 
+        // Проверяем политики видимости до реального обмена данными.
+        if (SessionAccessPolicy.CanView(SessionRole.Player, alice.PlayerId, null, PlayerDataVisibility.Hidden))
+            throw new InvalidOperationException("Скрытые данные доступны игроку.");
+        if (!SessionAccessPolicy.CanView(SessionRole.Player, alice.PlayerId, alice.PlayerId, PlayerDataVisibility.OwnerOnly))
+            throw new InvalidOperationException("Владелец не видит собственные данные.");
+        if (SessionAccessPolicy.CanView(SessionRole.Player, alice.PlayerId, bob.PlayerId, PlayerDataVisibility.OwnerOnly))
+            throw new InvalidOperationException("Игрок видит закрытые данные другого игрока.");
+        if (!SessionAccessPolicy.CanReadPrivateChat(SessionRole.GameMaster, null, alice.PlayerId, bob.PlayerId))
+            throw new InvalidOperationException("Мастер не имеет доступа к личной переписке.");
+        if (SessionAccessPolicy.CanReadPrivateChat(SessionRole.Player, "outsider", alice.PlayerId, bob.PlayerId))
+            throw new InvalidOperationException("Посторонний игрок видит личную переписку.");
+        if (!SessionAccessPolicy.CanEditCharacter(SessionRole.GameMaster, CharacterEditMode.ViewOnly, CharacterField.AbilityScores))
+            throw new InvalidOperationException("Мастер потерял полный доступ в режиме только просмотра.");
+
+        var aliceSnapshot = NewSource<LanWireMessage>();
+        var bobSnapshot = NewSource<LanWireMessage>();
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "session.snapshot" && message.Snapshot?.CurrentText == "тестовая заметка на экране")
+                aliceSnapshot.TrySetResult(message);
+        };
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "session.snapshot" && message.Snapshot?.CurrentText == "тестовая заметка на экране")
+                bobSnapshot.TrySetResult(message);
+        };
+
+        host.PublishSnapshot(new PlayerSessionSnapshot
+        {
+            SessionId = host.SessionId,
+            DisplayName = "Тестовая кампания",
+            ConnectedPlayers = Array.Empty<string>(),
+            CurrentPresentation = "Сообщение мастера",
+            CurrentText = "тестовая заметка на экране"
+        });
+
+        await Task.WhenAll(
+            aliceSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+            bobSnapshot.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+
         var aliceGeneral = NewSource<LanWireMessage>();
         var bobGeneral = NewSource<LanWireMessage>();
         alice.MessageReceived += message =>
@@ -53,6 +93,10 @@ public static class LanSessionSelfTest
 
         if (observedGeneral.Channel != "general" || observedGeneral.SenderName != "Алиса")
             throw new InvalidOperationException("Общее сообщение некорректно доставлено мастеру.");
+
+        if (aliceSnapshot.Task.Result.Snapshot?.SessionId != host.SessionId ||
+            bobSnapshot.Task.Result.Snapshot?.CurrentText != "тестовая заметка на экране")
+            throw new InvalidOperationException("Опубликованный текст не дошёл до клиентов игроков.");
 
         var privateToBob = NewSource<LanWireMessage>();
         var privateSeenByHost = NewSource<SessionChatReceived>();
