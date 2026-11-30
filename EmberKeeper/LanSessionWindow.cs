@@ -1,0 +1,325 @@
+using System;
+using System.Linq;
+using System.Collections.Generic;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using EmberKeeper.Networking;
+
+namespace EmberKeeper;
+
+public sealed class LanSessionWindow : Window
+{
+    private readonly TextBox _portBox;
+    private readonly TextBlock _status;
+    private readonly TextBlock _address;
+    private readonly TextBlock _pairingCode;
+    private readonly TextBlock _players;
+    private readonly TextBlock _chatLog;
+    private readonly ComboBox _editMode;
+    private readonly Button _startButton;
+    private readonly Button _stopButton;
+    private LanSessionHost? _host;
+    private readonly List<string> _recentChat = new();
+
+    public LanSessionWindow()
+    {
+        Title = "EmberKeeper — LAN-сессия";
+        Width = 680;
+        Height = 720;
+        MinWidth = 560;
+        MinHeight = 600;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Background = Pal.B("#111820");
+
+        var root = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"),
+            Margin = new Thickness(22)
+        };
+
+        var heading = new StackPanel { Spacing = 5 };
+        heading.Children.Add(new TextBlock
+        {
+            Text = "Локальная игровая сессия",
+            FontSize = 23,
+            FontWeight = FontWeight.Bold,
+            Foreground = Pal.B("#edf3f5")
+        });
+        heading.Children.Add(new TextBlock
+        {
+            Text = "Компьютер мастера выступает хостом. Игроки подключаются к нему через одну Wi-Fi или Ethernet сеть.",
+            FontSize = 12.5,
+            Foreground = Pal.B("#9cabb4"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        root.Children.Add(heading);
+
+        var body = new StackPanel { Spacing = 14, Margin = new Thickness(0, 20, 0, 12) };
+        Grid.SetRow(body, 1);
+
+        body.Children.Add(Section("ПОДКЛЮЧЕНИЕ"));
+        var portRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10 };
+        _portBox = new TextBox
+        {
+            Text = LanSessionHost.DefaultPort.ToString(),
+            Watermark = "Порт",
+            Width = 140,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            Background = Pal.B("#1a2630"),
+            Foreground = Pal.B("#edf3f5")
+        };
+        portRow.Children.Add(_portBox);
+        _startButton = MakeButton("Запустить хост", true);
+        _startButton.Click += async (_, _) => await StartHostAsync();
+        Grid.SetColumn(_startButton, 1);
+        portRow.Children.Add(_startButton);
+        body.Children.Add(portRow);
+
+        _status = new TextBlock
+        {
+            Text = "Хост не запущен",
+            FontSize = 13,
+            Foreground = Pal.B("#d2a66b")
+        };
+        body.Children.Add(_status);
+
+        var addressCard = Card();
+        var addressStack = new StackPanel { Spacing = 7 };
+        addressStack.Children.Add(Label("АДРЕСА В ЭТОЙ СЕТИ"));
+        _address = new TextBlock
+        {
+            Text = "После запуска здесь появятся адреса для игроков.",
+            FontSize = 13,
+            Foreground = Pal.B("#e1e9ed"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        addressStack.Children.Add(_address);
+        addressCard.Child = addressStack;
+        body.Children.Add(addressCard);
+
+        var codeCard = Card();
+        var codeGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+        var codeStack = new StackPanel { Spacing = 5 };
+        codeStack.Children.Add(Label("КОД ПОДКЛЮЧЕНИЯ"));
+        _pairingCode = new TextBlock
+        {
+            Text = "────────────",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 27,
+            FontWeight = FontWeight.Bold,
+            Foreground = Pal.B("#8bd6c2")
+        };
+        codeStack.Children.Add(_pairingCode);
+        codeGrid.Children.Add(codeStack);
+        var copyButton = MakeButton("Копировать", false);
+        copyButton.Click += async (_, _) =>
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard != null && _host != null)
+                await clipboard.SetTextAsync(_host.PairingCode);
+        };
+        Grid.SetColumn(copyButton, 1);
+        codeGrid.Children.Add(copyButton);
+        codeCard.Child = codeGrid;
+        body.Children.Add(codeCard);
+
+        body.Children.Add(Section("УЧАСТНИКИ"));
+        _players = new TextBlock
+        {
+            Text = "Пока никто не подключился.",
+            FontSize = 12.5,
+            Foreground = Pal.B("#d9e2e7"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        body.Children.Add(_players);
+
+        body.Children.Add(Section("ПРАВА ИГРОКОВ"));
+        _editMode = new ComboBox
+        {
+            ItemsSource = new[]
+            {
+                "Полный доступ к листам",
+                "Ограниченное редактирование",
+                "Только просмотр"
+            },
+            SelectedIndex = 0,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        _editMode.SelectionChanged += (_, _) =>
+        {
+            if (_host == null) return;
+            _host.SetCharacterEditMode(_editMode.SelectedIndex switch
+            {
+                1 => CharacterEditMode.LimitedAccess,
+                2 => CharacterEditMode.ViewOnly,
+                _ => CharacterEditMode.FullAccess
+            });
+        };
+        body.Children.Add(_editMode);
+
+        body.Children.Add(Section("ЧАТ СЕССИИ"));
+        _chatLog = new TextBlock
+        {
+            Text = "Сообщения игроков будут отображаться здесь. Мастер видит и личные переписки.",
+            FontSize = 11.5,
+            Foreground = Pal.B("#aebdc5"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        var chatCard = Card();
+        chatCard.Child = _chatLog;
+        body.Children.Add(chatCard);
+
+        var warning = new TextBlock
+        {
+            Text = "Безопасность: подключайте только знакомых участников в доверенной локальной сети. Код защищает вход в сессию, но текущая версия транспорта не шифрует трафик. Не открывайте порт роутера в интернет.",
+            FontSize = 11,
+            Foreground = Pal.B("#d9b17c"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        body.Children.Add(warning);
+
+        var scroll = new ScrollViewer
+        {
+            Content = body,
+            HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled
+        };
+        root.Children.Add(scroll);
+
+        var footer = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 10
+        };
+        Grid.SetRow(footer, 2);
+        _stopButton = MakeButton("Остановить хост", false);
+        _stopButton.IsEnabled = false;
+        _stopButton.Click += async (_, _) => await StopHostAsync();
+        footer.Children.Add(_stopButton);
+        var closeButton = MakeButton("Закрыть", false);
+        closeButton.Click += (_, _) => Close();
+        footer.Children.Add(closeButton);
+        root.Children.Add(footer);
+
+        Content = root;
+        Closed += async (_, _) => await StopHostAsync();
+    }
+
+    private async System.Threading.Tasks.Task StartHostAsync()
+    {
+        if (_host != null) return;
+        if (!int.TryParse(_portBox.Text, out var port) || port < 1024 || port > 65535)
+        {
+            _status.Text = "Укажи порт от 1024 до 65535.";
+            return;
+        }
+
+        _startButton.IsEnabled = false;
+        _status.Text = "Запускаю хост…";
+        try
+        {
+            var host = new LanSessionHost(CampaignManager.ActiveName);
+            host.PlayersChanged += OnPlayersChanged;
+            host.ChatReceived += OnChatReceived;
+            await host.StartAsync(port);
+            _host = host;
+            _pairingCode.Text = host.PairingCode;
+            var addresses = LanSessionHost.GetLocalIPv4Addresses();
+            _address.Text = addresses.Count == 0
+                ? "Не удалось определить IPv4-адрес. Проверь подключение к Wi-Fi или Ethernet."
+                : string.Join(Environment.NewLine, addresses.Select(ip => ip + ":" + host.Port));
+            _status.Text = "Хост запущен · порт " + host.Port;
+            _players.Text = "Пока никто не подключился.";
+            _editMode.SelectedIndex = 0;
+            _stopButton.IsEnabled = true;
+        }
+        catch (Exception ex)
+        {
+            _status.Text = "Не удалось запустить хост: " + ex.Message;
+            _startButton.IsEnabled = true;
+            _host = null;
+        }
+    }
+
+    private async System.Threading.Tasks.Task StopHostAsync()
+    {
+        var host = _host;
+        _host = null;
+        if (host == null) return;
+        host.PlayersChanged -= OnPlayersChanged;
+        host.ChatReceived -= OnChatReceived;
+        await host.StopAsync();
+        await host.DisposeAsync();
+        _pairingCode.Text = "────────────";
+        _address.Text = "После запуска здесь появятся адреса для игроков.";
+        _players.Text = "Пока никто не подключился.";
+        _status.Text = "Хост остановлен";
+        _startButton.IsEnabled = true;
+        _stopButton.IsEnabled = false;
+    }
+
+    private void OnPlayersChanged(IReadOnlyList<ConnectedPlayerInfo> players)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            _players.Text = players.Count == 0
+                ? "Пока никто не подключился."
+                : string.Join(Environment.NewLine, players.Select((p, i) => (i + 1) + ". " + p.DisplayName));
+        });
+    }
+
+    private void OnChatReceived(SessionChatReceived message)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            var target = message.Channel == "private" ? " · личное сообщение" : "";
+            _recentChat.Add(message.SenderName + target + ": " + message.Text);
+            while (_recentChat.Count > 8) _recentChat.RemoveAt(0);
+            _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
+        });
+    }
+
+    private static Control Section(string text) => new TextBlock
+    {
+        Text = text,
+        FontSize = 10.5,
+        FontWeight = FontWeight.Bold,
+        LetterSpacing = 1,
+        Foreground = Pal.B("#8dabb5"),
+        Margin = new Thickness(0, 4, 0, 0)
+    };
+
+    private static TextBlock Label(string text) => new()
+    {
+        Text = text,
+        FontSize = 10,
+        FontWeight = FontWeight.Bold,
+        LetterSpacing = 0.8,
+        Foreground = Pal.B("#82939d")
+    };
+
+    private static Border Card() => new()
+    {
+        Background = Pal.B("#1a2630"),
+        BorderBrush = Pal.B("#2b3b46"),
+        BorderThickness = new Thickness(1),
+        CornerRadius = new CornerRadius(10),
+        Padding = new Thickness(14)
+    };
+
+    private static Button MakeButton(string text, bool primary) => new()
+    {
+        Content = text,
+        Padding = new Thickness(14, 8),
+        CornerRadius = new CornerRadius(8),
+        Background = Pal.B(primary ? "#248c7a" : "#263640"),
+        Foreground = Pal.B("#f0f5f6"),
+        BorderBrush = Pal.B(primary ? "#3aa995" : "#3b4e59"),
+        BorderThickness = new Thickness(1),
+        FontSize = 12.5,
+        FontWeight = primary ? FontWeight.Bold : FontWeight.Normal
+    };
+}
