@@ -778,13 +778,20 @@ public sealed class PlayerMainWindow : Window
         _characterArmorClass.IsEnabled = CanEdit(effective, CharacterField.ArmorClass);
         _characterHitPoints.IsEnabled = CanEdit(effective, CharacterField.HitPoints);
         _characterSpeed.IsEnabled = CanEdit(effective, CharacterField.Speed);
+        _characterInitiative.IsEnabled = CanEdit(effective, CharacterField.Initiative);
+        _characterDarkvision.IsEnabled = CanEdit(effective, CharacterField.Darkvision);
+        _characterPassivePerception.IsEnabled = CanEdit(effective, CharacterField.PassivePerception);
+        _characterHitDice.IsEnabled = CanEdit(effective, CharacterField.HitDice);
+        _characterSpellcasting.IsEnabled = CanEdit(effective, CharacterField.Spellcasting);
         _characterAbilities.IsEnabled = CanEdit(effective, CharacterField.AbilityScores);
         _characterSaves.IsEnabled = CanEdit(effective, CharacterField.SavingThrows);
         _characterSkills.IsEnabled = CanEdit(effective, CharacterField.Skills);
         _characterEquipment.IsEnabled = CanEdit(effective, CharacterField.Inventory);
         _characterCurrency.IsEnabled = CanEdit(effective, CharacterField.Currency);
+        _characterAttacks.IsEnabled = CanEdit(effective, CharacterField.Attacks);
         _characterSpells.IsEnabled = CanEdit(effective, CharacterField.Spells);
         _characterFeatures.IsEnabled = CanEdit(effective, CharacterField.Features);
+        _characterFeats.IsEnabled = CanEdit(effective, CharacterField.Feats);
         _characterTraits.IsEnabled = CanEdit(effective, CharacterField.Personality);
         _characterNotes.IsEnabled = CanEdit(effective, CharacterField.Notes);
 
@@ -792,9 +799,11 @@ public sealed class PlayerMainWindow : Window
             new[]
             {
                 _characterName, _characterAppearance, _characterBackstory, _characterLevel,
-                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
-                _characterSaves, _characterSkills, _characterEquipment, _characterCurrency, _characterSpells,
-                _characterFeatures, _characterTraits, _characterNotes
+                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterInitiative,
+                _characterDarkvision, _characterPassivePerception, _characterHitDice, _characterSpellcasting,
+                _characterAbilities, _characterSaves, _characterSkills, _characterEquipment,
+                _characterCurrency, _characterAttacks, _characterSpells, _characterFeatures,
+                _characterFeats, _characterTraits, _characterNotes
             }.Any(control => control.IsEnabled);
     }
 
@@ -816,9 +825,11 @@ public sealed class PlayerMainWindow : Window
             foreach (var control in new[]
             {
                 _characterName, _characterAppearance, _characterBackstory, _characterLevel,
-                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterAbilities,
-                _characterSaves, _characterSkills, _characterEquipment, _characterCurrency, _characterSpells,
-                _characterFeatures, _characterTraits, _characterNotes
+                _characterArmorClass, _characterHitPoints, _characterSpeed, _characterInitiative,
+                _characterDarkvision, _characterPassivePerception, _characterHitDice, _characterSpellcasting,
+                _characterAbilities, _characterSaves, _characterSkills, _characterEquipment,
+                _characterCurrency, _characterAttacks, _characterSpells, _characterFeatures,
+                _characterFeats, _characterTraits, _characterNotes
             }) control.Text = "";
             _characterStatus.Text = "Лист появится после назначения мастером.";
         }
@@ -837,6 +848,15 @@ public sealed class PlayerMainWindow : Window
             _characterArmorClass.Text = character.ArmorClass.ToString();
             _characterHitPoints.Text = $"{character.CurrentHitPoints ?? 0}, {character.MaximumHitPoints ?? 0}, {character.TemporaryHitPoints}";
             _characterSpeed.Text = character.Speed.ToString();
+            _characterInitiative.Text = character.Initiative.ToString();
+            _characterDarkvision.Text = character.Darkvision.ToString();
+            _characterPassivePerception.Text = character.PassivePerception.ToString();
+            _characterHitDice.Text = $"{character.HitDice}, {character.HitDiceCurrent}, {character.HitDiceMaximum}";
+            var slots = character.SpellSlots.Count == 9
+                ? character.SpellSlots
+                : Enumerable.Repeat(0, 9).ToArray();
+            _characterSpellcasting.Text = string.Join(", ",
+                new[] { character.SpellDifficultyClass, character.SpellAttackBonus }.Concat(slots));
             _characterAbilities.Text = string.Join(", ", new[]
             {
                 character.Strength, character.Dexterity, character.Constitution,
@@ -846,8 +866,10 @@ public sealed class PlayerMainWindow : Window
             _characterSkills.Text = character.Skills;
             _characterEquipment.Text = character.Equipment;
             _characterCurrency.Text = character.Currency;
+            _characterAttacks.Text = character.Attacks;
             _characterSpells.Text = character.Spells;
             _characterFeatures.Text = character.Features;
+            _characterFeats.Text = character.Feats;
             _characterTraits.Text = character.Traits;
             _characterNotes.Text = character.Notes;
             _characterStatus.Text = "Это только твой лист. Изменения подтверждает компьютер мастера.";
