@@ -249,6 +249,12 @@ public sealed class LanSessionHost : IAsyncDisposable
             string.Equals(pair.Value, characterId, StringComparison.Ordinal)).Key;
     }
 
+    public string? GetAssignedCharacterId(string playerId)
+    {
+        if (string.IsNullOrWhiteSpace(playerId)) return null;
+        return _characterAssignments.TryGetValue(playerId, out var characterId) ? characterId : null;
+    }
+
     public async Task PublishCharacterSnapshotForCharacterAsync(PlayerVisibleCharacter snapshot)
     {
         if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
