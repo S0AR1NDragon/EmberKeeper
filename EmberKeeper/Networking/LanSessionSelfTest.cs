@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Security.Authentication;
 using System.Threading.Tasks;
 
@@ -29,6 +30,12 @@ public static class LanSessionSelfTest
             }
             catch (AuthenticationException)
             {
+                invalidPinRejected = true;
+            }
+            catch (IOException)
+            {
+                // На Windows SslStream может сообщить об отклонённом pin как об EOF
+                // после того, как сервер закрыл соединение при неуспешном TLS handshake.
                 invalidPinRejected = true;
             }
         }
