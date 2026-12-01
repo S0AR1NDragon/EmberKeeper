@@ -502,11 +502,23 @@ public sealed class LanSessionHost : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
-        catch (AuthenticationException) { }
-        catch (IOException) { }
-        catch (SocketException) { }
+        catch (AuthenticationException ex)
+        {
+            Console.Error.WriteLine("LAN host TLS authentication failed: " + ex);
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine("LAN host transport closed: " + ex.Message);
+        }
+        catch (SocketException ex)
+        {
+            Console.Error.WriteLine("LAN host socket failed: " + ex.Message);
+        }
         catch (ObjectDisposedException) { }
-        catch (JsonException) { }
+        catch (JsonException ex)
+        {
+            Console.Error.WriteLine("LAN host received invalid JSON: " + ex.Message);
+        }
         finally
         {
             if (registered && playerId != null)
