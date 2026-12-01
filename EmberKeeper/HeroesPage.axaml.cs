@@ -18,6 +18,7 @@ public partial class HeroesPage : UserControl
     private string _q = "";
     public Action<Hero>? ToMap;
     public Action<Hero>? ToNpc;
+    public event Action<Hero>? HeroSaved;
 
     private readonly Dictionary<string, ComboBox> _filters = new();
     private bool _allMode;
@@ -118,6 +119,8 @@ public partial class HeroesPage : UserControl
         {
             HeroStore.Save(_heroes);
         }
+
+        try { HeroSaved?.Invoke(h); } catch { }
     }
 
     private void RefreshFilterOptions()
@@ -228,6 +231,13 @@ public partial class HeroesPage : UserControl
     {
         RefreshFilterOptions();
         ApplyFilter();
+    }
+
+    /// <summary>Перечитать листы после изменений, полученных от подключённых игроков.</summary>
+    public void ReloadFromStore()
+    {
+        _heroes = _allMode ? HeroStore.LoadAll() : HeroStore.Load();
+        Refresh();
     }
 
     private Hero? Cur => HeroList.SelectedItem as Hero;

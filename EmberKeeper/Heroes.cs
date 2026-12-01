@@ -49,6 +49,7 @@ public sealed class Hero
     public string Attacks { get; set; } = "";
     public string Spells { get; set; } = "";
     public string Equipment { get; set; } = "";
+    public string Currency { get; set; } = "";
     public string Features { get; set; } = "";
     public string Feats { get; set; } = "";
     public string Allies { get; set; } = "";
@@ -143,14 +144,28 @@ public static class HeroStore
         return new();
     }
 
-    public static void Save(List<Hero> list)
+    public static void Save(List<Hero> list) => TrySave(list);
+
+    /// <summary>
+    /// Сохранение с результатом для операций сетевой синхронизации.
+    /// Временный файл создаётся рядом с основным, затем атомарно заменяет его.
+    /// </summary>
+    public static bool TrySave(List<Hero> list)
     {
+        var tempPath = Path + ".tmp";
         try
         {
             Directory.CreateDirectory(AppPaths.Dir);
-            File.WriteAllText(Path, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, Path, true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            return false;
+        }
     }
 
     /// <summary>Загрузить героев из конкретной кампании.</summary>
@@ -172,14 +187,29 @@ public static class HeroStore
 
     /// <summary>Сохранить героев в конкретную кампанию.</summary>
     public static void SaveFor(string dir, List<Hero> list)
+        => TrySaveFor(dir, list);
+
+    /// <summary>
+    /// Надёжно сохраняет героев конкретной кампании и сообщает об ошибке вызывающему коду.
+    /// </summary>
+    public static bool TrySaveFor(string dir, List<Hero> list)
     {
+        if (string.IsNullOrWhiteSpace(dir)) return false;
+        var path = System.IO.Path.Combine(dir, "heroes.json");
+        var tempPath = path + ".tmp";
         try
         {
             Directory.CreateDirectory(dir);
-            File.WriteAllText(System.IO.Path.Combine(dir, "heroes.json"),
-                JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            var json = JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(tempPath, json);
+            File.Move(tempPath, path, true);
+            return true;
         }
-        catch { }
+        catch
+        {
+            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            return false;
+        }
     }
 
     /// <summary>Все герои из всех кампаний (для режима «Все герои»).</summary>

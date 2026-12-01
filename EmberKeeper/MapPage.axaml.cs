@@ -20,6 +20,9 @@ public partial class MapPage : UserControl
     private readonly List<string> _undo = new();
     private Avalonia.Threading.DispatcherTimer? _gridSaveTimer;
     public Action<string, string>? OpenSheet;
+    public event Action<EmberKeeper.Networking.PlayerMapSnapshot?>? PlayerSnapshotChanged;
+    public EmberKeeper.Networking.PlayerMapSnapshot? CurrentPlayerSnapshot
+        => PlayerMapSnapshotFactory.Create(_doc);
 
     private bool _syncing;
 
@@ -570,6 +573,7 @@ public partial class MapPage : UserControl
     {
         MapStore.Save(_book);
         Live.RaiseMapChanged();
+        try { PlayerSnapshotChanged?.Invoke(PlayerMapSnapshotFactory.Create(_doc)); } catch { }
     }
 
     private void OnBattleChanged()

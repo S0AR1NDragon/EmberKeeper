@@ -47,18 +47,22 @@ public partial class MainWindow : Window
 
     private int _current = -1;
     private bool _sidebarVisible = true;
+    private LanSessionWindow? _lanWindow;
 
     public MainWindow()
     {
         InitializeComponent();
         Icon = Brand.WindowIcon();
+        Closed += (_, _) => _lanWindow?.Close();
 
         _home = new HomePage();
         _lib = new LibraryView();
         _map = new MapPage();
+        _map.PlayerSnapshotChanged += snapshot => _lanWindow?.PublishMapSnapshot(snapshot);
         _init = new InitPage();
         _slides = new SlidesPage();
         _heroes = new HeroesPage();
+        _heroes.HeroSaved += hero => _lanWindow?.PublishCharacterSnapshot(hero);
         _npcs = new NpcPage();
         _relations = new RelationsPage();
         _glossary = new GlossaryPage();
@@ -437,6 +441,28 @@ public partial class MainWindow : Window
     }
 
     private void OnPlayerScreen(object? sender, RoutedEventArgs e) => _map.ShowPlayerView();
+
+    private void OnLanSession(object? sender, RoutedEventArgs e)
+    {
+        if (_lanWindow != null)
+        {
+            _lanWindow.Activate();
+            return;
+        }
+
+        var window = new LanSessionWindow
+        {
+            MapSnapshotProvider = () => _map.CurrentPlayerSnapshot
+        };
+        window.CharacterChanged += _heroes.ReloadFromStore;
+        _lanWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_lanWindow, window))
+                _lanWindow = null;
+        };
+        window.Show(this);
+    }
 
     private async void OnGlobalSearch(object? sender, RoutedEventArgs e)
     {
