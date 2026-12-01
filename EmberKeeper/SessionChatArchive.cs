@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json;
 using EmberKeeper.Networking;
 
 namespace EmberKeeper;
@@ -286,6 +287,15 @@ public static class SessionChatArchiveSelfTest
             var roundTrip = imported.LoadRecent(10);
             if (roundTrip.Count != loaded.Count || roundTrip[1].Text != "Личное сообщение")
                 throw new InvalidOperationException("Не удалось восстановить историю после импорта.");
+
+            var bundleJson = JsonSerializer.Serialize(new CampaignBundle
+            {
+                Version = 2,
+                ChatHistory = roundTrip.ToList()
+            });
+            var bundle = JsonSerializer.Deserialize<CampaignBundle>(bundleJson);
+            if (bundle?.ChatHistory?.Count != 3 || bundle.ChatHistory[1].RecipientName != "Боб")
+                throw new InvalidOperationException("История чата не пережила сериализацию экспорта кампании.");
 
             var limited = archive.LoadRecent(2);
             if (limited.Count != 2 || limited[0].Text != "Личное сообщение")
