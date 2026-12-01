@@ -1,4 +1,5 @@
 using System;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 
 namespace EmberKeeper.Networking;
@@ -14,6 +15,26 @@ public static class LanSessionSelfTest
         if (host.Port <= 0)
             throw new InvalidOperationException("Хост не получил свободный TCP-порт.");
 
+        if (host.CertificateFingerprint.Length != 64)
+            throw new InvalidOperationException("Хост не создал SHA-256 отпечаток TLS-сертификата.");
+
+        bool invalidPinRejected = false;
+        await using (var untrusted = new LanSessionClient())
+        {
+            try
+            {
+                await untrusted.ConnectAsync(
+                    "127.0.0.1", host.Port, host.PairingCode, "Неизвестный", new string('0', 64))
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (AuthenticationException)
+            {
+                invalidPinRejected = true;
+            }
+        }
+        if (!invalidPinRejected)
+            throw new InvalidOperationException("Клиент принял сервер с неверным отпечатком сертификата.");
+
         var hostChat = NewSource<SessionChatReceived>();
         host.ChatReceived += item => hostChat.TrySetResult(item);
 
@@ -21,9 +42,11 @@ public static class LanSessionSelfTest
         await using var bob = new LanSessionClient();
 
         var aliceWelcome = await alice.ConnectAsync(
-            "127.0.0.1", host.Port, host.PairingCode, "Алиса").WaitAsync(TimeSpan.FromSeconds(5));
+            "127.0.0.1", host.Port, host.PairingCode, "Алиса", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
         var bobWelcome = await bob.ConnectAsync(
-            "127.0.0.1", host.Port, host.PairingCode, "Боб").WaitAsync(TimeSpan.FromSeconds(5));
+            "127.0.0.1", host.Port, host.PairingCode, "Боб", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
 
         if (string.IsNullOrWhiteSpace(aliceWelcome.PrivacyNotice) ||
             !aliceWelcome.PrivacyNotice.Contains("мастер", StringComparison.OrdinalIgnoreCase))
