@@ -816,10 +816,12 @@ public sealed class LanSessionClient : IAsyncDisposable
 
     public static string NormalizeCertificateFingerprint(string fingerprint)
     {
-        var normalized = new string((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
-        if (normalized.Length != 64)
+        var compact = new string((fingerprint ?? "")
+            .Where(c => !char.IsWhiteSpace(c) && c != ':' && c != '-')
+            .ToArray());
+        if (compact.Length != 64 || compact.Any(c => !Uri.IsHexDigit(c)))
             throw new ArgumentException("SHA-256 отпечаток должен содержать ровно 64 шестнадцатеричных символа.", nameof(fingerprint));
-        return normalized;
+        return compact.ToUpperInvariant();
     }
 
     public async Task<LanWireMessage> ConnectAsync(
