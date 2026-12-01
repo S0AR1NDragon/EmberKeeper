@@ -375,9 +375,10 @@ public sealed class LanSessionWindow : Window
         var host = _host;
         _host = null;
         if (host == null) return;
+        // Keep the archive handler attached until all in-flight peer tasks have stopped.
+        await host.StopAsync();
         host.PlayersChanged -= OnPlayersChanged;
         host.ChatReceived -= OnChatReceived;
-        await host.StopAsync();
         await host.DisposeAsync();
         _pairingCode.Text = "────────────";
         _address.Text = "После запуска здесь появятся адреса для игроков.";
