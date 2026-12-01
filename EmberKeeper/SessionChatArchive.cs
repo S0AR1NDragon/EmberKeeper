@@ -192,15 +192,28 @@ public sealed class SessionChatArchive
         var temp = FilePath + ".compact.tmp";
         try
         {
-            var recent = ReadRecentLocked(CompactToEntries);
-            using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
-            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+            var recent = ReadRecentLocked(CompactToEntries).ToList();
+            while (true)
             {
-                foreach (var entry in recent)
-                    writer.WriteLine(JsonSerializer.Serialize(entry, JsonOptions));
-                writer.Flush();
+                using (var stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                {
+                    foreach (var entry in recent)
+                        writer.WriteLine(JsonSerializer.Serialize(entry, JsonOptions));
+                    writer.Flush();
+                }
+
+                var compactedBytes = new FileInfo(temp).Length;
+                if (compactedBytes <= MaxArchiveBytes || recent.Count <= 1)
+                {
+                    File.Move(temp, FilePath, true);
+                    return;
+                }
+
+                // Preserve the newest messages while reducing the file below the hard size cap.
+                var removeCount = Math.Max(1, recent.Count / 4);
+                recent.RemoveRange(0, removeCount);
             }
-            File.Move(temp, FilePath, true);
         }
         catch
         {
