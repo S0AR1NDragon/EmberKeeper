@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 
 namespace EmberKeeper;
@@ -15,6 +16,8 @@ public sealed class CampaignBundle
     public List<Npc>? Npcs { get; set; }
     public List<Scene>? Scenes { get; set; }
     public List<Combatant>? Init { get; set; }
+    /// <summary>Сохранённая переписка кампании, включая личные сообщения.</summary>
+    public List<SessionChatArchiveEntry>? ChatHistory { get; set; }
 }
 
 public static class Campaign
@@ -27,13 +30,17 @@ public static class Campaign
         {
             var bundle = new CampaignBundle
             {
-                Version = 1,
+                Version = 2,
                 SavedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
                 Maps = MapStore.Load(),
                 Heroes = HeroStore.Load(),
                 Npcs = NpcStore.Load(),
                 Scenes = SceneStore.Load(),
                 Init = InitStore.Load(),
+                ChatHistory = new SessionChatArchive(
+                    AppPaths.Dir,
+                    CampaignManager.Active?.Id ?? "",
+                    CampaignManager.ActiveName).LoadRecent(SessionChatArchive.MaxArchiveEntries).ToList(),
             };
 
             Directory.CreateDirectory(ExportDir);
@@ -62,6 +69,15 @@ public static class Campaign
             if (bundle.Npcs != null) NpcStore.Save(bundle.Npcs);
             if (bundle.Scenes != null) SceneStore.Save(bundle.Scenes);
             if (bundle.Init != null) InitStore.Save(bundle.Init);
+            if (bundle.ChatHistory != null)
+            {
+                var archive = new SessionChatArchive(
+                    AppPaths.Dir,
+                    CampaignManager.Active?.Id ?? "",
+                    CampaignManager.ActiveName);
+                if (!archive.ReplaceAll(bundle.ChatHistory))
+                    return "Не удалось восстановить архив чатов кампании";
+            }
 
             return null; // успех
         }

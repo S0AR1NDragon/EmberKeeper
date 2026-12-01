@@ -47,7 +47,9 @@ public sealed record SessionChatReceived(
     string Channel,
     string? RecipientPlayerId,
     string Text,
-    DateTimeOffset SentAt);
+    DateTimeOffset SentAt,
+    string? RecipientName = null,
+    string? SessionId = null);
 public sealed record SessionCharacterUpdateRequested(
     string PlayerId,
     string PlayerName,
@@ -342,7 +344,11 @@ public sealed class LanSessionHost : IAsyncDisposable
         };
 
         if (_peers.TryGetValue(playerId, out var peer))
+        {
+            RaiseSafely(ChatReceived, new SessionChatReceived(
+                "gm", "Мастер", "private", playerId, clean, now, peer.DisplayName, _sessionId));
             return peer.SendAsync(message);
+        }
         return Task.CompletedTask;
     }
 
@@ -350,6 +356,9 @@ public sealed class LanSessionHost : IAsyncDisposable
     {
         var clean = CleanChatText(text);
         if (clean.Length == 0) return Task.CompletedTask;
+        var sentAt = DateTimeOffset.UtcNow;
+        RaiseSafely(ChatReceived, new SessionChatReceived(
+            "gm", "Мастер", "general", null, clean, sentAt, null, _sessionId));
         return BroadcastAsync(new LanWireMessage
         {
             Type = "chat.message",
@@ -357,7 +366,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             SenderName = "Мастер",
             PlayerId = "gm",
             Text = clean,
-            SentAt = DateTimeOffset.UtcNow
+            SentAt = sentAt
         });
     }
 
@@ -511,7 +520,15 @@ public sealed class LanSessionHost : IAsyncDisposable
                 }
 
                 var sentAt = DateTimeOffset.UtcNow;
-                var chat = new SessionChatReceived(peer.Id, peer.DisplayName, channel, recipient, clean, sentAt);
+                var recipientName = channel != "private"
+                    ? null
+                    : recipient == "gm"
+                        ? "Мастер"
+                        : _peers.TryGetValue(recipient!, out var recipientPeer)
+                            ? recipientPeer.DisplayName
+                            : "игрок";
+                var chat = new SessionChatReceived(
+                    peer.Id, peer.DisplayName, channel, recipient, clean, sentAt, recipientName, _sessionId);
                 RaiseSafely(ChatReceived, chat);
 
                 var wire = new LanWireMessage

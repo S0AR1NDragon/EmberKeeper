@@ -30,6 +30,9 @@ public sealed class LanSessionWindow : Window
     private readonly Button _stopButton;
     private LanSessionHost? _host;
     private readonly List<string> _recentChat = new();
+    private SessionChatArchive? _chatArchive;
+    private ChatArchiveWindow? _chatArchiveWindow;
+    private bool _archiveWarningShown;
     private bool _showMap;
     private string? _publishedText;
 
@@ -238,7 +241,18 @@ public sealed class LanSessionWindow : Window
         };
         body.Children.Add(_editMode);
 
-        body.Children.Add(Section("ЧАТ СЕССИИ"));
+        var chatHeading = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto"),
+            ColumnSpacing = 10
+        };
+        chatHeading.Children.Add(Section("ЧАТ СЕССИИ"));
+        var openArchive = MakeButton("История переписки", false);
+        openArchive.Click += (_, _) => OpenChatArchive();
+        Grid.SetColumn(openArchive, 1);
+        chatHeading.Children.Add(openArchive);
+        body.Children.Add(chatHeading);
+
         _chatLog = new TextBlock
         {
             Text = "Сообщения игроков будут отображаться здесь. Мастер видит и личные переписки.",
@@ -338,6 +352,7 @@ public sealed class LanSessionWindow : Window
             host.CharacterUpdateHandler = ApplyPlayerCharacterUpdateAsync;
             await host.StartAsync(bindAddress!, port);
             _host = host;
+            LoadRecentChatFromArchive();
             _pairingCode.Text = host.PairingCode;
             _address.Text = localIp + ":" + host.Port;
             _status.Text = "Хост запущен · порт " + host.Port;
@@ -360,9 +375,10 @@ public sealed class LanSessionWindow : Window
         var host = _host;
         _host = null;
         if (host == null) return;
+        // Keep the archive handler attached until all in-flight peer tasks have stopped.
+        await host.StopAsync();
         host.PlayersChanged -= OnPlayersChanged;
         host.ChatReceived -= OnChatReceived;
-        await host.StopAsync();
         await host.DisposeAsync();
         _pairingCode.Text = "────────────";
         _address.Text = "После запуска здесь появятся адреса для игроков.";
@@ -929,10 +945,6 @@ public sealed class LanSessionWindow : Window
             else
                 await host.SendPrivateMessageToPlayerAsync(target.PlayerId, text);
 
-            var suffix = target?.PlayerId == null ? "" : " · личное";
-            _recentChat.Add("Мастер" + suffix + ": " + text);
-            while (_recentChat.Count > 500) _recentChat.RemoveAt(0);
-            _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
             _chatInput.Text = "";
         }
         catch (Exception ex)
@@ -945,19 +957,92 @@ public sealed class LanSessionWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var target = "";
-            if (message.Channel == "private")
+            var archive = GetChatArchive();
+            if (archive != null && !archive.Append(message) && !_archiveWarningShown)
             {
-                var recipient = message.RecipientPlayerId == "gm"
-                    ? "Мастер"
-                    : _host?.ConnectedPlayers.FirstOrDefault(p => p.Id == message.RecipientPlayerId)?.DisplayName ?? "игрок";
-                target = " → " + recipient + " · личное";
+                _archiveWarningShown = true;
+                _status.Text = "Чат работает, но архив не удалось записать на диск. Проверь доступ к папке кампании.";
             }
 
-            _recentChat.Add(message.SenderName + target + ": " + message.Text);
+            _recentChat.Add(FormatChatEntry(message.SenderName, message.Channel,
+                message.RecipientName, message.Text, message.SentAt));
             while (_recentChat.Count > 500) _recentChat.RemoveAt(0);
-            _chatLog.Text = string.Join(Environment.NewLine, _recentChat);
+            _chatLog.Text = _recentChat.Count == 0
+                ? "Сообщения игроков будут отображаться здесь. Мастер видит и личные переписки."
+                : string.Join(Environment.NewLine, _recentChat);
         });
+    }
+
+    private SessionChatArchive? GetChatArchive()
+    {
+        if (_chatArchive != null) return _chatArchive;
+        try
+        {
+            var active = CampaignManager.Active;
+            _chatArchive = new SessionChatArchive(
+                AppPaths.Dir,
+                active?.Id ?? "",
+                CampaignManager.ActiveName);
+            return _chatArchive;
+        }
+        catch
+        {
+            if (!_archiveWarningShown)
+            {
+                _archiveWarningShown = true;
+                _status.Text = "Не удалось открыть архив чата в папке кампании.";
+            }
+            return null;
+        }
+    }
+
+    private void LoadRecentChatFromArchive()
+    {
+        var archive = GetChatArchive();
+        if (archive == null) return;
+
+        _recentChat.Clear();
+        _recentChat.AddRange(archive.LoadRecent(SessionChatArchive.DefaultRecentLimit)
+            .Select(entry => FormatChatEntry(
+                entry.SenderName, entry.Channel, entry.RecipientName, entry.Text, entry.SentAt)));
+        _chatLog.Text = _recentChat.Count == 0
+            ? "Архив пока пуст. Новые сообщения будут сохраняться автоматически."
+            : string.Join(Environment.NewLine, _recentChat);
+    }
+
+    private void OpenChatArchive()
+    {
+        var archive = GetChatArchive();
+        if (archive == null)
+        {
+            _status.Text = "Архив недоступен. Проверь папку данных кампании.";
+            return;
+        }
+
+        if (_chatArchiveWindow != null)
+        {
+            _chatArchiveWindow.Activate();
+            return;
+        }
+
+        var window = new ChatArchiveWindow(archive);
+        _chatArchiveWindow = window;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_chatArchiveWindow, window))
+                _chatArchiveWindow = null;
+        };
+        window.Show(this);
+    }
+
+    private static string FormatChatEntry(
+        string senderName, string channel, string? recipientName, string text, DateTimeOffset sentAt)
+    {
+        var time = sentAt.ToLocalTime().ToString("HH:mm");
+        var heading = channel == "private"
+            ? $"{senderName} → {recipientName ?? "лично"} · личное"
+            : senderName + " · общий";
+        return $"{time}  {heading}: {text}";
     }
 
     private static Control Section(string text) => new TextBlock
