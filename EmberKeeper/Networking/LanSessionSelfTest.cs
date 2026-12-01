@@ -181,6 +181,57 @@ public static class LanSessionSelfTest
             bobSnapshot.Task.Result.Snapshot?.CurrentText != "тестовая заметка на экране")
             throw new InvalidOperationException("Опубликованный текст не дошёл до клиентов игроков.");
 
+        var masterGeneralEvent = NewSource<SessionChatReceived>();
+        var aliceMasterGeneral = NewSource<LanWireMessage>();
+        var bobMasterGeneral = NewSource<LanWireMessage>();
+        host.ChatReceived += item =>
+        {
+            if (item.SenderId == "gm" && item.Channel == "general" && item.Text == "объявление мастера")
+                masterGeneralEvent.TrySetResult(item);
+        };
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "chat.message" && message.Text == "объявление мастера")
+                aliceMasterGeneral.TrySetResult(message);
+        };
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "chat.message" && message.Text == "объявление мастера")
+                bobMasterGeneral.TrySetResult(message);
+        };
+        await host.BroadcastToPlayersAsync("объявление мастера");
+        var masterGeneral = await masterGeneralEvent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.WhenAll(
+            aliceMasterGeneral.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+            bobMasterGeneral.Task.WaitAsync(TimeSpan.FromSeconds(5)));
+        if (masterGeneral.SenderName != "Мастер" || masterGeneral.SessionId != host.SessionId)
+            throw new InvalidOperationException("Сообщение мастера не попало в событие архива.");
+
+        var masterPrivateEvent = NewSource<SessionChatReceived>();
+        var aliceMasterPrivate = NewSource<LanWireMessage>();
+        var bobSawMasterPrivate = false;
+        host.ChatReceived += item =>
+        {
+            if (item.SenderId == "gm" && item.Channel == "private" && item.Text == "личный ответ мастера")
+                masterPrivateEvent.TrySetResult(item);
+        };
+        alice.MessageReceived += message =>
+        {
+            if (message.Type == "chat.message" && message.Channel == "private" && message.Text == "личный ответ мастера")
+                aliceMasterPrivate.TrySetResult(message);
+        };
+        bob.MessageReceived += message =>
+        {
+            if (message.Type == "chat.message" && message.Text == "личный ответ мастера")
+                bobSawMasterPrivate = true;
+        };
+        await host.SendPrivateMessageToPlayerAsync(alice.PlayerId!, "личный ответ мастера");
+        var masterPrivate = await masterPrivateEvent.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await aliceMasterPrivate.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Task.Delay(100);
+        if (masterPrivate.RecipientName != "Алиса" || bobSawMasterPrivate)
+            throw new InvalidOperationException("Личное сообщение мастера не сохранило адресата или утекло другому игроку.");
+
         var privateToBob = NewSource<LanWireMessage>();
         var privateSeenByHost = NewSource<SessionChatReceived>();
         bob.MessageReceived += message =>
