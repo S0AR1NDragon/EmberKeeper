@@ -144,8 +144,18 @@ public sealed class LanSessionHost : IAsyncDisposable
 
         using var generated = request.CreateSelfSigned(
             DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(12));
-        return new X509Certificate2(
-            generated.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.EphemeralKeySet);
+        // Windows Schannel cannot use an EphemeralKeySet for server-side TLS.
+        // UserKeySet keeps the temporary private key available to Schannel; disposing
+        // this certificate at session shutdown releases the imported key container.
+        var certificate = new X509Certificate2(
+            generated.Export(X509ContentType.Pfx), (string?)null,
+            X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
+        if (!certificate.HasPrivateKey)
+        {
+            certificate.Dispose();
+            throw new CryptographicException("Не удалось импортировать закрытый ключ TLS-сертификата.");
+        }
+        return certificate;
     }
 
     private static bool IsPrivateIPv4(IPAddress address)
