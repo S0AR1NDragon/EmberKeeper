@@ -52,6 +52,7 @@ class Program
             catch (Exception ex)
             {
                 try { File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "lan-selftest.log"), ex.ToString()); } catch { }
+                Console.Error.WriteLine("LAN self-test failed: " + ex);
                 Environment.ExitCode = 1;
             }
             return;
