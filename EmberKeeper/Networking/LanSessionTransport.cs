@@ -7,7 +7,10 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -81,6 +84,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private readonly object _snapshotLock = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _shutdown;
+    private X509Certificate2? _certificate;
     private Task? _acceptTask;
     private PlayerSessionSnapshot? _snapshot;
     private volatile CharacterEditMode _editMode = CharacterEditMode.FullAccess;
@@ -100,6 +104,8 @@ public sealed class LanSessionHost : IAsyncDisposable
     public int Port { get; private set; }
     public string SessionId => _sessionId;
     public string PairingCode => _pairingCode;
+    /// <summary>SHA-256 отпечаток временного сертификата текущего хоста.</summary>
+    public string CertificateFingerprint { get; private set; } = "";
     public CharacterEditMode EditMode => _editMode;
     public IReadOnlyList<ConnectedPlayerInfo> ConnectedPlayers => GetPlayers();
 
@@ -122,6 +128,24 @@ public sealed class LanSessionHost : IAsyncDisposable
         {
             return Array.Empty<string>();
         }
+    }
+
+    private static X509Certificate2 CreateSessionCertificate()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest(
+            "CN=EmberKeeper LAN Session", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
+        var usages = new OidCollection();
+        usages.Add(new Oid("1.3.6.1.5.5.7.3.1")); // TLS Web Server Authentication
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(usages, false));
+
+        using var generated = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(12));
+        return new X509Certificate2(
+            generated.Export(X509ContentType.Pfx), (string?)null, X509KeyStorageFlags.EphemeralKeySet);
     }
 
     private static bool IsPrivateIPv4(IPAddress address)
@@ -148,6 +172,8 @@ public sealed class LanSessionHost : IAsyncDisposable
             throw new ArgumentException("Хост должен привязываться к IPv4-адресу.", nameof(bindAddress));
 
         _pairingCode = CreatePairingCode();
+        _certificate = CreateSessionCertificate();
+        CertificateFingerprint = Convert.ToHexString(SHA256.HashData(_certificate.RawData));
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _listener = new TcpListener(bindAddress, port);
 
@@ -165,6 +191,9 @@ public sealed class LanSessionHost : IAsyncDisposable
             _shutdown.Dispose();
             _shutdown = null;
             _pairingCode = "";
+            _certificate?.Dispose();
+            _certificate = null;
+            CertificateFingerprint = "";
             throw;
         }
     }
@@ -203,6 +232,9 @@ public sealed class LanSessionHost : IAsyncDisposable
 
         _pairingCode = "";
         Port = 0;
+        _certificate?.Dispose();
+        _certificate = null;
+        CertificateFingerprint = "";
         shutdown?.Dispose();
         NotifyPlayersChanged();
     }
@@ -402,8 +434,15 @@ public sealed class LanSessionHost : IAsyncDisposable
             using (client)
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(serverToken))
             {
-                var stream = client.GetStream();
                 linked.CancelAfter(TimeSpan.FromSeconds(10));
+                using var tlsStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
+                await tlsStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = _certificate ?? throw new InvalidOperationException("TLS-сертификат хоста не создан."),
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                }, linked.Token).ConfigureAwait(false);
+                Stream stream = tlsStream;
                 var hello = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                 if (hello == null || !string.Equals(hello.Type, "hello", StringComparison.Ordinal))
                 {
@@ -463,6 +502,7 @@ public sealed class LanSessionHost : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
+        catch (AuthenticationException) { }
         catch (IOException) { }
         catch (SocketException) { }
         catch (ObjectDisposedException) { }
@@ -711,7 +751,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         }
     }
 
-    private static async Task TrySendErrorAsync(NetworkStream stream, string error, CancellationToken cancellationToken)
+    private static async Task TrySendErrorAsync(Stream stream, string error, CancellationToken cancellationToken)
     {
         try { await LanProtocol.WriteAsync(stream, new LanWireMessage { Type = "error", Error = error }, cancellationToken).ConfigureAwait(false); }
         catch { }
@@ -727,7 +767,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private sealed class Peer : IDisposable
     {
         private readonly SemaphoreSlim _sendLock = new(1, 1);
-        public Peer(string id, string displayName, TcpClient client, NetworkStream stream)
+        public Peer(string id, string displayName, TcpClient client, Stream stream)
         {
             Id = id;
             DisplayName = displayName;
@@ -739,7 +779,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         public string DisplayName { get; }
         public DateTimeOffset JoinedAt { get; }
         public TcpClient Client { get; }
-        public NetworkStream Stream { get; }
+        public Stream Stream { get; }
 
         public async Task SendAsync(LanWireMessage message, CancellationToken cancellationToken = default)
         {
@@ -762,7 +802,7 @@ public sealed class LanSessionClient : IAsyncDisposable
 {
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private TcpClient? _client;
-    private NetworkStream? _stream;
+    private Stream? _stream;
     private CancellationTokenSource? _receiveCancellation;
     private Task? _receiveTask;
 
@@ -774,11 +814,20 @@ public sealed class LanSessionClient : IAsyncDisposable
     public string? DisplayName { get; private set; }
     public bool IsConnected => _client?.Connected == true;
 
+    public static string NormalizeCertificateFingerprint(string fingerprint)
+    {
+        var normalized = new string((fingerprint ?? "").Where(Uri.IsHexDigit).ToArray()).ToUpperInvariant();
+        if (normalized.Length != 64)
+            throw new ArgumentException("SHA-256 отпечаток должен содержать ровно 64 шестнадцатеричных символа.", nameof(fingerprint));
+        return normalized;
+    }
+
     public async Task<LanWireMessage> ConnectAsync(
         string host,
         int port,
         string pairingCode,
         string displayName,
+        string expectedCertificateFingerprint,
         CancellationToken cancellationToken = default)
     {
         if (IsConnected) throw new InvalidOperationException("Клиент уже подключён.");
@@ -786,41 +835,68 @@ public sealed class LanSessionClient : IAsyncDisposable
         if (port < 1024 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (string.IsNullOrWhiteSpace(pairingCode)) throw new ArgumentException("Нужен код подключения.", nameof(pairingCode));
 
+        var expectedFingerprint = Convert.FromHexString(NormalizeCertificateFingerprint(expectedCertificateFingerprint));
         var client = new TcpClient { NoDelay = true };
-        await client.ConnectAsync(host.Trim(), port, cancellationToken).ConfigureAwait(false);
-        var stream = client.GetStream();
-        await LanProtocol.WriteAsync(stream, new LanWireMessage
+        SslStream? tlsStream = null;
+        try
         {
-            Type = "hello",
-            JoinCode = pairingCode.Trim().ToUpperInvariant(),
-            DisplayName = displayName
-        }, cancellationToken).ConfigureAwait(false);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await client.ConnectAsync(host.Trim(), port, timeout.Token).ConfigureAwait(false);
+            tlsStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
+                (_, certificate, _, _) =>
+                {
+                    if (certificate == null) return false;
+                    var actualFingerprint = SHA256.HashData(certificate.GetRawCertData());
+                    return CryptographicOperations.FixedTimeEquals(actualFingerprint, expectedFingerprint);
+                });
 
-        var response = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
-        if (response == null)
-        {
-            client.Dispose();
-            throw new IOException("Сервер закрыл подключение до ответа.");
-        }
-        if (response.Type == "error")
-        {
-            client.Dispose();
-            throw new InvalidOperationException(response.Error ?? "Не удалось подключиться к сессии.");
-        }
-        if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
-        {
-            client.Dispose();
-            throw new IOException("Сервер прислал некорректный ответ.");
-        }
+            await tlsStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            {
+                TargetHost = host.Trim(),
+                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+            }, timeout.Token).ConfigureAwait(false);
 
-        _client = client;
-        _stream = stream;
-        SessionId = response.SessionId;
-        PlayerId = response.PlayerId;
-        DisplayName = response.DisplayName;
-        _receiveCancellation = new CancellationTokenSource();
-        _receiveTask = ReceiveLoopAsync(_receiveCancellation.Token);
-        return response;
+            // Код приглашения передаётся только после успешной проверки TLS-сертификата.
+            await LanProtocol.WriteAsync(tlsStream, new LanWireMessage
+            {
+                Type = "hello",
+                JoinCode = pairingCode.Trim().ToUpperInvariant(),
+                DisplayName = displayName
+            }, timeout.Token).ConfigureAwait(false);
+
+            var response = await LanProtocol.ReadAsync(
+                tlsStream, timeout.Token, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
+            if (response == null)
+                throw new IOException("Сервер закрыл подключение до ответа.");
+            if (response.Type == "error")
+                throw new InvalidOperationException(response.Error ?? "Не удалось подключиться к сессии.");
+            if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
+                throw new IOException("Сервер прислал некорректный ответ.");
+
+            _client = client;
+            _stream = tlsStream;
+            tlsStream = null; // ownership moves to the client instance
+            SessionId = response.SessionId;
+            PlayerId = response.PlayerId;
+            DisplayName = response.DisplayName;
+            _receiveCancellation = new CancellationTokenSource();
+            _receiveTask = ReceiveLoopAsync(_receiveCancellation.Token);
+            return response;
+        }
+        catch (AuthenticationException ex)
+        {
+            throw new AuthenticationException(
+                "Не совпал SHA-256 отпечаток сертификата мастера. Проверь его у мастера и повтори подключение.", ex);
+        }
+        finally
+        {
+            if (tlsStream != null)
+                await tlsStream.DisposeAsync().ConfigureAwait(false);
+            if (_client == null)
+                client.Dispose();
+        }
     }
 
     public Task SendChatAsync(string text, string channel = "general", string? recipientPlayerId = null,
@@ -855,16 +931,18 @@ public sealed class LanSessionClient : IAsyncDisposable
     public async Task DisconnectAsync()
     {
         var cancel = _receiveCancellation;
+        var stream = _stream;
         _receiveCancellation = null;
+        _stream = null;
         try { cancel?.Cancel(); } catch { }
         try { _client?.Close(); } catch { }
         _client = null;
-        _stream = null;
         if (_receiveTask != null)
         {
             try { await _receiveTask.ConfigureAwait(false); } catch { }
             _receiveTask = null;
         }
+        try { (stream as IDisposable)?.Dispose(); } catch { }
         cancel?.Dispose();
     }
 
