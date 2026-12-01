@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - redesign/next-generation
+      - feature/**
   pull_request:
     branches:
       - main
