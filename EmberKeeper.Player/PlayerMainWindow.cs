@@ -17,6 +17,7 @@ public sealed class PlayerMainWindow : Window
     private readonly TextBox _hostInput;
     private readonly TextBox _portInput;
     private readonly TextBox _codeInput;
+    private readonly TextBox _fingerprintInput;
     private readonly TextBox _nameInput;
     private readonly CheckBox _privacyConsent;
     private readonly TextBlock _connectStatus;
@@ -126,10 +127,19 @@ public sealed class PlayerMainWindow : Window
         _hostInput = Field("IP-адрес компьютера мастера", "Например, 192.168.1.20");
         _portInput = Field("Порт", LanSessionHost.DefaultPort.ToString());
         _codeInput = Field("Код приглашения", "12-значный код из EmberKeeper DM");
+        _fingerprintInput = Field("SHA-256 отпечаток сертификата мастера", "64 шестнадцатеричных символа");
         _nameInput = Field("Твоё имя в игре", "Игрок");
         _connectPanel.Children.Add(_hostInput);
         _connectPanel.Children.Add(_portInput);
         _connectPanel.Children.Add(_codeInput);
+        _connectPanel.Children.Add(_fingerprintInput);
+        _connectPanel.Children.Add(new TextBlock
+        {
+            Text = "Сверь отпечаток с тем, что показано у мастера. Не используй отпечаток, полученный только от неизвестного адресата.",
+            Foreground = Brush("#a5b4bc"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        });
         _connectPanel.Children.Add(_nameInput);
 
         _privacyConsent = new CheckBox
@@ -446,7 +456,8 @@ public sealed class PlayerMainWindow : Window
                 _hostInput.Text ?? "",
                 port,
                 _codeInput.Text ?? "",
-                _nameInput.Text ?? "Игрок");
+                _nameInput.Text ?? "Игрок",
+                _fingerprintInput.Text ?? "");
 
             _client = client;
             _sessionTitle.Text = string.IsNullOrWhiteSpace(welcome.DisplayName)
