@@ -25,12 +25,24 @@ $root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $dist = Join-Path $root "dist"
 $payloadStage = Join-Path $root "dist/payload-stage"
 
-function Say($msg) { Write-Host "== $msg" -ForegroundColor Cyan }
+$script:buildLog = @()
+function Log($msg) {
+    $line = "$(Get-Date -Format HH:mm:ss)  $msg"
+    $script:buildLog += $line
+    Write-Host $line
+}
+function FlushLog {
+    $path = Join-Path $root "dist/build.log"
+    New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+    $script:buildLog | Set-Content -Path $path -Encoding utf8
+}
+function Say($msg) { Write-Host "== $msg" -ForegroundColor Cyan; Log "ШАГ $msg" }
 function Ok($msg) { Write-Host "   ✓ $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "   ! $msg" -ForegroundColor Yellow }
 
 Push-Location $root
 try {
+    Log ("ОС: " + [System.Environment]::OSVersion.VersionString + " · root=" + $root)
     if ($Targets -contains "all") { $Targets = @("windows", "electron", "app") }
 
     $npm = Get-Command npm -ErrorAction SilentlyContinue
@@ -137,6 +149,14 @@ try {
         "  {0,-44} {1,8:N1} МБ" -f $_.Name, ($_.Length / 1MB)
     }
 }
+catch {
+    $err = $_.Exception.Message
+    $line = $_.InvocationInfo.ScriptLineNumber
+    Log ("ОШИБКА на строке " + $line + ": " + $err)
+    FlushLog
+    throw ("Сборка EmberForge остановлена: " + $err)
+}
 finally {
+    FlushLog
     Pop-Location
 }
