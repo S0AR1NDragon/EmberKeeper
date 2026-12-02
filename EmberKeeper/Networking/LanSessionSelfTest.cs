@@ -62,6 +62,11 @@ public static class LanSessionSelfTest
         if (host.ConnectedPlayers.Count != 2)
             throw new InvalidOperationException("Список подключённых игроков не совпадает с числом клиентов.");
 
+        var lastPong = alice.LastPongAtUtc;
+        await alice.PingAsync();
+        await WaitUntilAsync(() => alice.LastPongAtUtc > lastPong, TimeSpan.FromSeconds(5),
+            "Клиент не получил pong от LAN-хоста.");
+
         host.AssignCharacterToPlayer(alice.PlayerId!, "hero-1");
         host.AssignCharacterToPlayer(bob.PlayerId!, "hero-2");
         if (host.GetAssignedPlayerId("hero-1") != alice.PlayerId)
