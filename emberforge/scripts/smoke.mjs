@@ -14,11 +14,14 @@ import http from 'node:http';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
-const LIBS = '/tmp/lint/node_modules';
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+// зависимости смоука не входят в проект: ищем их в /tmp/lint или в локальном node_modules
+const LIBS = process.env.EMBERFORGE_TEST_DEPS
+  || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 const { JSDOM } = require(`${LIBS}/jsdom`);
 const { indexedDB, IDBKeyRange } = require(`${LIBS}/fake-indexeddb`);
 
-const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
 const url = (p) => pathToFileURL(path.join(ROOT, p)).href;
 
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');

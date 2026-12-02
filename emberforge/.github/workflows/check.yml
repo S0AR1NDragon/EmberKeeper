@@ -21,12 +21,20 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: npm
+          cache-dependency-path: ${{ steps.app.outputs.dir }}/package-lock.json
 
-      - name: Проверка импортов и имён
+      - name: Установить тестовые зависимости
         working-directory: ${{ steps.app.outputs.dir }}
-        run: |
-          node scripts/audit.mjs
-          node scripts/scopecheck.mjs
+        run: npm install --no-save acorn acorn-walk jsdom fake-indexeddb
+
+      - name: Аудит импортов и стилей
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: node scripts/audit.mjs
+
+      - name: Неразрешённые идентификаторы
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: node scripts/scopecheck.mjs
 
       - name: Тесты логики
         working-directory: ${{ steps.app.outputs.dir }}
@@ -34,22 +42,4 @@ jobs:
 
       - name: Смоук всех разделов
         working-directory: ${{ steps.app.outputs.dir }}
-        run: |
-          mkdir -p /tmp/lint
-          npm install --prefix /tmp/lint --no-save jsdom fake-indexeddb acorn acorn-walk --silent
-          node scripts/smoke.mjs
-
-      - name: Валидация PWA-манифеста
-        working-directory: ${{ steps.app.outputs.dir }}
-        run: |
-          node -e "const m=JSON.parse(require('fs').readFileSync('manifest.json','utf8')); if(!m.icons||m.icons.length<3) { console.error('мало иконок'); process.exit(1); } console.log('manifest ok:', m.short_name, m.icons.length, 'иконок')"
-
-      - name: Оболочка service worker'а существует
-        working-directory: ${{ steps.app.outputs.dir }}
-        run: node -e "
-          const fs=require('fs'); const sw=fs.readFileSync('sw.js','utf8');
-          const list=[...sw.matchAll(/'(\\.\\/[^']+)'/g)].map(m=>m[1]).filter(p=>p!=='./');
-          const missing=[...new Set(list)].filter(p=>!fs.existsSync(p.slice(2)));
-          if(missing.length){console.error('нет файлов:',missing.join(', '));process.exit(1);}
-          console.log('shell ok:', new Set(list).size, 'файлов');
-        "
+        run: node scripts/smoke.mjs

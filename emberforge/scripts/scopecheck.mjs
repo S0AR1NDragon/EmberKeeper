@@ -12,10 +12,13 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const acorn = require('/tmp/lint/node_modules/acorn');
-const walk = require('/tmp/lint/node_modules/acorn-walk');
-
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+// acorn и acorn-walk не входят в проект: /tmp/lint для локального прогона,
+// локальный node_modules — когда установлены (CI ставит их как devDependencies)
+const LIBS = process.env.EMBERFORGE_TEST_DEPS
+  || (fs.existsSync('/tmp/lint/node_modules/acorn') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
+const acorn = require(`${LIBS}/acorn`);
+const walk = require(`${LIBS}/acorn-walk`);
 
 const GLOBALS = new Set([
   'window', 'document', 'console', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',

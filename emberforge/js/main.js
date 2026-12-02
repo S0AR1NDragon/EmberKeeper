@@ -263,6 +263,52 @@ function openPalette() {
   m.close = (...a) => { paletteOpen = false; origClose(...a); };
 }
 
+// ---------------- горячие клавиши ----------------
+
+const HOTKEYS = [
+  { g: 'Навигация', rows: [
+    ['Ctrl / ⌘ + K', 'Палитра команд: разделы, действия, поиск'],
+    ['g затем h', 'Пульт кампании'],
+    ['g затем m', 'Карта'],
+    ['g затем i', 'Инициатива'],
+    ['g затем l', 'Библиотека'],
+    ['?', 'Этот список'],
+  ] },
+  { g: 'Карта', rows: [
+    ['V', 'Выбор и перемещение'],
+    ['Пробел или Alt + ЛКМ', 'Панорама'],
+    ['S / D', 'Стена / дверь'],
+    ['F', 'Туман войны'],
+    ['L / T', 'Свет / шаблон заклинания'],
+    ['P / N', 'Предмет / токен'],
+    ['R', 'Линейка'],
+    ['M', 'Метка на карте'],
+    ['Del', 'Удалить выделенное'],
+    ['Esc', 'Снять выделение, закрыть панель'],
+  ] },
+  { g: 'Бой', rows: [
+    ['Enter', 'Следующий ход в инициативе'],
+    ['+ / −', 'Изменить хиты выделенного'],
+  ] },
+  { g: 'Повсюду', rows: [
+    ['Esc', 'Закрыть окно или меню'],
+    ['Ctrl / ⌘ + Enter', 'Сохранить в форме'],
+  ] },
+];
+
+function openHotkeys() {
+  const wrap = el('div', { class: 'hotkeys' },
+    ...HOTKEYS.map(sec => el('div', { class: 'hk-group' },
+      el('div', { class: 'kicker' }, sec.g),
+      ...sec.rows.map(([k, d]) => el('div', { class: 'hk-row' },
+        el('kbd', { class: 'kbd' }, k),
+        el('span', { class: 'hk-desc' }, d),
+      )),
+    )),
+  );
+  openModal({ title: 'Горячие клавиши', size: 'md', body: wrap });
+}
+
 // ---------------- быстрые действия ----------------
 
 async function makeHero() {
@@ -365,7 +411,8 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closeRail(); return; }
   if (typing) return;
 
-  if (e.key === '?') { e.preventDefault(); Router.go('settings'); setTimeout(() => toast('Горячие клавиши — в Настройках → О программе'), 300); return; }
+  if (e.key === '?') { e.preventDefault(); openHotkeys(); return; }
+  if (e.key === 'F1') { e.preventDefault(); openHotkeys(); return; }
   if (e.key.toLowerCase() === 'g') { gPressed = Date.now(); return; }
   if (Date.now() - gPressed < 900) {
     const map = { h: 'home', m: 'map', i: 'initiative', r: 'heroes', l: 'library', n: 'npcs', s: 'scenes', g: 'generator', d: 'dice', t: 'table', b: 'bestiary' };
