@@ -12,7 +12,7 @@ using EmberKeeper.Networking;
 
 namespace EmberKeeper.Player;
 
-public sealed class PlayerMainWindow : Window
+public sealed class PlayerMainView : UserControl
 {
     private readonly TextBox _hostInput;
     private readonly TextBox _portInput;
@@ -73,14 +73,8 @@ public sealed class PlayerMainWindow : Window
     private string? _resumeToken;
     private int _messageCount;
 
-    public PlayerMainWindow()
+    public PlayerMainView()
     {
-        Title = "EmberKeeper Player";
-        Width = 980;
-        Height = 760;
-        MinWidth = 360;
-        MinHeight = 560;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Background = Brush("#101820");
 
         var root = new Grid
@@ -377,7 +371,7 @@ public sealed class PlayerMainWindow : Window
         Content = root;
         SizeChanged += (_, _) => ApplyResponsiveLayout();
         ApplyResponsiveLayout();
-        Closed += async (_, _) => await DisconnectAsync();
+        DetachedFromVisualTree += async (_, _) => await DisconnectAsync();
     }
 
     private void ApplyResponsiveLayout()
