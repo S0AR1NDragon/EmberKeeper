@@ -656,3 +656,22 @@ button[title] { cursor: pointer; }
 /* иконки внутри кнопок не должны перехватывать клики и озвучиваться */
 .btn svg.i, .nav-item svg.i, .chip svg.i { pointer-events: none; }
 svg.i[aria-hidden="true"] { flex: none; }
+
+/* масштаб интерфейса и экрана игроков (Настройки → Вид) */
+:root { --ui-scale: 1; --table-scale: 1; }
+html { font-size: calc(16px * var(--ui-scale)); }
+.player-view, .player-full { zoom: var(--table-scale); }
+
+/* плотность: компактный режим режет вертикальные отступы */
+html[data-density="compact"] .page { padding-top: 12px; padding-bottom: 18px; }
+html[data-density="compact"] .stack-3 { gap: 9px; }
+html[data-density="compact"] .grid { gap: 7px; }
+html[data-density="compact"] .panel, html[data-density="compact"] .card { padding: 10px 12px; }
+
+/* уважение к уменьшению движения */
+html[data-reduce="1"] *, html[data-reduce="1"] *::before, html[data-reduce="1"] *::after {
+  animation-duration: .001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: .001ms !important;
+  scroll-behavior: auto !important;
+}

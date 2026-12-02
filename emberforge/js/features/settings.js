@@ -11,13 +11,26 @@ import { db, settings as SettingsStore } from '../core/db.js';
 // настройки — это SettingsStore из db.js
 const getSettings = () => SettingsStore.load();
 const saveSettings = (patch) => SettingsStore.patch(patch);
-const applySettings = (s) => {
+export const applySettings = (s) => {
   const root = document.documentElement;
   root.dataset.theme = s.theme || 'ember';
   if (s.accent) root.style.setProperty('--accent', s.accent);
   if (s.radius != null) root.style.setProperty('--radius', s.radius + 'px');
   if (s.bodyFont) root.dataset.body = s.bodyFont;
-  if (s.density) root.dataset.density = s.density;
+
+  // плотность: cozy | compact — переключает вертикальные отступы
+  if (s.density === 'compact') root.dataset.density = 'compact'; else delete root.dataset.density;
+
+  // масштаб интерфейса и отдельно — экрана игроков
+  const fs = Number(s.fontScale) || 1;
+  if (Math.abs(fs - 1) > 0.01) root.style.setProperty('--ui-scale', String(fs)); else root.style.removeProperty('--ui-scale');
+  const ts = Number(s.tableScale) || 1;
+  if (Math.abs(ts - 1) > 0.01) root.style.setProperty('--table-scale', String(ts)); else root.style.removeProperty('--table-scale');
+
+  // уважение к «уменьшить движение»: системная настройка или ручной флаг
+  const reduce = !!s.honorMotion || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (reduce) root.dataset.reduce = '1'; else delete root.dataset.reduce;
+
   window.dispatchEvent(new CustomEvent('emberforge:settings', { detail: s }));
 };
 
@@ -85,6 +98,14 @@ export function renderSettings(view, header) {
           el('div', { class: 'grid cols-2' },
             field('Скругление', el('input', { type: 'range', min: 0, max: 20, class: 'input', value: String(settings.radius ?? 12), oninput: (e) => { settings.radius = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
             field('Плотность', segmented([{ id: 'cozy', label: 'Уютно' }, { id: 'compact', label: 'Компактно' }], { value: settings.density || 'cozy', onPick: (v) => { settings.density = v; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'grid cols-2' },
+            field('Масштаб интерфейса', el('input', { type: 'range', min: 85, max: 130, step: 5, class: 'input', value: String(Math.round((settings.fontScale || 1) * 100)), oninput: (e) => { settings.fontScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
+            field('Масштаб экрана игроков', el('input', { type: 'range', min: 80, max: 140, step: 5, class: 'input', value: String(Math.round((settings.tableScale || 1) * 100)), oninput: (e) => { settings.tableScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'grid cols-2' },
+            field('Движение', segmented([{ id: 'auto', label: 'Как в системе' }, { id: 'reduce', label: 'Меньше анимаций' }], { value: settings.honorMotion ? 'reduce' : 'auto', onPick: (v) => { settings.honorMotion = v === 'reduce'; saveSettings(settings); applySettings(settings); } })),
+            field('Удаление', segmented([{ id: 'ask', label: 'Спрашивать' }, { id: 'fast', label: 'Сразу' }], { value: settings.confirmDelete === false ? 'fast' : 'ask', onPick: (v) => { settings.confirmDelete = v !== 'fast'; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'tiny muted' }, 'У каждого игрока своя тема — она хранится локально.'),
         ),

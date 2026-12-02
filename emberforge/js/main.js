@@ -431,6 +431,9 @@ async function bootApp() {
   document.documentElement.dataset.theme = theme;
   const bodyFont = SettingsStore.get('bodyFont');
   if (bodyFont) document.documentElement.dataset.body = bodyFont;
+  // остальные настройки (плотность, масштабы, движение) — из того же applySettings
+  const { applySettings } = await import('./features/settings.js');
+  try { applySettings(SettingsStore.load()); } catch (e) { console.warn('settings', e); }
 
   try {
     await App.init();

@@ -301,6 +301,19 @@ await test('sw.js: все JS-модули входят в оболочку', () 
   assert.deepEqual(missing, [], 'нет в оболочке: ' + missing.join(', '));
 });
 
+await test('настройки: каждая применяется, а не просто хранится', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  const apply = src.slice(src.indexOf('export const applySettings'), src.indexOf('const THEMES'));
+  for (const key of ['theme', 'density', 'fontScale', 'tableScale', 'honorMotion', 'bodyFont']) {
+    assert.ok(new RegExp(`s\\.${key}|settings\\.${key}`).test(apply) || apply.includes(key), `настройка ${key} не применяется`);
+  }
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('--ui-scale'), 'масштаб интерфейса не подключён к CSS');
+  assert.ok(css.includes('--table-scale'), 'масштаб стола не подключён к CSS');
+  assert.ok(/data-reduce/.test(css), 'режим «меньше движения» не подключён к CSS');
+  assert.ok(/data-density/.test(css), 'плотность не подключена к CSS');
+});
+
 await test('manifest.json — валидный JSON с иконками', () => {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   assert.ok(m.name && m.short_name);
