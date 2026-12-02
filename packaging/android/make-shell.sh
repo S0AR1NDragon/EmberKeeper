@@ -62,8 +62,7 @@ cat > "$SHELL_DIR/capacitor.config.json" <<'JSON'
     "webContentsDebuggingEnabled": false
   },
   "server": {
-    "androidScheme": "https",
-    "startPath": "app.html"
+    "androidScheme": "https"
   },
   "plugins": {
     "StatusBar": {
