@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32;
 
 namespace EmberKeeperSetup;
@@ -99,12 +100,13 @@ internal static class Program
         }
 
         CloseRunningApp();
+        WaitForAppFilesUnlocked(dir);
 
         var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
                       ?? throw new InvalidOperationException("Внутри установщика нет файлов программы (payload.zip).");
 
         Directory.CreateDirectory(dir);
-        ExtractPayload(payload, dir);
+        ExtractPayloadWithRetry(payload, dir);
 
         var exePath = Path.Combine(dir, AppName + ".exe");
         if (!File.Exists(exePath))
@@ -176,6 +178,55 @@ internal static class Program
         }
     }
 
+    private static void ExtractPayloadWithRetry(Stream payload, string dir)
+    {
+        Exception? last = null;
+        for (int attempt = 1; attempt <= 12; attempt++)
+        {
+            try
+            {
+                TryLog("extract attempt " + attempt + " -> " + dir);
+                if (payload.CanSeek) payload.Position = 0;
+                ExtractPayload(payload, dir);
+                TryLog("extract ok");
+                return;
+            }
+            catch (Exception ex)
+            {
+                last = ex;
+                TryLog("extract attempt " + attempt + " failed: " + ex.Message);
+                if (attempt < 12)
+                {
+                    try { CloseRunningApp(); } catch { }
+                    Thread.Sleep(800);
+                }
+            }
+        }
+        throw new InvalidOperationException("Не удалось записать файлы программы: " + last?.Message, last);
+    }
+
+    /// <summary>Ждёт, пока работающая программа отпустит свои dll/exe.</summary>
+    private static void WaitForAppFilesUnlocked(string dir)
+    {
+        for (int i = 0; i < 40; i++)
+        {
+            try
+            {
+                var exe = Path.Combine(dir, AppName + ".exe");
+                if (!File.Exists(exe)) return;
+                using var f = new FileStream(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                TryLog("files unlocked after " + (i * 250) + " ms");
+                return;
+            }
+            catch
+            {
+                if (i == 0) TryLog("files still locked, waiting…");
+                Thread.Sleep(250);
+            }
+        }
+        TryLog("files still locked after wait");
+    }
+
     private static void ExtractPayload(Stream payload, string dir)
     {
         // payload.zip содержит файлы приложения в корне
@@ -189,8 +240,19 @@ internal static class Program
 
             if (string.IsNullOrEmpty(entry.Name)) continue; // каталог
             using var src = entry.Open();
-            using var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-            src.CopyTo(dst);
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    using var dst = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+                    src.CopyTo(dst);
+                    break;
+                }
+                catch (IOException) when (attempt < 10)
+                {
+                    Thread.Sleep(250);
+                }
+            }
         }
     }
 
@@ -198,9 +260,15 @@ internal static class Program
     {
         try
         {
-            foreach (var p in Process.GetProcessesByName(AppName))
+            for (int pass = 0; pass < 10; pass++)
             {
-                try { p.Kill(true); p.WaitForExit(3000); } catch { }
+                var procs = Process.GetProcessesByName(AppName);
+                if (procs.Length == 0) break;
+                foreach (var p in procs)
+                {
+                    try { p.Kill(true); p.WaitForExit(3000); } catch { }
+                }
+                Thread.Sleep(200);
             }
         }
         catch { }

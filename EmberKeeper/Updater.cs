@@ -258,20 +258,21 @@ public static class Updater
         try
         {
             if (!File.Exists(setupPath)) { error = "Файл обновления не найден."; return false; }
-            var psi = new System.Diagnostics.ProcessStartInfo(setupPath)
+
+            var logDir = Path.Combine(DownloadDir, "log");
+            try { Directory.CreateDirectory(logDir); } catch { }
+
+            // сначала даём приложению закрыться, затем запускаем установщик:
+            // старый установщик пытался заменить файлы, пока программа ещё держала dll
+            var cmd = "/c timeout /t 2 /nobreak >nul & taskkill /IM EmberKeeper.exe /F >nul 2>&1 & timeout /t 1 /nobreak >nul & \"" +
+                      setupPath + "\" /silent /relaunch /dir=\"" + installDir.TrimEnd('\\') + "\"";
+            var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", cmd)
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = Path.GetDirectoryName(setupPath) ?? AppContext.BaseDirectory,
-                Arguments = "/silent /relaunch /dir=\"" + installDir.TrimEnd('\\') + "\"",
             };
-            try
-            {
-                var logDir = Path.Combine(DownloadDir, "log");
-                Directory.CreateDirectory(logDir);
-                psi.EnvironmentVariables["EMBERKEEPER_LOG_DIR"] = logDir;
-            }
-            catch { }
+            try { psi.EnvironmentVariables["EMBERKEEPER_LOG_DIR"] = logDir; } catch { }
             var proc = System.Diagnostics.Process.Start(psi);
             if (proc == null) { error = "Не удалось запустить установщик."; return false; }
             return true;
