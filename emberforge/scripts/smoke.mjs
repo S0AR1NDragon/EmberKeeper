@@ -215,6 +215,45 @@ try {
   App.c.maps[0].tokens.length && pass(`библиотека: «${mon.n}» добавлен на карту (${App.c.maps[0].tokens.length} токенов)`);
 } catch (e) { fail('библиотека: ' + e.message); }
 
+// --- 6б. диалоги: подтверждение и ввод ---
+try {
+  const ui = await import(url('js/core/ui.js'));
+  const withTimeout = (p, ms = 1500) => Promise.race([p, new Promise((r) => setTimeout(() => r('__timeout'), ms))]);
+
+  const promise = ui.confirmDialog({ title: 'Тест', text: 'Уверены?', ok: 'Да' });
+  await wait(100);
+  const dlg = window.document.querySelector('.modal-host');
+  if (!dlg) fail('диалог подтверждения не открылся');
+  else {
+    const yes = [...dlg.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Да');
+    if (!yes) fail('в диалоге нет кнопки «Да»');
+    else {
+      yes.click();
+      const v = await withTimeout(promise);
+      v === true ? pass('диалог: «Да» разрешает промис') : fail('диалог: промис вернул ' + JSON.stringify(v));
+    }
+  }
+
+  const p2 = ui.promptDialog({ title: 'Имя', label: 'Значение', value: 'старое' });
+  await wait(100);
+  const dlg2 = window.document.querySelector('.modal-host');
+  const inp = dlg2?.querySelector('input');
+  if (!inp) fail('диалог ввода: нет поля');
+  else {
+    inp.value = 'новое';
+    const okBtn = [...dlg2.querySelectorAll('button')].find((b) => /Сохранить/.test(b.textContent));
+    okBtn?.click();
+    const val = await withTimeout(p2);
+    val === 'новое' ? pass('диалог ввода возвращает новое значение') : fail('диалог ввода вернул: ' + JSON.stringify(val));
+  }
+  // Esc закрывает окно
+  const p3 = ui.confirmDialog({ title: 'Ещё', ok: 'Да' });
+  await wait(80);
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  const v3 = await withTimeout(p3);
+  v3 === false ? pass('Esc закрывает диалог как отмену') : fail('Esc: промис вернул ' + JSON.stringify(v3));
+} catch (e) { fail('диалоги: ' + e.message); }
+
 // --- 7. экспорт/импорт кампании ---
 try {
   const bundle = await App.c.exportAll();

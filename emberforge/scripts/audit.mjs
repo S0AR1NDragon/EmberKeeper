@@ -215,6 +215,18 @@ if (unstyled.length) {
   notes.push(`· разметка: ${usedClasses.size} классов, все описаны в CSS`);
 }
 
+// ---------- 8. маршруты: все переходы ведут на смонтированные разделы ----------
+const mounted = new Set([...main.matchAll(/mount\(['"]([\w-]+)['"]/g)].map((m) => m[1]));
+if (mounted.size) {
+  const targets = new Set();
+  for (const [, { src }] of exportsMap) {
+    for (const m of src.matchAll(/(?:Router\.go|navigate)\s*\(\s*['"]([\w-]+)['"]/g)) targets.add(m[1]);
+  }
+  const dead = [...targets].filter((t) => !mounted.has(t));
+  if (dead.length) problems.push('✗ переходы на несмонтированные разделы: ' + dead.join(', '));
+  else notes.push(`· маршруты: ${mounted.size} смонтировано, ${targets.size} переходов — все живые`);
+}
+
 // ---------- вывод ----------
 console.log(`модулей: ${jsFiles.length}`);
 console.log(`связей: ${resolved.size}`);
