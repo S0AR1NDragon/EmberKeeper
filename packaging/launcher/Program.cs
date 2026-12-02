@@ -20,6 +20,10 @@ internal static class Program
     /// <summary>Адрес экрана игроков из /api/info — показываем в заголовке окна.</summary>
     private static string? PlayersUrl;
     private static StreamWriter? _logWriter;
+    /// <summary>Почему не удалось поднять сервер — показываем в диалоге, а не только в логе.</summary>
+    private static string _serverError = "";
+    /// <summary>Первые строки вывода сервера: по ним видно, чего не хватает (например, модуля).</summary>
+    private static readonly List<string> ServerOutput = new();
 
     [STAThread]
     private static void Main(string[] args)
@@ -35,14 +39,14 @@ internal static class Program
                 "Если файл пропал (например, удалён антивирусом), переустановите приложение " +
                 "или скачайте Node.js LTS с https://nodejs.org.\n\n" +
                 "Можно и без установки: открыть index.html в Chrome или Edge — " +
-                "почти всё работает и так, кроме LAN-стола.");
+                "почти всё работает и так, кроме LAN-стола." +
+                (string.IsNullOrWhiteSpace(_nodeProblem) ? "" : "\n\nПричина: " + _nodeProblem));
             return;
         }
 
         if (!StartServer(baseDir, out var url))
         {
-            ShowFatal("Не удалось запустить локальный сервер EmberForge.\n" +
-                      "Подробности в %TEMP%\\emberforge-server.log");
+            ShowFatal(ServerFailureReport());
             return;
         }
 
@@ -142,7 +146,17 @@ internal static class Program
     {
         url = "http://localhost:8080/";
         var serverJs = Path.Combine(baseDir, "server.mjs");
-        if (!File.Exists(serverJs)) return false;
+        if (!File.Exists(serverJs))
+        {
+            _serverError = "В папке приложения нет server.mjs.";
+            return false;
+        }
+        // сервер живёт в двух файлах: server.mjs + server-room.mjs
+        if (!File.Exists(Path.Combine(baseDir, "server-room.mjs")))
+        {
+            _serverError = "В папке приложения нет server-room.mjs — установка неполная.";
+            return false;
+        }
 
         _port = FreePort(8080);
         url = $"http://localhost:{_port}/";
@@ -161,8 +175,13 @@ internal static class Program
         psi.ArgumentList.Add("--quiet");
 
         try { _server = Process.Start(psi); }
-        catch (Exception ex) { Log("старт сервера: " + ex.Message); return false; }
-        if (_server is null) return false;
+        catch (Exception ex)
+        {
+            _serverError = "node.exe не запускается: " + ex.Message;
+            Log("старт сервера: " + ex.Message);
+            return false;
+        }
+        if (_server is null) { _serverError = "node.exe не запускается."; return false; }
 
         var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
         StreamWriter? log = null;
@@ -173,6 +192,7 @@ internal static class Program
             {
                 if (e.Data is null) return;
                 log.WriteLine(e.Data);
+                if (ServerOutput.Count < 40) ServerOutput.Add(e.Data);
                 // первая строка в --quiet режиме: {"ready":true,"players":[...]}
                 if (PlayersUrl is null && e.Data.StartsWith('{') && e.Data.Contains("\"players\""))
                 {
@@ -186,7 +206,12 @@ internal static class Program
                     catch { }
                 }
             };
-            _server.ErrorDataReceived += (_, e) => { if (e.Data is not null) log.WriteLine("ERR " + e.Data); };
+            _server.ErrorDataReceived += (_, e) =>
+            {
+                if (e.Data is null) return;
+                log.WriteLine("ERR " + e.Data);
+                if (ServerOutput.Count < 40) ServerOutput.Add("ERR " + e.Data);
+            };
             _server.BeginOutputReadLine();
             _server.BeginErrorReadLine();
         }
@@ -196,7 +221,11 @@ internal static class Program
         // ждём, пока сервер ответит (до 12 с)
         for (var i = 0; i < 120; i++)
         {
-            if (_server.HasExited) return false;
+            if (_server.HasExited)
+            {
+                _serverError = $"Сервер завершился с кодом {_server.ExitCode}.";
+                return false;
+            }
             try
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(400) };
@@ -224,7 +253,24 @@ internal static class Program
             catch { }
             Thread.Sleep(100);
         }
+        _serverError = "Сервер не ответил за 12 секунд.";
         return false;
+    }
+
+    /// <summary>Понятный отчёт: что случилось, где лог и как запустить вручную.</summary>
+    private static string ServerFailureReport()
+    {
+        var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
+        var tail = string.Join(Environment.NewLine, ServerOutput.TakeLast(12));
+        if (tail.Length > 1200) tail = tail[^1200..];
+        return "Не удалось запустить локальный сервер EmberForge.\n\n" +
+               (string.IsNullOrWhiteSpace(_serverError) ? "" : _serverError + "\n\n") +
+               (tail.Length > 0 ? "Вывод сервера:\n" + tail + "\n\n" : "") +
+               "Лог: " + logPath + "\n\n" +
+               "Что можно сделать:\n" +
+               "• переустановите приложение — вероятно, установка неполная;\n" +
+               "• проверьте, что антивирус не удалил node.exe из папки приложения;\n" +
+               "• или откройте index.html в Chrome/Edge — всё, кроме LAN-стола, работает и так.";
     }
 
     private static void StopServer()
@@ -274,6 +320,8 @@ internal static class Program
         return File.Exists(nested) ? nested : "node";
     }
 
+    private static string _nodeProblem = "";
+
     private static bool HasNode()
     {
         try
@@ -285,15 +333,17 @@ internal static class Program
                 RedirectStandardOutput = true,
             };
             using var p = Process.Start(psi);
-            if (p is null) return false;
+            if (p is null) { _nodeProblem = "node.exe не запускается"; return false; }
             var v = p.StandardOutput.ReadToEnd().Trim();
             p.WaitForExit(4000);
-            if (p.ExitCode != 0) return false;
+            if (p.ExitCode != 0) { _nodeProblem = $"node.exe вернул код {p.ExitCode}"; return false; }
             // нужен Node 18+
             var parts = v.TrimStart('v').Split('.');
-            return parts.Length > 0 && int.TryParse(parts[0], out var major) && major >= 18;
+            var ok = parts.Length > 0 && int.TryParse(parts[0], out var major) && major >= 18;
+            if (!ok) _nodeProblem = $"слишком старая версия Node: {v} (нужна 18+)";
+            return ok;
         }
-        catch { return false; }
+        catch (Exception ex) { _nodeProblem = ex.Message; return false; }
     }
 
     /* ---------------- прочее ---------------- */

@@ -18,13 +18,13 @@ on:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.0.2'
+        default: '1.0.3'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.0.2' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.0.3' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/stage/ -Recurse -Force
           }
           Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
@@ -85,19 +85,41 @@ jobs:
           dotnet publish packaging/launcher/EmberForgeLauncher.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/win-stage
           if ($LASTEXITCODE -ne 0) { throw "лаунчер не собрался" }
           Get-ChildItem dist/win-stage -Filter EmberForge.exe | Select-Object Name, Length
+          if (-not (Test-Path dist/win-stage/EmberForge.exe)) { throw "нет EmberForge.exe после публикации" }
 
       - name: Собрать установщик (payload + C# setup)
         shell: pwsh
         run: |
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/win-stage/ -Recurse -Force
           }
           Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force
+          # 3) проверяем, что сервер запускается из собранной папки, а не только в репозитории
+          $p = Start-Process -FilePath "dist/win-stage/node.exe" -ArgumentList "dist/win-stage/server.mjs","--port","18099","--quiet" -PassThru -NoNewWindow -RedirectStandardOutput "dist/health.txt" -RedirectStandardError "dist/health-err.txt"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 250
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:18099/api/info" -TimeoutSec 2 -UseBasicParsing
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { if ($p.HasExited) { break } }
+          }
+          if (-not $ok) {
+            Write-Host "STDOUT:"; Get-Content dist/health.txt -ErrorAction SilentlyContinue
+            Write-Host "STDERR:"; Get-Content dist/health-err.txt -ErrorAction SilentlyContinue
+            try { Stop-Process -Id $p.Id -Force } catch {}
+            throw "сервер не поднимается из собранной папки — установленное приложение не запустится"
+          }
+          Write-Host "✓ сервер из собранной папки отвечает на /api/info"
+          try { Stop-Process -Id $p.Id -Force } catch {}
           # вложенный node.exe: установленное приложение не зависит от Node в системе
           $node = (Get-Command node).Source
           Copy-Item $node dist/win-stage/node.exe -Force
           Write-Host "node.exe: $node"
           & dist/win-stage/node.exe --version
+          foreach ($need in @('node.exe','server.mjs','server-room.mjs','package.json','index.html','app.html','js\player-app.js','css\player-app.css','data\library.json')) {
+            if (-not (Test-Path (Join-Path 'dist/win-stage' $need))) { throw "в сборке нет $need" }
+          }
           Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
           Get-Item packaging/windows/payload.zip | Select-Object Name, Length
           dotnet publish packaging/windows/EmberForgeSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup

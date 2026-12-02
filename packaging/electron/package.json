@@ -1,7 +1,7 @@
 {
   "name": "emberforge-desktop",
   "productName": "EmberForge",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "EmberForge — компаньон мастера D&D 5e",
   "author": "EmberForge",
   "license": "MIT",
@@ -32,9 +32,13 @@
     "extraResources": [
       { "from": "../../index.html", "to": "index.html" },
       { "from": "../../player.html", "to": "player.html" },
+      { "from": "../../app.html", "to": "app.html" },
+      { "from": "../../manifest-player.json", "to": "manifest-player.json" },
       { "from": "../../manifest.json", "to": "manifest.json" },
       { "from": "../../sw.js", "to": "sw.js" },
       { "from": "../../server.mjs", "to": "server.mjs" },
+      { "from": "../../server-room.mjs", "to": "server-room.mjs" },
+      { "from": "../../package.json", "to": "package.json" },
       { "from": "../../css", "to": "css" },
       { "from": "../../js", "to": "js" },
       { "from": "../../assets", "to": "assets" },
