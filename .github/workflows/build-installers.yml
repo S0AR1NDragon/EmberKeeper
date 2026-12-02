@@ -173,10 +173,14 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Переименовать и проверить
+      - name: Проверить содержимое APK
+        run: |
+          python3 packaging/android/check-apk.py \
+            packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Переименовать
         run: |
           mkdir -p dist
-          find packaging/android/shell/android/app/build/outputs/apk -name '*.apk' -print
           cp packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk \
              "dist/EmberForge-${APP_VERSION}-debug.apk"
           ls -lh dist
