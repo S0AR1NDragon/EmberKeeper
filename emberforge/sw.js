@@ -53,6 +53,10 @@ const SHELL_FILES = [
   './assets/fonts/Nunito-Regular.ttf',
   './assets/fonts/Nunito-Bold.ttf',
   './assets/fonts/PlayfairDisplay.ttf',
+  // фоны подземелий нужны офлайн — они и есть карты
+  ...['basement-1', 'basement-2', 'cave-1', 'cave-2', 'dungeon-1', 'dungeon-2',
+      'field-1', 'field-2', 'forest-1', 'forest-2', 'house-1', 'house-2']
+    .map((n) => `./assets/battlemaps/${n}.jpg`),
 ];
 
 self.addEventListener('install', (e) => {

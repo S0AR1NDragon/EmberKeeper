@@ -271,14 +271,34 @@ await test('index.html: подключает оба стилевых файла 
 
 await test('sw.js: список оболочки ссылается на существующие файлы', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  const list = [...sw.matchAll(/'(\.\/[^']+)'/g)].map(m => m[1]).filter(p => !p.includes('/api/'));
+  const block = sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1];
+  const list = [...block.matchAll(/'(\.[^']+)'/g)].map(m => m[1]).filter(p => !p.includes('/api/'));
+  // фоны перечислены генератором: разворачиваем его вручную
+  const genLine = (sw.match(/\.\.\.\[([^\]]*)\]/) || ['', ''])[1];
+  const mapNames = [...genLine.matchAll(/'([a-z0-9-]+)'/g)].map(m => m[1]);
+  const expanded = [...list, ...mapNames.map(n => './assets/battlemaps/' + n + '.jpg')];
   const missing = [];
-  for (const p of new Set(list)) {
+  for (const p of new Set(expanded)) {
     if (p === './') continue;
     if (!fs.existsSync(path.join(ROOT, p.slice(2)))) missing.push(p);
   }
   // допускаем 0 пропусков: оболочка должна быть полной
   assert.deepEqual(missing, [], 'нет файлов: ' + missing.join(', '));
+  // фоны подземелий тоже должны быть офлайн
+  const maps = fs.readdirSync(path.join(ROOT, 'assets/battlemaps')).filter((f) => f.endsWith('.jpg'));
+  assert.ok(expanded.some((p) => p.includes('/battlemaps/')), 'ни одного фона в оболочке');
+  assert.ok(sw.includes('.map((n) =>'), 'фоны не перечисляются генератором');
+});
+
+await test('sw.js: все JS-модули входят в оболочку', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const block = sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1];
+  const listed = new Set([...block.matchAll(/'(\.[^']+)'/g)].map(m => m[1].replace(/^\.\//, '')));
+  const walkDir = (d) => fs.readdirSync(d, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? walkDir(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const js = walkDir(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => path.relative(ROOT, f));
+  const missing = js.filter((f) => !listed.has(f));
+  assert.deepEqual(missing, [], 'нет в оболочке: ' + missing.join(', '));
 });
 
 await test('manifest.json — валидный JSON с иконками', () => {
