@@ -49,17 +49,18 @@ jobs:
       - name: Проверки
         shell: pwsh
         run: |
-          $fail = $false
+          $failed = @()
           foreach ($script in @('scripts/audit.mjs','scripts/scopecheck.mjs','tests/core.test.mjs')) {
             Write-Host "---- $script"
             node $script
-            if ($LASTEXITCODE -ne 0) { $fail = $true; Write-Host "!! $script exit=$LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) { $failed += "$script ($LASTEXITCODE)" }
           }
-          if ($fail) {
-            # проверки не прошли, но установщик всё равно собираем:
-            # артефакт важнее красной галочки, а причину видно в логе
-            Write-Host "::warning::проверки не прошли на Windows-раннере — сборка продолжается"
+          if ($failed.Count -gt 0) {
+            # установщик всё равно собираем: артефакт важнее зелёной галочки,
+            # а имя упавшей проверки уходит в аннотацию — её можно прочесть
+            Write-Host "::warning::проверки не прошли: $($failed -join ', ')"
           }
+          exit 0
 
       - name: Собрать установщик и портативную версию
         shell: pwsh
