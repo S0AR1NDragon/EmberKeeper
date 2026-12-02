@@ -245,7 +245,7 @@ jobs:
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', env.APP_VERSION) }}
           name: EmberForge ${{ env.APP_VERSION }}
-          draft: true
+          draft: false
           body: |
             ## EmberForge ${{ env.APP_VERSION }} — установщики
 
