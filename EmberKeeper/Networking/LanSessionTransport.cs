@@ -74,6 +74,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private const int MaxPendingConnections = 24;
     private const int ResumeWindowMinutes = 5;
     private const int PeerIdleTimeoutSeconds = 75;
+    private const int MaxResumeCredentials = MaxPlayers * 4;
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
     private readonly ConcurrentDictionary<string, ResumeCredential> _resumeCredentials = new();
@@ -516,7 +517,16 @@ public sealed class LanSessionHost : IAsyncDisposable
                 }
                 else
                 {
-                    lock (_resumeSync) PurgeExpiredResumeEntriesLocked();
+                    bool resumeCapacityAvailable;
+                    lock (_resumeSync)
+                        resumeCapacityAvailable = EnsureResumeCapacityLocked();
+                    if (!resumeCapacityAvailable)
+                    {
+                        await TrySendErrorAsync(stream,
+                            "Слишком много недавно отключившихся участников. Попробуй подключиться позже.",
+                            linked.Token).ConfigureAwait(false);
+                        return;
+                    }
                 }
 
                 if (!_playerSlots.Wait(0))
@@ -754,6 +764,27 @@ public sealed class LanSessionHost : IAsyncDisposable
                 await peer.SendAsync(new LanWireMessage { Type = "error", Error = "Неизвестный тип сообщения." }, cancellationToken).ConfigureAwait(false);
                 break;
         }
+    }
+
+    private bool EnsureResumeCapacityLocked()
+    {
+        PurgeExpiredResumeEntriesLocked();
+        if (_resumeCredentials.Count < MaxResumeCredentials)
+            return true;
+
+        // Evict the soonest-expiring offline entry. Active and in-progress reconnects are never evicted.
+        var candidate = _resumeCredentials
+            .Where(pair => !_peers.ContainsKey(pair.Key) && !_resumeConnecting.Contains(pair.Key))
+            .OrderBy(pair => pair.Value.ExpiresAt)
+            .FirstOrDefault();
+
+        if (candidate.Key == null || !_resumeCredentials.TryRemove(candidate.Key, out _))
+            return false;
+
+        _characterAssignments.TryRemove(candidate.Key, out _);
+        _playerCharacterSnapshots.TryRemove(candidate.Key, out _);
+        _mapBackgroundSent.TryRemove(candidate.Key, out _);
+        return _resumeCredentials.Count < MaxResumeCredentials;
     }
 
     private void PurgeExpiredResumeEntriesLocked()
