@@ -26,13 +26,23 @@ REQUIRED = {
 
 MIN_LIBRARY = 5_000_000      # библиотека весит ~20 МБ; меньше — явно обрезана
 
+# приложение игрока: телефон — это не зеркало экрана мастера
+PLAYER = {
+    "вход игрока": "assets/public/app.html",
+    "логика игрока": "assets/public/js/player-app.js",
+    "стили игрока": "assets/public/css/player-app.css",
+    "манифест игрока": "assets/public/manifest-player.json",
+}
+
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2:
-        print("использование: check-apk.py путь/к/файлу.apk", file=sys.stderr)
+    args = [a for a in argv[1:] if not a.startswith('--')]
+    with_player = '--player' in argv
+    if len(args) != 1:
+        print("использование: check-apk.py путь/к/файлу.apk [--player]", file=sys.stderr)
         return 2
 
-    apk = Path(argv[1])
+    apk = Path(args[0])
     if not apk.exists():
         print(f"✗ нет файла: {apk}", file=sys.stderr)
         return 1
@@ -50,6 +60,14 @@ def main(argv: list[str]) -> int:
             else:
                 print(f"  ✗ {label}: нет {path}")
                 ok = False
+
+        if with_player:
+            for label, path in PLAYER.items():
+                if any(n.endswith(path) for n in names):
+                    print(f"  ✓ {label}: {path.rsplit('/', 1)[-1]}")
+                else:
+                    print(f"  ✗ {label}: нет {path}")
+                    ok = False
 
         lib = next((n for n in names if n.endswith("data/library.json")), None)
         if lib:

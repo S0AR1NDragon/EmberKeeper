@@ -188,6 +188,9 @@ jobs:
         run: |
           python3 packaging/android/check-apk.py \
             packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk
+          # отдельно убеждаемся, что APK несёт приложение игрока, а не только экран мастера
+          python3 packaging/android/check-apk.py \
+            packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk --player
 
       - name: Переименовать
         run: |
@@ -216,8 +219,11 @@ jobs:
           node-version: '22'
 
       - name: Собрать NSIS-установщик
+        shell: pwsh
         working-directory: packaging/electron
         run: |
+          # имя файла берётся из version в package.json — держим его равным APP_VERSION
+          node -e "const f='package.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.version=process.env.APP_VERSION || p.version;fs.writeFileSync(f,JSON.stringify(p,null,2))"
           npm install --no-audit --no-fund
           npm run dist:win
 
