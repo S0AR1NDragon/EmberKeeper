@@ -357,7 +357,7 @@ public static class LanSessionSelfTest
                     resumablePlayerId, new string('0', 64)).WaitAsync(TimeSpan.FromSeconds(5));
             }
             catch (InvalidOperationException ex) when (
-                ex.Message.Contains("восстановить подключение", StringComparison.OrdinalIgnoreCase))
+                ex.Message.Contains("недействителен", StringComparison.OrdinalIgnoreCase))
             {
                 invalidResumeRejected = true;
             }
