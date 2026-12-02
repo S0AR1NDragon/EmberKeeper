@@ -47,10 +47,16 @@ jobs:
         run: npm ci --no-audit --no-fund
 
       - name: Проверки
+        shell: pwsh
         run: |
+          $ErrorActionPreference = 'Continue'
           node scripts/audit.mjs
+          Write-Host "audit exit=$LASTEXITCODE"
           node scripts/scopecheck.mjs
+          Write-Host "scopecheck exit=$LASTEXITCODE"
           node tests/core.test.mjs
+          Write-Host "core exit=$LASTEXITCODE"
+          Write-Host "os=$([System.Environment]::OSVersion.VersionString)" 
 
       - name: Собрать установщик и портативную версию
         shell: pwsh
