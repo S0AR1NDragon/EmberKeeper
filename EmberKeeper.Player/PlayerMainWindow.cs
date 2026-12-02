@@ -607,6 +607,9 @@ public sealed class PlayerMainWindow : Window
             _sessionPanel.IsVisible = false;
             _connectPanel.IsVisible = true;
             _client = null;
+            UpdateCharacter(null);
+            _currentEditMode = null;
+            _editPermission.Text = "Права листа: —";
             if (_disconnectedHandler != null)
                 disconnected.Disconnected -= _disconnectedHandler;
             _disconnectedHandler = null;
