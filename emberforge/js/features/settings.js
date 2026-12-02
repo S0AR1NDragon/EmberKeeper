@@ -165,7 +165,7 @@ export function renderSettings(view, header) {
   function scrollTo(id, navBtn) {
     page.querySelectorAll('#setNav .btn').forEach(b => b.classList.remove('primary'));
     navBtn.classList.add('primary');
-    document.getElementById('sec-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    document.getElementById('sec-' + id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
   }
 
   function drawCampaigns() {

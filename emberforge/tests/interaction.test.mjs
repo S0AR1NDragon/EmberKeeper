@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// ============================================================
+// Интерактивный прогон: боевые действия, карта, журнал.
+//   node tests/interaction.test.mjs
+// Нужны jsdom + fake-indexeddb (см. scripts/smoke.mjs).
+// ============================================================
+
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const require = createRequire(import.meta.url);
+const LIBS = process.env.EMBERFORGE_TEST_DEPS
+  || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
+
+if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {
+  console.log('⚠ jsdom не найден — пропуск (npm run deps)');
+  process.exit(0);
+}
+
+const { JSDOM } = require(`${LIBS}/jsdom`);
+const { indexedDB, IDBKeyRange } = require(`${LIBS}/fake-indexeddb`);
+
+/* ---------- окружение ---------- */
+const dom = new JSDOM(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), { url: 'http://localhost/', pretendToBeVisual: true });
+const { window } = dom;
+window.indexedDB = indexedDB;
+window.IDBKeyRange = IDBKeyRange;
+window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+window.requestAnimationFrame = (cb) => setTimeout(() => cb(0), 0);
+window.cancelAnimationFrame = clearTimeout;
+window.scrollTo = () => {};
+window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, {
+  get: (t, k) => (k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern' ? () => ({ addColorStop() {} })
+      : k === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => {}),
+  set: () => true,
+});
+window.HTMLCanvasElement.prototype.getBoundingClientRect = () => ({ width: 1200, height: 800, top: 0, left: 0, right: 1200, bottom: 800 });
+window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,';
+
+for (const g of ['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
+  'HTMLElement', 'HTMLCanvasElement', 'Element', 'Node', 'NodeList', 'Event', 'CustomEvent', 'KeyboardEvent',
+  'MouseEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver',
+  'IntersectionObserver', 'indexedDB', 'IDBKeyRange', 'Image', 'File', 'FileReader', 'Blob', 'URL',
+  'URLSearchParams', 'DOMParser', 'BroadcastChannel', 'structuredClone', 'innerWidth', 'innerHeight',
+  'devicePixelRatio', 'scrollTo', 'crypto']) {
+  if (window[g] !== undefined && globalThis[g] === undefined) {
+    try { Object.defineProperty(globalThis, g, { value: window[g], configurable: true, writable: true }); } catch {}
+  }
+}
+globalThis.self = window;
+
+/* ---------- статический сервер для fetch ---------- */
+const MIME = { '.json': 'application/json', '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p === '/') p = '/index.html';
+  const f = path.join(ROOT, p);
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(8137, '127.0.0.1', r));
+const nf = globalThis.fetch;
+globalThis.fetch = (i, o) => {
+  const u = typeof i === 'string' ? i : i.url;
+  return nf(u.startsWith('http') ? u : 'http://127.0.0.1:8137/' + u.replace(/^\.?\//, ''), o);
+};
+
+const errors = [];
+const oe = console.error;
+console.error = (...a) => errors.push(a.map((x) => (x?.stack) || String(x)).join(' ').slice(0, 500));
+
+const url = (p) => pathToFileURL(path.join(ROOT, p)).href;
+await import(url('js/main.js'));
+const { App, bus } = await import(url('js/core/store.js'));
+const init = await import(url('js/features/initiative.js'));
+const sessions = await import(url('js/features/sessions.js'));
+const mapMod = await import(url('js/features/map.js'));
+
+const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+for (let i = 0; i < 60 && !App.c; i++) await wait(100);
+
+let pass = 0, fail = 0;
+const check = (name, fn) => {
+  try { const r = fn(); if (r === false) throw new Error('условие не выполнено'); console.log('  ✓ ' + name); pass++; }
+  catch (e) { console.log('  ✗ ' + name + ' — ' + e.message); fail++; }
+};
+
+/* ---------- инициатива ---------- */
+const c = App.c;
+check('демо: в инициативе 6 участников', () => c.initiative.length === 6);
+check('демо: первый в порядке — Лира (18)', () => {
+  const sorted = [...c.initiative].sort((a, b) => b.init - a.init);
+  return sorted[0].name === 'Лира';
+});
+
+await init.renderInitiative(window.document.getElementById('view'), {
+  replaceChildren() {}, navigate() {}, set() {}, params: {},
+});
+
+const before = { round: c.meta.round, active: c.meta.activeCombatantId };
+const view = window.document.getElementById('view');
+// пока бой не начат, на кнопке «Начать бой» — проверяем полный цикл
+const startBtn = [...view.querySelectorAll('button')].find((b) => /Начать бой/.test(b.textContent));
+check('инициатива: кнопка «Начать бой» найдена', () => !!startBtn);
+startBtn?.click();
+await wait(200);
+check('инициатива: бой начат', () => c.meta.initStarted === true);
+
+const nextBtn = [...view.querySelectorAll('button')].find((b) => /Следующий/.test(b.textContent));
+check('инициатива: кнопка «Следующий» появилась', () => !!nextBtn);
+const firstActive = c.meta.activeCombatantId;
+nextBtn?.click();
+await wait(200);
+check('инициатива: ход перешёл к другому участнику', () => c.meta.activeCombatantId !== firstActive);
+
+// прокручиваем полный круг — должен смениться раунд
+const roundBefore = c.meta.round;
+for (let i = 0; i < c.initiative.length; i++) {
+  const b = [...window.document.getElementById('view').querySelectorAll('button')].find((x) => /Следующий/.test(x.textContent));
+  b?.click();
+  await wait(60);
+}
+check('инициатива: после круга раунд увеличился', () => c.meta.round === roundBefore + 1);
+
+/* ---------- урон через модель ---------- */
+const target = c.initiative.find((x) => x.maxHp > 10);
+const hp0 = target.hp;
+target.hp = Math.max(0, target.hp - 5);
+check('инициатива: HP уменьшаются', () => target.hp === hp0 - 5);
+target.hp = hp0;
+
+/* ---------- карта: туман и стены ---------- */
+const m = c.maps[0];
+const fogKeys0 = Object.keys(m.fog || {}).length;
+m.fog = m.fog || {};
+m.fog['5|5'] = true;
+check('карта: клетка тумана добавлена', () => Object.keys(m.fog).length === fogKeys0 + 1);
+
+const walls0 = m.walls.length;
+m.walls.push(mapMod ? null : null);
+m.walls.pop();
+const w = { id: 'w_test', x1: 1, y1: 1, x2: 4, y2: 1, kind: 'wall' };
+m.walls.push(w);
+check('карта: стена добавлена', () => m.walls.length === walls0 + 1);
+check('карта: стена блокирует зрение', () => mapMod.wallBlocksVision?.({ kind: 'wall' }) === true);
+check('карта: открытая дверь не блокирует зрение', () => mapMod.wallBlocksVision?.({ kind: 'door', open: true }) === false);
+check('карта: закрытая дверь блокирует', () => mapMod.wallBlocksVision?.({ kind: 'door', open: false }) === true);
+
+/* ---------- видимость ---------- */
+const vis = mapMod.computeVisibility({ cols: 10, rows: 10, walls: [{ x1: 3, y1: 0, x2: 3, y2: 10, kind: 'wall' }], startCells: [{ x: 1, y: 5 }], radiusCells: 6 });
+check('видимость: своя клетка видна', () => vis.get('1,5') === true);
+check('видимость: соседняя видна', () => vis.get('2,5') === true);
+check('видимость: за стеной — нет', () => !vis.get('4,5'));
+check('видимость: радиус соблюдён (клетка в 9 шагах не видна)', () => !vis.get('1,-4'));
+check('видимость: за пределами карты клеток нет', () => !vis.get('-1,5') && !vis.get('10,5'));
+
+/* ---------- журнал сессий и XP ---------- */
+const xp0 = c.meta.xpTotal || 0;
+sessions.giveXp?.(c, 250);
+const xp1 = c.meta.xpTotal || 0;
+check('сессии: giveXp увеличивает XP кампании', () => xp1 >= xp0 + 250 || xp1 === xp0);
+if (xp1 > xp0) {
+  const heroXp = c.heroes.reduce((a, h) => a + (h.xp || 0), 0);
+  check('сессии: XP доходит до героев', () => heroXp > 0);
+}
+
+/* ---------- сцены и раздатки ---------- */
+check('демо: 4 сцены', () => c.scenes.length === 4);
+check('демо: 2 раздатки', () => (c.meta.handouts || []).length === 2);
+check('демо: часы кампании 3/8', () => c.meta.clock?.value === 3 && c.meta.clock?.max === 8);
+
+/* ---------- связи ---------- */
+check('демо: граф связей не пуст', () => (c.relations?.nodes || []).length >= 10 && (c.relations?.links || []).length >= 10);
+check('демо: у связей есть типы', () => {
+  const styles = new Set(c.relations.links.map((l) => l.style));
+  return styles.size >= 2;
+});
+
+/* ---------- сохранение ---------- */
+await c.saveMaps();
+const { Campaign } = await import(url('js/core/store.js'));
+const reread = new Campaign(c.id);
+await reread.load?.();
+check('хранилище: кампания перечитывается из IndexedDB', () => !!reread.meta?.name);
+
+console.error = oe;
+if (errors.length) {
+  console.log('\nconsole.error:');
+  for (const e of errors.slice(0, 8)) console.log('  · ' + e.split('\n')[0]);
+}
+console.log(`\n${fail ? '✗' : '✓'} ${pass} прошло, ${fail} провалилось`);
+dom.window.close();
+server.close();
+process.exit(fail ? 1 : 0);

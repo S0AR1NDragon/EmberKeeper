@@ -268,9 +268,9 @@ export function renderNpcs(view, header) {
 
     if (focusSection === 'music') {
       const el2 = body.querySelector('audio') || body.querySelector('.panel');
-      el2?.scrollIntoView({ block: 'center' });
+      el2?.scrollIntoView?.({ block: 'center' });
     }
-    if (focusSection === 'relations') relHost.scrollIntoView({ block: 'center' });
+    if (focusSection === 'relations') relHost.scrollIntoView?.({ block: 'center' });
   }
 
   draw();

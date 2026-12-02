@@ -58,6 +58,7 @@ let bad = 0;
 
 for (const file of files) {
   if (file.includes('scripts/')) continue;
+  if (file.includes(`${path.sep}tests${path.sep}`)) continue;   // тесты живут в Node и сами себе хозяева
   const src = fs.readFileSync(file, 'utf8');
   let ast;
   try {

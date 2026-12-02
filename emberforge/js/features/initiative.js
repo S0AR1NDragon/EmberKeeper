@@ -182,7 +182,7 @@ export function renderInitiative(view, header) {
     c.meta.activeCombatantId = list[i].id;
     c.saveMeta();
     drawAll();
-    document.getElementById('init-' + list[i].id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    document.getElementById('init-' + list[i].id)?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }
 
   function prevTurn() {
