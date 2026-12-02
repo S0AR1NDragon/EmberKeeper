@@ -951,6 +951,7 @@ public sealed class LanSessionClient : IAsyncDisposable
     public string? PlayerId { get; private set; }
     public string? DisplayName { get; private set; }
     public string? ResumeToken { get; private set; }
+    public DateTimeOffset LastPongAtUtc => new(Interlocked.Read(ref _lastPongUtcTicks), TimeSpan.Zero);
     public bool IsConnected => Volatile.Read(ref _connectionState) == 1;
 
     public static string NormalizeCertificateFingerprint(string fingerprint)
