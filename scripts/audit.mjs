@@ -20,7 +20,8 @@ const rel = (p) => path.relative(ROOT, p);
 
 function walk(dir, filter, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+    if (e.name === 'node_modules' || e.name.startsWith('.') ||
+        e.name === 'packaging' || e.name === 'dist' || e.name === 'site') continue;
     const full = path.join(dir, e.name);
     if (e.isDirectory()) walk(full, filter, out);
     else if (filter(full)) out.push(full);

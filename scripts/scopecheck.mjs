@@ -44,10 +44,14 @@ const GLOBALS = new Set([
   'Buffer', 'URLPattern', 'Iterator', 'ReadableStream', 'WritableStream', 'TransformStream',
 ]);
 
+// Проверяем только исходники приложения. Оболочки сборки (packaging/)
+// содержат сгенерированный код Capacitor/Electron и node_modules —
+// туда не лезем, иначе проверка «падает» на чужом коде.
+const SKIP_DIRS = new Set(['packaging', 'dist', 'site', 'node_modules']);
 const files = [];
 (function walkDir(dir) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (e.name === 'node_modules' || e.name.startsWith('.')) continue;
+    if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue;
     const f = path.join(dir, e.name);
     if (e.isDirectory()) walkDir(f);
     else if (f.endsWith('.js') || f.endsWith('.mjs')) files.push(f);
