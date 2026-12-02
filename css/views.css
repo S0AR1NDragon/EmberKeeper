@@ -837,3 +837,22 @@ textarea.autosize { resize: none; overflow: hidden; min-height: 64px; }
 .hk-row:last-child { border-bottom: 0; }
 .hk-row .kbd { flex: none; min-width: 76px; text-align: center; font-size: 10px; padding: 3px 7px; }
 .hk-desc { font-size: 12px; color: var(--ink-2); }
+
+
+/* ===== панель мастера «Листы игроков» ===== */
+.live-sheet {
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 12px);
+  background: var(--panel, #17120e);
+  padding: 10px 12px;
+}
+.pa-online-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--faint, #6b5f52); flex: none; display: inline-block;
+}
+.pa-online-dot.on { background: var(--sage, #7fa66e); box-shadow: 0 0 8px var(--sage, #7fa66e); }
+.pa-hp-mini {
+  height: 6px; border-radius: 4px; overflow: hidden;
+  background: rgba(255, 255, 255, .07); margin-top: 6px;
+}
+.pa-hp-mini i { display: block; height: 100%; background: linear-gradient(90deg, #b5432f, #e0705f); }

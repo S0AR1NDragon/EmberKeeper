@@ -15,7 +15,7 @@ rm -rf "$WWW"
 mkdir -p "$WWW"
 
 # копируем только то, что нужно в APK: без тестов, скриптов и сервера
-for item in index.html player.html manifest.json sw.js css js assets data; do
+for item in index.html player.html app.html manifest.json manifest-player.json sw.js css js assets data; do
   if [ -e "$ROOT/$item" ]; then
     cp -R "$ROOT/$item" "$WWW/"
   else
@@ -62,7 +62,8 @@ cat > "$SHELL_DIR/capacitor.config.json" <<'JSON'
     "webContentsDebuggingEnabled": false
   },
   "server": {
-    "androidScheme": "https"
+    "androidScheme": "https",
+    "startPath": "app.html"
   },
   "plugins": {
     "StatusBar": {

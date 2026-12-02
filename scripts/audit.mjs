@@ -142,6 +142,10 @@ for (const [file, list] of importsMap) {
 
 // ---------- 4. index.html ↔ файлы ----------
 const html = read(path.join(ROOT, 'index.html'));
+const appHtml = fs.existsSync(path.join(ROOT, 'app.html')) ? read(path.join(ROOT, 'app.html')) : '';
+// символы иконок есть в двух оболочках: у мастера и у игрока
+const appSymbols = new Set([...appHtml.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map((m) => m[1]));
+const isPlayerApp = (file) => /player-app\.js$/.test(file);
 for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
   const p = m[1];
   if (/^(https?:|data:|#|mailto:)/.test(p)) continue;
@@ -153,7 +157,10 @@ for (const m of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
 const declared = new Set([...html.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map(m => m[1]));
 for (const [file, { src }] of exportsMap) {
   for (const m of src.matchAll(/icon\(['"]([a-z0-9-]+)['"]/g)) {
-    if (!declared.has('i-' + m[1])) problems.push(`✗ ${rel(file)}: иконка «${m[1]}» отсутствует в index.html`);
+    const set = isPlayerApp(file) ? appSymbols : declared;
+    if (!set.has('i-' + m[1])) {
+      problems.push(`✗ ${rel(file)}: иконка «${m[1]}» отсутствует в ${isPlayerApp(file) ? 'app.html' : 'index.html'}`);
+    }
   }
 }
 
@@ -203,7 +210,7 @@ for (const [file, { src }] of exportsMap) {
     for (const q of m[1].matchAll(/(?:^|,)\s*['"]([\w-]+)['"]/g)) addClass(q[1], where);
   }
 }
-for (const f of ['index.html', 'player.html']) {
+for (const f of ['index.html', 'player.html', 'app.html']) {
   if (!fs.existsSync(path.join(ROOT, f))) continue;
   const src = read(path.join(ROOT, f));
   for (const m of src.matchAll(/class="([^"$]+)"/g)) for (const c of m[1].split(/\s+/)) addClass(c, f);
@@ -213,7 +220,18 @@ for (const f of ['index.html', 'player.html']) {
 }
 // классы, которым стили не нужны (строятся инлайново или это имена утилит ядра)
 const CSS_OK = new Set(['prop-pick', 'note']); // стили заданы инлайново
-const unstyled = [...usedClasses].filter(([c]) => !cssDefined.has(c) && !CSS_OK.has(c));
+// стили приложения игрока живут в css/player-app.css
+const paCssPath = path.join(ROOT, 'css/player-app.css');
+const paCss = fs.existsSync(paCssPath) ? read(paCssPath) : '';
+const paDefined = new Set([...paCss.matchAll(/\.([a-zA-Z_][\w-]*)/g)].map((m) => m[1]));
+const isOnlyPlayer = ([c]) => {
+  const where = [...usedClasses.get(c)];
+  return where.length && where.every((w) => /player-app\.js$|app\.html$/.test(w));
+};
+const unstyled = [...usedClasses].filter(([c]) => {
+  if (isOnlyPlayer([c]) && paDefined.has(c)) return false;
+  return !cssDefined.has(c) && !CSS_OK.has(c);
+});
 if (unstyled.length) {
   problems.push(`✗ классы без стилей (${unstyled.length}): ` + unstyled.map(([c, w]) => `${c} (${[...w][0]})`).join(', '));
 } else {

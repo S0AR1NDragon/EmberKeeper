@@ -43,6 +43,38 @@ export function publishStage(payload) {
   liveBus().send({ type: 'stage', payload });
 }
 
+/**
+ * Отдаёт игрокам всё, что должно у них быть: состояние «Стола»
+ * и снапшот кампании (листы, инициатива, раздатки, сцены).
+ * Сама функция тихая: если сервера нет, ничего не происходит.
+ */
+function syncToPlayers() {
+  const c = App?.c;
+  if (!c) return;
+  const live = liveBus();
+  if (live.ws?.readyState !== 1) return;
+  publishStage({
+    mode: c.meta.stageMode || 'map',
+    sceneId: c.scenes?.[0]?.id || null,
+    handoutId: (c.meta.handouts || []).find((h) => h.shared)?.id || null,
+    mapId: c.activeMap?.id,
+  });
+  const snap = window.__emberSyncCampaign?.();
+  if (!snap) return;
+  // не гоняем 20 МБ библиотеки и карты по WS: только то, что нужно телефону
+  const light = {
+    meta: snap.meta,
+    heroes: snap.heroes,
+    initiative: snap.initiative,
+    scenes: snap.scenes,
+    roster: (snap.heroes || []).map((h) => ({ id: h.id, name: h.name, klass: h.klass, level: h.level })),
+  };
+  try {
+    live.ws.send(JSON.stringify({ type: 'campaign', payload: light }));
+    live.ws.send(JSON.stringify({ type: 'roster', payload: light.roster }));
+  } catch { /* связь пропала — переподключимся в live.js */ }
+}
+
 export function renderTable(view, header) {
   const c = App.c;
   const mode = header.params?.mode || c.meta.stageMode || 'map';
@@ -110,7 +142,7 @@ export function renderTable(view, header) {
     else drawClock();
     drawSide();
     // публикация
-    publishStage({ mode: state.mode, sceneId: state.sceneId, handoutId: state.handoutId, mapId: c.activeMap?.id });
+    syncToPlayers();
   }
 
   // ---------- карта на экране игроков ----------
@@ -344,6 +376,9 @@ export function renderTable(view, header) {
 
   draw();
   const off = bus.on('map:changed', () => { if (state.mode === 'map') renderer?.paint?.(); });
+  // листы героев и мета меняются в других разделах — экран игроков должен ожить
+  const offHero = bus.on('hero:changed', () => { draw(); syncToPlayers(); });
+  const offMeta = bus.on('meta:changed', () => syncToPlayers());
   const off2 = bus.on('init:changed', () => { if (state.mode === 'init') draw(); });
   const off3 = bus.on('meta:changed', () => { if (state.mode === 'clock') draw(); });
 

@@ -240,9 +240,16 @@ await test('фабрики: hero/npc/map/scene/token имеют id и дефол
 // ------------------------------------------------------------
 // 7. статические инварианты проекта
 // ------------------------------------------------------------
-await test('index.html: все иконки, на которые ссылается код, объявлены', () => {
-  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
-  const declared = new Set([...html.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map(m => m[1]));
+await test('иконки: всё, на что ссылается код, объявлено в своей оболочке', () => {
+  // у мастера (index.html) и у игрока (app.html) — свои наборы символов
+  const declaredIn = (file) => {
+    const p = path.join(ROOT, file);
+    if (!fs.existsSync(p)) return new Set();
+    const html = fs.readFileSync(p, 'utf8');
+    return new Set([...html.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map(m => m[1]));
+  };
+  const dmIcons = declaredIn('index.html');
+  const playerIcons = declaredIn('app.html');
   const jsFiles = [];
   (function walk(dir) {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -253,6 +260,8 @@ await test('index.html: все иконки, на которые ссылает�
   })(path.join(ROOT, 'js'));
   const missing = new Set();
   for (const f of jsFiles) {
+    const isPlayer = /player-app\.js$/.test(f);
+    const declared = isPlayer ? playerIcons : dmIcons;
     const src = fs.readFileSync(f, 'utf8');
     for (const m of src.matchAll(/icon\(['"]([a-z0-9-]+)['"]/g)) {
       if (!declared.has('i-' + m[1])) missing.add(`${m[1]} (${path.relative(ROOT, f)})`);

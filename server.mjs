@@ -10,9 +10,9 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
-import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { Room, LIMITS, randomCode } from './server-room.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ARGV = process.argv.slice(2);
@@ -20,8 +20,8 @@ const flag = (name) => ARGV.includes(name);
 const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
 const QUIET = flag('--quiet');          // без баннера: вывод читает приложение
 const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberForge Player» для телефонов
-const MAX_PLAYERS = 12;
-const BODY_CAP = 8 * 1024 * 1024;
+const MAX_PLAYERS = LIMITS.players;
+const BODY_CAP = LIMITS.bodyBytes;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -32,8 +32,12 @@ const MIME = {
   '.webmanifest': 'application/manifest+json', '.ico': 'image/x-icon',
 };
 
-const INVITE = (crypto.randomBytes(3).toString('hex')).toUpperCase();
-const ROOM = { host: null, players: new Set(), state: null };
+const log = (msg) => {
+  const t = new Date().toLocaleTimeString('ru-RU');
+  console.log(`\x1b[90m[${t}]\x1b[0m ${msg}`);
+};
+const ROOM = new Room(log);
+const INVITE = ROOM.invite;
 
 function lanIPs() {
   const out = [];
@@ -47,13 +51,33 @@ function lanIPs() {
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://local');
-  if (url.pathname === '/api/info') {
-    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*' });
-    res.end(JSON.stringify({ app: 'emberforge', invite: INVITE, players: ROOM.players.size, max: MAX_PLAYERS, ips: lanIPs() }));
+  if (url.pathname.startsWith('/api/')) {
+    // тело читаем только для POST и с ограничением размера
+    if (req.method === 'POST') {
+      let body = '';
+      let over = false;
+      req.on('data', (c) => {
+        body += c;
+        if (body.length > 5 * 1024 * 1024) { over = true; req.destroy(); }
+      });
+      req.on('end', () => {
+        if (over) return;
+        if (!ROOM.http(req.method, url, body, res)) notFound(res);
+      });
+      return;
+    }
+    if (url.pathname === '/api/info') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'access-control-allow-origin': '*' });
+      res.end(JSON.stringify(ROOM.info({ ips: lanIPs() })));
+      return;
+    }
+    if (!ROOM.http(req.method, url, '', res)) notFound(res);
     return;
   }
-  if (url.pathname === '/player.html') {
-    const file = path.join(__dirname, 'player.html');
+  if (url.pathname === '/player.html' || url.pathname === '/play' || url.pathname === '/app') {
+    // /player.html — зеркало стола, /play и /app — приложение игрока
+    const name = url.pathname === '/player.html' ? 'player.html' : 'app.html';
+    const file = path.join(__dirname, name);
     if (fs.existsSync(file)) return sendFile(res, file);
   }
   let p = decodeURIComponent(url.pathname);
@@ -73,6 +97,11 @@ const server = http.createServer((req, res) => {
   }
   sendFile(res, target);
 });
+
+function notFound(res) {
+  res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify({ error: 'not found' }));
+}
 
 // библиотека — 19 МБ JSON; gzip сжимает её до ~3.7 МБ, brotli до ~2.2 МБ
 const COMPRESSIBLE = new Set(['.json', '.js', '.mjs', '.css', '.html', '.svg', '.webmanifest']);
@@ -133,153 +162,17 @@ function sendFile(res, file) {
 
 // ---------------- WebSocket (руками, без зависимостей) ----------------
 
-const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
-
 server.on('upgrade', (req, socket) => {
   const url = new URL(req.url, 'http://local');
   if (url.pathname !== '/ws') { socket.destroy(); return; }
-  const role = url.searchParams.get('role') === 'dm' ? 'dm' : 'player';
-  const code = (url.searchParams.get('code') || '').toUpperCase();
-
-  if (role === 'dm') {
-    if (ROOM.host) { try { ROOM.host.destroy(); } catch {} }
-  } else {
-    if (code !== INVITE) { reject(socket, 401, 'неверный код приглашения'); return; }
-    if (ROOM.players.size >= MAX_PLAYERS) { reject(socket, 429, 'слишком много игроков'); return; }
-  }
-
-  const key = req.headers['sec-websocket-key'];
-  if (!key) { socket.destroy(); return; }
-  const accept = crypto.createHash('sha1').update(key + GUID).digest('base64');
-  socket.write(
-    'HTTP/1.1 101 Switching Protocols\r\n' +
-    'Upgrade: websocket\r\n' +
-    'Connection: Upgrade\r\n' +
-    `Sec-WebSocket-Accept: ${accept}\r\n\r\n`,
-  );
-  socket.setNoDelay(true);
-
-  const client = { socket, role, alive: true, name: '' };
-  if (role === 'dm') ROOM.host = socket;
-  else ROOM.players.add(socket);
-
-  const hello = { type: 'players', count: ROOM.players.size, max: MAX_PLAYERS, invite: INVITE };
-  send(socket, hello);
-  if (ROOM.host && ROOM.host !== socket) send(ROOM.host, { type: 'players', count: ROOM.players.size, max: MAX_PLAYERS, invite: INVITE });
-  if (ROOM.state) send(socket, { type: 'stage', payload: ROOM.state });
-  log(`+ ${role}${role === 'player' ? ' (всего ' + ROOM.players.size + ')' : ''}`);
-
-  let buf = Buffer.alloc(0);
-  socket.on('data', (chunk) => {
-    buf = Buffer.concat([buf, chunk]);
-    // разбор кадров
-    while (buf.length >= 2) {
-      const fin = (buf[0] & 0x80) !== 0;
-      const opcode = buf[0] & 0x0f;
-      const masked = (buf[1] & 0x80) !== 0;
-      let len = buf[1] & 0x7f;
-      let offset = 2;
-      if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); offset = 4; }
-      else if (len === 127) { if (buf.length < 10) return; len = Number(buf.readBigUInt64BE(2)); offset = 10; }
-      if (len > BODY_CAP) { close(socket, 1009, 'too big'); return; }
-      const maskOffset = offset;
-      if (masked) offset += 4;
-      if (buf.length < offset + len) return;
-      let payload = buf.subarray(offset, offset + len);
-      if (masked) {
-        const mask = buf.subarray(maskOffset, maskOffset + 4);
-        payload = Buffer.from(payload);
-        for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i & 3];
-      }
-      buf = buf.subarray(offset + len);
-
-      if (opcode === 0x8) { close(socket, 1000); return; }
-      if (opcode === 0x9) { sendFrame(socket, 0xA, payload); continue; }
-      if (opcode !== 0x1) continue;
-
-      let msg;
-      try { msg = JSON.parse(payload.toString('utf8')); } catch { continue; }
-      handle(client, msg);
-      if (!fin) { /* фрагментацию не используем, но не падаем */ }
-    }
-  });
-
-  const bye = () => {
-    if (client.role === 'dm') { if (ROOM.host === socket) ROOM.host = null; }
-    else ROOM.players.delete(socket);
-    if (ROOM.host) send(ROOM.host, { type: 'players', count: ROOM.players.size, max: MAX_PLAYERS, invite: INVITE });
-    log(`- ${client.role}${client.role === 'player' ? ' (осталось ' + ROOM.players.size + ')' : ''}`);
-  };
-  socket.on('close', bye);
-  socket.on('error', bye);
+  ROOM.attach(req, socket, url);
 });
 
-function handle(client, msg) {
-  if (!msg || typeof msg !== 'object') return;
-  if (msg.type === 'hello') {
-    client.name = String(msg.name || '').slice(0, 40);
-    if (ROOM.host) send(ROOM.host, { type: 'players', count: ROOM.players.size, max: MAX_PLAYERS, invite: INVITE });
-    return;
-  }
-  if (msg.type === 'stage' && client.role === 'dm') {
-    // состояние от мастера: кэшируем и раздаём всем игрокам
-    ROOM.state = msg.payload;
-    for (const p of ROOM.players) send(p, { type: 'stage', payload: msg.payload });
-    return;
-  }
-  if (msg.type === 'chat') {
-    const text = String(msg.text || '').slice(0, 500);
-    if (!text) return;
-    const out = { type: 'chat', from: client.name || (client.role === 'dm' ? 'Мастер' : 'Игрок'), text, at: Date.now() };
-    if (ROOM.host) send(ROOM.host, out);
-    for (const p of ROOM.players) send(p, out);
-    return;
-  }
-  if (msg.type === 'ping') send(client.socket, { type: 'pong', at: Date.now() });
-}
-
-function reject(socket, code, text) {
-  socket.write(`HTTP/1.1 ${code} ${text}\r\nConnection: close\r\n\r\n`);
-  socket.destroy();
-}
-
-function send(socket, obj) {
-  try { sendFrame(socket, 0x1, Buffer.from(JSON.stringify(obj), 'utf8')); } catch {}
-}
-
-function sendFrame(socket, opcode, payload) {
-  if (!socket.writable) return;
-  const len = payload.length;
-  let header;
-  if (len < 126) header = Buffer.from([0x80 | opcode, len]);
-  else if (len < 65536) {
-    header = Buffer.alloc(4);
-    header[0] = 0x80 | opcode; header[1] = 126; header.writeUInt16BE(len, 2);
-  } else {
-    header = Buffer.alloc(10);
-    header[0] = 0x80 | opcode; header[1] = 127; header.writeBigUInt64BE(BigInt(len), 2);
-  }
-  socket.write(Buffer.concat([header, payload]));
-}
-
-function close(socket, code = 1000, reason = '') {
-  try {
-    const body = Buffer.alloc(2 + Buffer.byteLength(reason));
-    body.writeUInt16BE(code, 0);
-    body.write(reason, 2);
-    sendFrame(socket, 0x8, body);
-  } catch {}
-  socket.end();
-}
-
-const log = (msg) => {
-  const t = new Date().toLocaleTimeString('ru-RU');
-  console.log(`\x1b[90m[${t}]\x1b[0m ${msg}`);
-};
-
-// heartbeat: закрываем мёртвые соединения
+// heartbeat: пинг всем, чтобы мёртвые соединения отваливались
 setInterval(() => {
-  for (const p of ROOM.players) send(p, { type: 'ping' });
+  for (const c of ROOM.clients) {
+    try { if (c.socket.writable) c.socket.write(Buffer.from([0x89, 0x00])); } catch { }
+  }
 }, 25000).unref?.();
 
 server.listen(PORT, '0.0.0.0', () => {
@@ -290,7 +183,8 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(JSON.stringify({
       ready: true, port: PORT, invite: INVITE,
       local: `http://localhost:${PORT}/`,
-      players: ips.map((ip) => `http://${ip.address}:${PORT}/player.html`),
+      players: ips.map((ip) => `http://${ip.address}:${PORT}/app`),
+      mirror: ips.map((ip) => `http://${ip.address}:${PORT}/player.html`),
     }));
     return;
   }
@@ -302,11 +196,12 @@ server.listen(PORT, '0.0.0.0', () => {
   for (const ip of ips) console.log('  \x1b[1mПо сети:\x1b[0m   http://' + ip.address + ':' + PORT + '/player.html');
   console.log('');
   console.log('  \x1b[90mМастер: «Стол» → «LAN» → введите адрес и код.');
-  console.log('  Игроки открывают /player.html и вводят код. Ctrl+C — остановить.\x1b[0m');
+  console.log('  Игроки открывают /app (или приложение EmberForge Player) и вводят код.');
+  console.log('  Ctrl+C — остановить.\x1b[0m');
   console.log('');
   if (OPEN_PLAYER) {
-    const target = ips.length ? `http://${ips[0].address}:${PORT}/player.html` : `http://localhost:${PORT}/player.html`;
-    console.log('  \x1b[1mЭкран игроков:\x1b[0m ' + target);
+    const target = ips.length ? `http://${ips[0].address}:${PORT}/app` : `http://localhost:${PORT}/app`;
+    console.log('  \x1b[1mПриложение игрока:\x1b[0m ' + target);
   }
 });
 

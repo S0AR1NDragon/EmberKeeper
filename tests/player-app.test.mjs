@@ -1,0 +1,254 @@
+#!/usr/bin/env node
+// ============================================================
+// Приложение игрока в браузерной среде: jsdom + настоящий WebSocket.
+//   node tests/player-app.test.mjs
+//
+// Проверяет то, что видит игрок на телефоне: вход по коду, выбор
+// своего героя, правку хитов, бросок и чат — и то, что всё это
+// действительно доходит до сервера.
+// Нужны jsdom + fake-indexeddb (npm run deps).
+// ============================================================
+
+import { createRequire } from 'node:module';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const require = createRequire(import.meta.url);
+const LIBS = process.env.EMBERFORGE_TEST_DEPS
+  || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
+
+if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {
+  console.log('⚠ jsdom не найден — пропуск (npm run deps)');
+  process.exit(0);
+}
+const { JSDOM } = require(`${LIBS}/jsdom`);
+const { indexedDB, IDBKeyRange } = require(`${LIBS}/fake-indexeddb`);
+
+const PORT = 8320 + Math.floor(Math.random() * 60);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+let passed = 0, failed = 0;
+const test = async (name, fn) => {
+  try { await fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
+};
+const assert = (cond, msg) => { if (!cond) throw new Error(msg); };
+
+/* ---------- сервер ---------- */
+
+const server = spawn(process.execPath, ['server.mjs', '--port', String(PORT), '--quiet'], {
+  cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+});
+let serverLog = '';
+server.stdout.on('data', (d) => { serverLog += d; });
+server.stderr.on('data', (d) => { serverLog += d; });
+
+async function waitServer() {
+  for (let i = 0; i < 80; i++) {
+    try {
+      const res = await fetch(`http://127.0.0.1:${PORT}/api/info`);
+      if (res.ok) return res.json();
+    } catch { /* ещё поднимается */ }
+    await wait(100);
+  }
+  throw new Error('сервер не поднялся:\n' + serverLog);
+}
+const info = await waitServer();
+const INVITE = info.invite;
+
+/* ---------- мастер присылает кампанию ---------- */
+
+const CAMPAIGN = {
+  meta: { name: 'Угли Врат', edition: '2014', handouts: [{ id: 'ho1', title: 'Письмо', text: 'Приходите в таверну', shared: true }] },
+  heroes: [
+    { id: 'heroA', name: 'Арина', player: 'Катя', klass: 'Волшебница', level: 4, hp: 12, maxHp: 20, ac: 15, notes: 'моя тайна', abilities: { str: 8, dex: 14, int: 17 } },
+    { id: 'heroB', name: 'Торн', player: 'Миша', klass: 'Воин', level: 3, hp: 30, maxHp: 34, ac: 17, notes: 'чужая тайна' },
+  ],
+  initiative: [{ id: 'i1', name: 'Гоблин', init: 15, hp: 5, maxHp: 7 }],
+  scenes: [{ id: 's1', name: 'Таверна', title: 'Таверна', text: 'Пахнет элем' }],
+};
+
+const master = new WebSocket(`ws://127.0.0.1:${PORT}/ws?role=dm&code=${INVITE}`);
+await new Promise((res, rej) => {
+  master.addEventListener('open', res, { once: true });
+  master.addEventListener('error', () => rej(new Error('мастер не подключился')), { once: true });
+});
+master.send(JSON.stringify({ type: 'campaign', payload: CAMPAIGN }));
+await wait(200);
+
+/* ---------- телефон игрока ---------- */
+
+const dom = new JSDOM(fs.readFileSync(path.join(ROOT, 'app.html'), 'utf8'), {
+  url: `http://127.0.0.1:${PORT}/app`, pretendToBeVisual: true,
+});
+const w = dom.window;
+w.indexedDB = indexedDB;
+w.IDBKeyRange = IDBKeyRange;
+w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+w.WebSocket = WebSocket;
+w.fetch = (u, o) => fetch(new URL(u, `http://127.0.0.1:${PORT}`), o);
+const errors = [];
+w.addEventListener('error', (e) => errors.push(e.message));
+
+for (const g of ['window', 'document', 'navigator', 'location', 'localStorage', 'HTMLElement', 'Element', 'Node',
+  'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle', 'requestAnimationFrame',
+  'matchMedia', 'indexedDB', 'IDBKeyRange', 'Blob', 'URL', 'URLSearchParams', 'structuredClone', 'WebSocket', 'fetch']) {
+  if (w[g] !== undefined && globalThis[g] === undefined) {
+    try { Object.defineProperty(globalThis, g, { value: w[g], configurable: true, writable: true }); } catch { }
+  }
+}
+globalThis.self = w;
+
+await import(pathToFileURL(path.join(ROOT, 'js/player-app.js')).href);
+await wait(250);
+const S = w.__pa.S;
+
+await test('на пустом телефоне виден экран входа, а не пустой лист', () => {
+  assert(!w.document.getElementById('pa-join').hidden, 'экран входа скрыт');
+  assert(w.document.getElementById('pa-app').hidden, 'приложение открыто раньше времени');
+  assert(w.document.querySelectorAll('.pa-tab').length === 5, 'должно быть пять вкладок');
+});
+
+await test('телефон подключается по адресу и коду', async () => {
+  await w.__pa.joinInfo(`127.0.0.1:${PORT}`, INVITE);
+  await wait(700);
+  assert(S.connected, 'соединение не установилось');
+  assert(!w.document.getElementById('pa-join').hidden === false, 'вход не закрылся');
+});
+
+await test('телефон предлагает выбрать героя из кампании', () => {
+  assert(!w.document.getElementById('pa-who').hidden, 'выбор героя не показан');
+  const options = [...w.document.querySelectorAll('#pa-hero option')].map((o) => o.value).filter(Boolean);
+  assert(options.includes('heroA') && options.includes('heroB'), 'в списке нет героев кампании: ' + options);
+});
+
+await test('после выбора героя приходит его полный лист', async () => {
+  const sel = w.document.getElementById('pa-hero');
+  sel.value = 'heroA';
+  sel.dispatchEvent(new w.Event('change'));
+  await wait(400);
+  assert(S.me?.name === 'Арина', 'герой не выбран');
+  assert(S.me.notes === 'моя тайна', 'свой лист пришёл без личных заметок');
+  assert(S.me.abilities?.int === 17, 'характеристики не пришли');
+});
+
+await test('сервер видит, что за столом именно Арина', async () => {
+  const live = await (await fetch(`http://127.0.0.1:${PORT}/api/info`)).json();
+  assert(live.online.some((o) => o.heroId === 'heroA' && o.name === 'Арина'),
+    'сервер не привязал игрока к герою: ' + JSON.stringify(live.online));
+});
+
+await test('экран героя показывает лист и поле хитов', () => {
+  w.__pa.S.tab = 'sheet';
+  w.document.querySelector('.pa-tab[data-tab="sheet"]').click();
+  const main = w.document.getElementById('pa-main');
+  assert(main.querySelectorAll('.pa-section').length >= 4, 'секций листа слишком мало');
+  assert(main.querySelector('.pa-hp-num input'), 'нет поля текущих хитов');
+  // имя живёт в <input value=…>, а не в тексте — проверяем оба места
+  const nameInput = main.querySelector('.pa-name');
+  assert(nameInput?.value === 'Арина', 'нет имени героя в шапке листа');
+});
+
+let received;
+master.addEventListener('message', (ev) => {
+  try {
+    const msg = JSON.parse(ev.data);
+    if (msg.type === 'hero:changed' && msg.patch?.hp !== undefined) received = msg;
+  } catch { }
+});
+
+await test('правка хитов на телефоне доходит до мастера', async () => {
+  w.__pa.updateHero({ hp: 7 });
+  await wait(500);
+  assert(received?.patch?.hp === 7, 'мастер не получил новые хиты');
+  assert(received.heroId === 'heroA', 'правка ушла не в того героя');
+});
+
+await test('хиты списываются кнопкой −', async () => {
+  w.document.querySelector('.pa-tab[data-tab="sheet"]').click();
+  const before = S.me.hp;
+  const minus = [...w.document.querySelectorAll('.pa-hp-actions button')].find((b) => b.textContent === '−5');
+  assert(minus, 'нет кнопки «−5»');
+  minus.click();
+  await wait(300);
+  assert(S.me.hp === before - 5, `хиты не изменились: ${before} → ${S.me.hp}`);
+});
+
+await test('кость бросается и результат виден на экране', async () => {
+  w.document.querySelector('.pa-tab[data-tab="dice"]').click();
+  await wait(120);
+  const die = w.document.querySelector('.pa-die');
+  assert(die, 'нет кнопок костей');
+  die.click();
+  await wait(300);
+  const shown = w.document.getElementById('pa-roll-result').textContent;
+  assert(/^\d+$/.test(shown), 'результат броска не показан: ' + shown);
+  assert(S.lastRoll?.total === Number(shown), 'показанный результат не совпадает с броском');
+});
+
+await test('чат отправляет сообщение и показывает ответ мастера', async () => {
+  w.document.querySelector('.pa-tab[data-tab="chat"]').click();
+  await wait(120);
+  const input = w.document.querySelector('.pa-chat-inp');
+  input.value = 'Я готова';
+  input.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  await wait(400);
+  assert(S.chat.some((m) => m.text === 'Я готова'), 'своё сообщение не попало в ленту');
+
+  const fromMaster = new Promise((res) => {
+    master.addEventListener('message', (ev) => {
+      try { if (JSON.parse(ev.data).type === 'chat') res(); } catch { }
+    });
+  });
+  master.send(JSON.stringify({ type: 'chat', text: 'Начинаем через пять минут' }));
+  await fromMaster;
+  await wait(250);
+  assert(S.chat.some((m) => m.text === 'Начинаем через пять минут'), 'сообщение мастера не дошло');
+});
+
+await test('раздатка от мастера появляется в приложении', async () => {
+  master.send(JSON.stringify({ type: 'handout', payload: { id: 'ho2', title: 'Карта подземелья', text: 'Смотрите план' } }));
+  await wait(400);
+  assert(S.handouts.some((h) => h.id === 'ho2'), 'раздатка не появилась');
+  w.document.querySelector('.pa-tab[data-tab="table"]').click();
+  await wait(150);
+  assert(w.document.getElementById('pa-main').textContent.includes('Карта подземелья'), 'раздатка не видна на «Столе»');
+});
+
+await test('мастер просит бросить проверку — телефон показывает просьбу', async () => {
+  master.send(JSON.stringify({ type: 'roll:request', heroId: 'heroA', label: 'Восприятие', dc: 12 }));
+  await wait(400);
+  assert(S.request?.label === 'Восприятие', 'просьба не дошла');
+  w.document.querySelector('.pa-tab[data-tab="dice"]').click();
+  await wait(150);
+  const box = w.document.getElementById('pa-main');
+  assert(box.textContent.includes('Восприятие'), 'просьба не показана на вкладке костей');
+});
+
+await test('библиотека открывается и ищет заклинания', async () => {
+  w.document.querySelector('.pa-tab[data-tab="lib"]').click();
+  await wait(700);
+  const search = w.document.querySelector('.pa-search');
+  assert(search, 'нет строки поиска в библиотеке');
+  const items = w.document.querySelectorAll('.pa-lib-item, .pa-cat');
+  assert(items.length > 0, 'библиотека пуста даже без поиска');
+});
+
+await test('приложение не падало по ходу работы', () => {
+  assert(!errors.length, 'ошибки: ' + errors.slice(0, 2).join('; '));
+});
+
+/* ---------- итог ---------- */
+
+try { master.close(); } catch { }
+server.kill('SIGKILL');
+await wait(200);
+
+console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
+if (failed) {
+  console.log('\nлог сервера:\n' + serverLog.slice(-1500));
+  process.exit(1);
+}

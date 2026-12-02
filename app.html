@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="ru" data-theme="ember">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=5">
+<title>EmberForge · герой</title>
+<meta name="theme-color" content="#0b0806">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest-player.json">
+<link rel="icon" href="assets/img/logo.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="assets/img/logo-180.png">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/player-app.css">
+</head>
+<body class="pa-body">
+
+<!-- иконки: те же символы, что в приложении мастера -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8"/><path d="M5.5 9.5V21h13V9.5"/></symbol>
+    <symbol id="i-scroll" viewBox="0 0 24 24"><path d="M6 3h10a3 3 0 0 1 3 3v11a3 3 0 0 0 3 3H8a3 3 0 0 1-3-3V6a3 3 0 0 0-3-3z"/><path d="M8 8h8M8 12h8M8 16h5"/></symbol>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="8.5" cy="8.5" r="1.4"/><circle cx="15.5" cy="15.5" r="1.4"/><circle cx="12" cy="12" r="1.4"/></symbol>
+    <symbol id="i-screen" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="12.5" rx="2"/><path d="M8 20h8M12 16.5V20"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 4h7a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H4z"/><path d="M20 4h-3a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h3z"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7"/><path d="M10.5 21a2 2 0 0 0 3 0"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20.5S3.5 15 3.5 8.8A4.3 4.3 0 0 1 12 6.7a4.3 4.3 0 0 1 8.5 2.1C20.5 15 12 20.5 12 20.5z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.5 20 5.5v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10v-6z"/></symbol>
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 4 14h6l-1 8 9-12h-6z"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.9 6.4.8-4.7 4.4 1.2 6.3L12 17.3l-5.7 3.1 1.2-6.3L2.8 9.7l6.4-.8z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 21 4l-7 17-3-7z"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M2.5 8.5a15 15 0 0 1 19 0"/><path d="M6 12.5a10 10 0 0 1 12 0"/><path d="M9.5 16.5a5 5 0 0 1 5 0"/><circle cx="12" cy="20" r="1"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3 20a6 6 0 0 1 12 0"/><path d="M17 5.5a3 3 0 0 1 0 5.8M18 20a5.5 5.5 0 0 0-3-4.9"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="i-skull" viewBox="0 0 24 24"><path d="M12 2a7.5 7.5 0 0 0-4.5 13.5V19h9v-3.5A7.5 7.5 0 0 0 12 2z"/><circle cx="9.5" cy="10.5" r="1.6"/><circle cx="14.5" cy="10.5" r="1.6"/><path d="M10.5 21h3"/></symbol>
+    <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2c3 3.5 7 7 7 11.5a7 7 0 1 1-14 0C5 9 9 5.5 12 2z"/></symbol>
+  </defs>
+</svg>
+
+<!-- ================= ЭКРАН ВХОДА ================= -->
+<div id="pa-join" class="pa-join">
+  <div class="pa-join-card">
+    <div class="pa-mark">
+      <svg viewBox="0 0 64 64" width="58" height="58" aria-hidden="true"><path d="M32 6c8 9 18 18 18 30a18 18 0 1 1-36 0C14 24 24 15 32 6z" fill="url(#jg)"/><path d="M32 26c3.4 4 7 7.6 7 12.4A7 7 0 1 1 25 38.4C25 33.6 28.6 30 32 26z" fill="#0e0b09" opacity=".8"/><defs><linearGradient id="jg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd79b"/><stop offset="1" stop-color="#b5432f"/></linearGradient></defs></svg>
+    </div>
+    <h1>EmberForge</h1>
+    <div class="pa-join-sub">лист героя · живой стол · библиотека</div>
+
+    <label class="pa-label" for="pa-host">Адрес стола</label>
+    <input class="input pa-code" id="pa-host" inputmode="url" autocomplete="off" autocapitalize="off"
+           placeholder="192.168.1.10:8080">
+
+    <label class="pa-label" for="pa-code">Код приглашения</label>
+    <input class="input pa-code" id="pa-code" inputmode="text" autocomplete="off" autocapitalize="characters"
+           maxlength="6" placeholder="XXXXXX">
+
+    <div id="pa-who" hidden>
+      <label class="pa-label" for="pa-hero">Ваш герой</label>
+      <select class="input pa-code" id="pa-hero"></select>
+      <div class="pa-join-or">или</div>
+      <input class="input pa-code" id="pa-name" maxlength="40" autocomplete="off"
+             placeholder="Имя героя, если его ещё нет в кампании">
+    </div>
+
+    <button class="btn primary lg pa-wide" id="pa-go">Войти за стол</button>
+    <div class="pa-join-err" id="pa-err"></div>
+
+    <div class="pa-join-note">
+      Код и адрес показывает мастер: раздел «Стол» → «LAN».<br>
+      Без подключения тоже работает: лист, кости и библиотека живут на телефоне.
+    </div>
+  </div>
+</div>
+
+<!-- ================= ПРИЛОЖЕНИЕ ================= -->
+<div id="pa-app" class="pa-app" hidden>
+  <header class="pa-top">
+    <button class="pa-icon-btn" id="pa-back" title="Главная"><svg class="ic"><use href="#i-chevron-left"/></svg></button>
+    <div class="pa-title" id="pa-title">Герой</div>
+    <div class="pa-status" id="pa-status" title="Состояние связи">
+      <span class="pa-dot"></span>
+      <span class="pa-status-txt">офлайн</span>
+    </div>
+  </header>
+
+  <main class="pa-main" id="pa-main"></main>
+
+  <nav class="pa-tabs" id="pa-tabs">
+    <button class="pa-tab active" data-tab="sheet"><svg class="ic"><use href="#i-scroll"/></svg><span>Лист</span></button>
+    <button class="pa-tab" data-tab="dice"><svg class="ic"><use href="#i-dice"/></svg><span>Кости</span></button>
+    <button class="pa-tab" data-tab="table"><svg class="ic"><use href="#i-screen"/></svg><span>Стол</span></button>
+    <button class="pa-tab" data-tab="lib"><svg class="ic"><use href="#i-book"/></svg><span>Библиотека</span></button>
+    <button class="pa-tab" data-tab="chat"><svg class="ic"><use href="#i-bell"/></svg><span>Чат</span><i class="pa-badge" id="pa-chat-badge" hidden></i></button>
+  </nav>
+</div>
+
+<div class="pa-sheet-host" id="pa-modals"></div>
+<div class="pa-toasts" id="pa-toasts" aria-live="polite"></div>
+
+<script type="module" src="js/player-app.js"></script>
+</body>
+</html>

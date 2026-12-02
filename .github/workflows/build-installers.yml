@@ -72,7 +72,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          foreach ($item in @('index.html','player.html','manifest.json','sw.js','server.mjs','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','css','js','assets','data')) {
             Copy-Item $item dist/stage/ -Recurse -Force
           }
           Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
@@ -89,7 +89,7 @@ jobs:
       - name: Собрать установщик (payload + C# setup)
         shell: pwsh
         run: |
-          foreach ($item in @('index.html','player.html','manifest.json','sw.js','server.mjs','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','css','js','assets','data')) {
             Copy-Item $item dist/win-stage/ -Recurse -Force
           }
           Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force

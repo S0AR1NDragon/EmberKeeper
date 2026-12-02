@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'ef-v1.0.4';
+const VERSION = 'ef-v1.0.5';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -15,7 +15,11 @@ const SHELL_FILES = [
   './',
   './index.html',
   './player.html',
+  './app.html',
   './manifest.json',
+  './manifest-player.json',
+  './css/player-app.css',
+  './js/player-app.js',
   './css/app.css',
   './css/views.css',
   './js/main.js',
