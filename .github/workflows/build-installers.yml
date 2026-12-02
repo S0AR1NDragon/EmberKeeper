@@ -18,13 +18,13 @@ on:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.0.0'
+        default: '1.0.1'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.0.0' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.0.1' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -166,12 +166,23 @@ jobs:
       - name: Собрать APK
         working-directory: packaging/android/shell
         run: |
+          set -o pipefail
           npm install --no-audit --no-fund
           npx cap add android || true
           npx cap sync android
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon --stacktrace
+          # Gradle и SDK качают зависимости из сети: три попытки вместо одной
+          for attempt in 1 2 3; do
+            echo "== попытка $attempt"
+            if ./gradlew assembleDebug --no-daemon --console=plain --stacktrace; then
+              echo "== собрано с попытки $attempt"
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::APK не собрался за три попытки"
+          exit 1
 
       - name: Проверить содержимое APK
         run: |
@@ -257,14 +268,16 @@ jobs:
             |---|---|
             | `EmberForge-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
             | `EmberForge-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
-            | `EmberForge-*-debug.apk` | Android: установить APK (разрешить установку из этого источника). |
+            | `EmberForge-*-debug.apk` | Android: приложение **игрока** — лист героя, кости, библиотека, живой стол и чат с мастером. Установить APK (разрешить установку из этого источника). |
             | `EmberForge-*-Electron-Setup-x64.exe` | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
 
             **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
             Нажмите «Подробнее» → «Выполнить всё равно».
 
-            **Android:** после установки приложение работает офлайн; LAN-стол доступен,
-            пока запущен сервер на компьютере мастера.
+            **Android:** после установки приложение работает офлайн — лист, кости и библиотека
+            остаются на телефоне. Чтобы подключиться к столу мастера, откройте «Стол» на
+            компьютере, запустите `node server.mjs`, введите на телефоне адрес и код
+            приглашения и выберите своего героя.
           overwrite_files: true
           files: |
             artifacts/EmberForge-Setup-x64/*.exe
