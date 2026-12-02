@@ -936,6 +936,11 @@ public sealed class LanSessionClient : IAsyncDisposable
     private Stream? _stream;
     private CancellationTokenSource? _receiveCancellation;
     private Task? _receiveTask;
+    private Task? _heartbeatTask;
+    private int _connectionState;
+    private long _lastPongUtcTicks;
+    private const int HeartbeatIntervalSeconds = 20;
+    private const int HeartbeatTimeoutSeconds = 70;
 
     public event Action<LanWireMessage>? MessageReceived;
     public event Action<string>? Disconnected;
@@ -943,7 +948,8 @@ public sealed class LanSessionClient : IAsyncDisposable
     public string? SessionId { get; private set; }
     public string? PlayerId { get; private set; }
     public string? DisplayName { get; private set; }
-    public bool IsConnected => _client?.Connected == true;
+    public string? ResumeToken { get; private set; }
+    public bool IsConnected => Volatile.Read(ref _connectionState) == 1;
 
     public static string NormalizeCertificateFingerprint(string fingerprint)
     {
@@ -961,6 +967,8 @@ public sealed class LanSessionClient : IAsyncDisposable
         string pairingCode,
         string displayName,
         string expectedCertificateFingerprint,
+        string? resumePlayerId = null,
+        string? resumeToken = null,
         CancellationToken cancellationToken = default)
     {
         if (IsConnected) throw new InvalidOperationException("Клиент уже подключён.");
@@ -996,7 +1004,9 @@ public sealed class LanSessionClient : IAsyncDisposable
             {
                 Type = "hello",
                 JoinCode = pairingCode.Trim().ToUpperInvariant(),
-                DisplayName = displayName
+                DisplayName = displayName,
+                PlayerId = resumePlayerId,
+                ResumeToken = resumeToken
             }, timeout.Token).ConfigureAwait(false);
 
             var response = await LanProtocol.ReadAsync(
@@ -1014,8 +1024,14 @@ public sealed class LanSessionClient : IAsyncDisposable
             SessionId = response.SessionId;
             PlayerId = response.PlayerId;
             DisplayName = response.DisplayName;
+            ResumeToken = response.ResumeToken;
+            if (string.IsNullOrWhiteSpace(ResumeToken))
+                throw new InvalidDataException("Сервер не выдал ключ повторного подключения.");
+            Interlocked.Exchange(ref _connectionState, 1);
+            Interlocked.Exchange(ref _lastPongUtcTicks, DateTime.UtcNow.Ticks);
             _receiveCancellation = new CancellationTokenSource();
             _receiveTask = ReceiveLoopAsync(_receiveCancellation.Token);
+            _heartbeatTask = HeartbeatLoopAsync(_receiveCancellation.Token);
             return response;
         }
         catch (AuthenticationException ex)
@@ -1065,15 +1081,24 @@ public sealed class LanSessionClient : IAsyncDisposable
     {
         var cancel = _receiveCancellation;
         var stream = _stream;
+        var client = _client;
+        var receiveTask = _receiveTask;
+        var heartbeatTask = _heartbeatTask;
         _receiveCancellation = null;
         _stream = null;
-        try { cancel?.Cancel(); } catch { }
-        try { _client?.Close(); } catch { }
         _client = null;
-        if (_receiveTask != null)
+        _receiveTask = null;
+        _heartbeatTask = null;
+        Interlocked.Exchange(ref _connectionState, 0);
+        try { cancel?.Cancel(); } catch { }
+        try { client?.Close(); } catch { }
+        if (receiveTask != null)
         {
-            try { await _receiveTask.ConfigureAwait(false); } catch { }
-            _receiveTask = null;
+            try { await receiveTask.ConfigureAwait(false); } catch { }
+        }
+        if (heartbeatTask != null)
+        {
+            try { await heartbeatTask.ConfigureAwait(false); } catch { }
         }
         try { (stream as IDisposable)?.Dispose(); } catch { }
         cancel?.Dispose();
@@ -1086,7 +1111,15 @@ public sealed class LanSessionClient : IAsyncDisposable
             throw new InvalidOperationException("Клиент не подключён.");
 
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await LanProtocol.WriteAsync(stream, message, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            await LanProtocol.WriteAsync(stream, message, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            try { _client?.Close(); } catch { }
+            throw;
+        }
         finally { _sendLock.Release(); }
     }
 
@@ -1101,15 +1134,48 @@ public sealed class LanSessionClient : IAsyncDisposable
             {
                 var message = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
                 if (message == null) break;
+                if (string.Equals(message.Type, "pong", StringComparison.Ordinal))
+                {
+                    Interlocked.Exchange(ref _lastPongUtcTicks, DateTime.UtcNow.Ticks);
+                    continue;
+                }
                 try { MessageReceived?.Invoke(message); } catch { }
             }
         }
         catch (OperationCanceledException) { reason = "Подключение закрыто."; }
-        catch (IOException) { }
-        catch (SocketException) { }
+        catch (IOException) { reason = "Соединение с мастером прервано."; }
+        catch (SocketException) { reason = "Сетевая связь с мастером потеряна."; }
         finally
         {
+            Interlocked.Exchange(ref _connectionState, 0);
             try { Disconnected?.Invoke(reason); } catch { }
+        }
+    }
+
+    private async Task HeartbeatLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(HeartbeatIntervalSeconds), cancellationToken)
+                    .ConfigureAwait(false);
+
+                var lastPongTicks = Interlocked.Read(ref _lastPongUtcTicks);
+                if (lastPongTicks == 0 ||
+                    DateTime.UtcNow.Ticks - lastPongTicks > TimeSpan.FromSeconds(HeartbeatTimeoutSeconds).Ticks)
+                {
+                    try { _client?.Close(); } catch { }
+                    return;
+                }
+
+                await PingAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            try { _client?.Close(); } catch { }
         }
     }
 
