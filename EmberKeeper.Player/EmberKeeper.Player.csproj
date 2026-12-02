@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net8.0-android</TargetFrameworks>
+    <TargetFrameworks>net8.0;net8.0-android34.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <AssemblyName>EmberKeeper.Player</AssemblyName>
     <RootNamespace>EmberKeeper.Player</RootNamespace>
@@ -13,7 +13,7 @@
     <OutputType>WinExe</OutputType>
   </PropertyGroup>
 
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-android'">
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-android34.0'">
     <OutputType>Exe</OutputType>
     <ApplicationId>com.emberkeeper.player</ApplicationId>
     <ApplicationVersion>1</ApplicationVersion>
