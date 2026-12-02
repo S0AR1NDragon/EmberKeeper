@@ -314,6 +314,35 @@ await test('настройки: каждая применяется, а не п�
   assert.ok(/data-density/.test(css), 'плотность не подключена к CSS');
 });
 
+await test('темы: контраст текста не ниже 3.5 : 1', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  const lum = (hex) => {
+    const h = hex.replace('#', '').trim();
+    const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(a), lum(b)];
+    const [hi, lo] = x > y ? [x, y] : [y, x];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const themes = {};
+  for (const m of css.matchAll(/\[data-theme="(ember|parchment|obsidian)"\]\s*\{([^}]*)\}/g)) {
+    const vars = {};
+    for (const v of m[2].matchAll(/--([\w-]+):\s*([^;]+);/g)) vars[v[1]] = v[2].trim();
+    themes[m[1]] = vars;
+  }
+  assert.equal(Object.keys(themes).length, 3, 'не все три темы найдены');
+  for (const [name, v] of Object.entries(themes)) {
+    assert.ok(v.panel && v.ink && v.muted && v.faint, `${name}: не хватает цветовых переменных`);
+    assert.ok(ratio(v.ink, v.panel) >= 7, `${name}: основной текст ${ratio(v.ink, v.panel).toFixed(1)}`);
+    assert.ok(ratio(v.muted, v.panel) >= 4.5, `${name}: вторичный текст ${ratio(v.muted, v.panel).toFixed(1)}`);
+    assert.ok(ratio(v.faint, v.panel) >= 3.5, `${name}: подписи ${ratio(v.faint, v.panel).toFixed(1)}`);
+  }
+});
+
 await test('manifest.json — валидный JSON с иконками', () => {
   const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
   assert.ok(m.name && m.short_name);
