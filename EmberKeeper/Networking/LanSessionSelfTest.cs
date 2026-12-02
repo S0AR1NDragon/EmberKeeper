@@ -319,6 +319,67 @@ public static class LanSessionSelfTest
         };
         await alice.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"после снятия назначения\"");
         await updateAfterUnassign.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // A dropped player can reclaim the same identity and their private character snapshot.
+        await using var reconnecting = new LanSessionClient();
+        var firstJoin = await reconnecting.ConnectAsync(
+            "127.0.0.1", host.Port, host.PairingCode, "Карл", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        var resumablePlayerId = firstJoin.PlayerId!;
+        var resumeToken = firstJoin.ResumeToken!;
+        host.AssignCharacterToPlayer(resumablePlayerId, "hero-3");
+        await host.PublishCharacterSnapshotAsync(resumablePlayerId, new PlayerVisibleCharacter
+        {
+            Id = "hero-3",
+            Name = "Сохранённый лист Карла",
+            CurrentHitPoints = 17,
+            MaximumHitPoints = 25
+        });
+
+        await reconnecting.DisconnectAsync();
+        await WaitUntilAsync(() => host.ConnectedPlayers.Count == 2, TimeSpan.FromSeconds(5),
+            "Хост не зарегистрировал отключение игрока перед повторным входом.");
+        if (host.GetAssignedCharacterId(resumablePlayerId) != "hero-3")
+            throw new InvalidOperationException("Назначение персонажа было потеряно сразу после отключения.");
+
+        bool invalidResumeRejected = false;
+        await using (var invalidResume = new LanSessionClient())
+        {
+            try
+            {
+                await invalidResume.ConnectAsync(
+                    "127.0.0.1", host.Port, host.PairingCode, "Подмена", host.CertificateFingerprint,
+                    resumablePlayerId, new string('0', 64)).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (InvalidOperationException ex) when (
+                ex.Message.Contains("восстановить подключение", StringComparison.OrdinalIgnoreCase))
+            {
+                invalidResumeRejected = true;
+            }
+        }
+        if (!invalidResumeRejected)
+            throw new InvalidOperationException("Хост принял неверный ключ повторного подключения.");
+
+        await using var resumed = new LanSessionClient();
+        var resumedWelcome = await resumed.ConnectAsync(
+            "127.0.0.1", host.Port, host.PairingCode, "Карл", host.CertificateFingerprint,
+            resumablePlayerId, resumeToken).WaitAsync(TimeSpan.FromSeconds(5));
+        if (resumed.PlayerId != resumablePlayerId ||
+            resumedWelcome.Character?.Id != "hero-3" ||
+            resumedWelcome.Character.Name != "Сохранённый лист Карла")
+            throw new InvalidOperationException("Повторное подключение не восстановило игрока и его лист.");
+        await WaitUntilAsync(() => host.ConnectedPlayers.Count == 3, TimeSpan.FromSeconds(5),
+            "Повторно подключившийся игрок не появился в списке участников.");
+    }
+
+    private static async Task WaitUntilAsync(
+        Func<bool> condition, TimeSpan timeout, string failureMessage)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+        if (!condition())
+            throw new TimeoutException(failureMessage);
     }
 
     private static TaskCompletionSource<T> NewSource<T>()
