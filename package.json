@@ -17,7 +17,8 @@
     "icons": "python3 scripts/make-icons.py",
     "library": "node scripts/build-library.mjs",
     "verify": "npm run deps && npm run check && npm test && npm run smoke",
-    "deps": "npm install --no-save acorn acorn-walk jsdom fake-indexeddb"
+    "deps": "npm install --no-audit --no-fund",
+    "ci": "npm ci --no-audit --no-fund"
   },
   "keywords": [
     "dnd",

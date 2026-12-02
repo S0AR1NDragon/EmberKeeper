@@ -22,7 +22,11 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
+
+      - name: Установить тестовые зависимости
+        run: npm ci --no-audit --no-fund
 
       - name: Проверки
         run: |

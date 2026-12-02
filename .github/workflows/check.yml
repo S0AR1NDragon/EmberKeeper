@@ -14,9 +14,14 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: npm
+
       - name: Установить тестовые зависимости
-        run: npm install --no-save acorn acorn-walk jsdom fake-indexeddb
+        run: npm ci --no-audit --no-fund
+
+      - name: Версии окружения
+        run: node --version && npm --version && node -e "console.log(require('jsdom/package.json').version)"
 
       - name: Аудит импортов и стилей
         run: node scripts/audit.mjs
@@ -24,12 +29,17 @@ jobs:
       - name: Неразрешённые идентификаторы
         run: node scripts/scopecheck.mjs
 
-      - name: Тесты логики, взаимодействий и LAN
-        run: |
-          node tests/core.test.mjs
-          node tests/interaction.test.mjs
-          node tests/lan.test.mjs
-          node tests/edge.test.mjs
+      - name: Тесты ядра
+        run: node tests/core.test.mjs
+
+      - name: Тесты взаимодействий
+        run: node tests/interaction.test.mjs
+
+      - name: Тесты LAN
+        run: node tests/lan.test.mjs
+
+      - name: Тесты краевых случаев
+        run: node tests/edge.test.mjs
 
       - name: Смоук всех разделов
         run: node scripts/smoke.mjs
