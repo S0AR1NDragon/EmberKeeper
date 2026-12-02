@@ -62,16 +62,43 @@ jobs:
           }
           exit 0
 
-      - name: Собрать установщик и портативную версию
+      - name: Проверить окружение .NET
         shell: pwsh
         run: |
-          & ./packaging/build.ps1 -Version $env:APP_VERSION -Targets windows,app -SkipChecks
-          Write-Host "build.ps1 exit=$LASTEXITCODE"
-          if (Test-Path dist/build.log) {
-            $tail = (Get-Content dist/build.log -Tail 10) -join " || "
-            Write-Host ("::notice::" + ($tail -replace '%','%25' -replace "`r",' '))
+          dotnet --info | Select-Object -First 12
+          Get-ChildItem "packaging/windows" | Select-Object Name
+
+      - name: Портативная версия
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          foreach ($item in @('index.html','player.html','manifest.json','sw.js','server.mjs','css','js','assets','data')) {
+            Copy-Item $item dist/stage/ -Recurse -Force
           }
-          Get-ChildItem dist -File -ErrorAction SilentlyContinue | Select-Object Name, Length
+          Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
+          Compress-Archive -Path dist/stage/* -DestinationPath "dist/EmberForge-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
+          Get-ChildItem dist -File | Select-Object Name, Length
+
+      - name: Собрать лаунчер (WinForms + WebView2)
+        shell: pwsh
+        run: |
+          dotnet publish packaging/launcher/EmberForgeLauncher.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/win-stage
+          if ($LASTEXITCODE -ne 0) { throw "лаунчер не собрался" }
+          Get-ChildItem dist/win-stage -Filter EmberForge.exe | Select-Object Name, Length
+
+      - name: Собрать установщик (payload + C# setup)
+        shell: pwsh
+        run: |
+          foreach ($item in @('index.html','player.html','manifest.json','sw.js','server.mjs','css','js','assets','data')) {
+            Copy-Item $item dist/win-stage/ -Recurse -Force
+          }
+          Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force
+          Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
+          Get-Item packaging/windows/payload.zip | Select-Object Name, Length
+          dotnet publish packaging/windows/EmberForgeSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
+          if ($LASTEXITCODE -ne 0) { throw "установщик не собрался" }
+          Move-Item dist/setup/EmberForgeSetup.exe "dist/EmberForge-$env:APP_VERSION-Setup-x64.exe" -Force
+          Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Что получилось
         shell: pwsh
