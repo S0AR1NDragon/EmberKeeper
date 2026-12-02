@@ -1034,7 +1034,10 @@ public sealed class LanSessionClient : IAsyncDisposable
             if (response == null)
                 throw new IOException("Сервер закрыл подключение до ответа.");
             if (response.Type == "error")
+            {
+                try { await tlsStream.ShutdownAsync().ConfigureAwait(false); } catch { }
                 throw new InvalidOperationException(response.Error ?? "Не удалось подключиться к сессии.");
+            }
             if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
                 throw new IOException("Сервер прислал некорректный ответ.");
 
