@@ -675,3 +675,12 @@ html[data-reduce="1"] *, html[data-reduce="1"] *::before, html[data-reduce="1"] 
   transition-duration: .001ms !important;
   scroll-behavior: auto !important;
 }
+
+/* кнопка занята асинхронной работой */
+.btn.busy { opacity: .6; pointer-events: none; }
+.btn.busy::after {
+  content: ""; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .7s linear infinite; margin-left: 6px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }

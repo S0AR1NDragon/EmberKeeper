@@ -11,13 +11,21 @@ function openDB() {
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
       if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
       if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs');
+      // сюда добавляются будущие миграции: event.oldVersion → новая схема
+      db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; };
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      // другая вкладка обновила схему — отпускаем соединение, чтобы не блокировать
+      db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; };
+      resolve(db);
+    };
+    req.onerror = () => { dbPromise = null; reject(req.error); };
+    req.onblocked = () => console.warn('IndexedDB: обновление заблокировано другой вкладкой');
   });
   return dbPromise;
 }

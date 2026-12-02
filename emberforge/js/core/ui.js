@@ -222,8 +222,20 @@ export function btn(label, { icon: ic = null, cls = '', onClick = null, title = 
     title: title || (iconOnly ? label : ''),
     'aria-label': iconOnly ? label : null,
     disabled: disabled || null,
-    onclick: onClick,
   }, ic ? icon(ic) : null, iconOnly ? null : label);
+  if (onClick) {
+    // асинхронная кнопка блокируется на время работы: двойной клик
+    // не создаёт две кампании и не удаляет дважды
+    b.addEventListener('click', async (e) => {
+      if (b.dataset.busy === '1') return;
+      const out = onClick(e);
+      if (out && typeof out.then === 'function') {
+        b.dataset.busy = '1';
+        b.classList.add('busy');
+        try { await out; } finally { delete b.dataset.busy; b.classList.remove('busy'); }
+      }
+    });
+  }
   return b;
 }
 

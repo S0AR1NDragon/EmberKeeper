@@ -192,6 +192,27 @@ if (xp1 > xp0) {
   check('карта: Delete без выделения не падает', () => true);
 }
 
+/* ---------- защита от двойного клика ---------- */
+{
+  const ui = await import(url('js/core/ui.js'));
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const b = ui.btn('Сохранить', { cls: 'primary', onClick: async () => { calls++; await gate; } });
+  window.document.body.append(b);
+  b.click(); b.click(); b.click();
+  await wait(50);
+  check('кнопка: три клика запускают одну операцию', () => calls === 1);
+  check('кнопка: помечена занятой', () => b.classList.contains('busy'));
+  release();
+  await wait(50);
+  check('кнопка: освобождается после работы', () => !b.classList.contains('busy'));
+  b.click();
+  await wait(40);
+  check('кнопка: после освобождения работает снова', () => calls === 2);
+  b.remove();
+}
+
 /* ---------- сцены и раздатки ---------- */
 check('демо: 4 сцены', () => c.scenes.length === 4);
 check('демо: 2 раздатки', () => (c.meta.handouts || []).length === 2);
