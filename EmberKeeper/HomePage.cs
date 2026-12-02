@@ -34,7 +34,7 @@ public sealed class HomePage : UserControl
 
     private Control BuildBody()
     {
-        var root = new StackPanel { Margin = new Thickness(26, 22, 26, 30), Spacing = 16 };
+        var root = new StackPanel { Margin = new Thickness(30, 26, 30, 34), Spacing = 18 };
 
         // шапка
         var head = new StackPanel { Spacing = 4 };
@@ -44,14 +44,14 @@ public sealed class HomePage : UserControl
         {
             Text = "EMBERKEEPER",
             FontFamily = new FontFamily(Fonts.Heading),
-            FontSize = Design.LayoutModern ? 38 : 34,
+            FontSize = Design.LayoutModern ? 34 : 30,
             FontWeight = FontWeight.Bold,
             Foreground = new SolidColorBrush(Gold),
         });
         head.Children.Add(brand);
         head.Children.Add(new TextBlock
         {
-            Text = "Рабочий стол мастера: карта, инициатива, слайды, листы и библиотека — в одном окне.",
+            Text = "Ваше пространство для кампаний, персонажей и приключений.",
             FontSize = 14,
             Foreground = new SolidColorBrush(Muted),
             TextWrapping = TextWrapping.Wrap,
@@ -118,7 +118,7 @@ public sealed class HomePage : UserControl
         CornerRadius = new CornerRadius(Design.Radius),
         BoxShadow = Avalonia.Application.Current?.Resources["AppShadow"] is BoxShadows sh
             ? sh : default,
-        Padding = new Thickness(16),
+        Padding = new Thickness(18),
         Child = content,
     };
 
@@ -185,7 +185,7 @@ public sealed class HomePage : UserControl
         {
             Text = value.ToString(),
             FontFamily = new FontFamily(Fonts.Heading),
-            FontSize = 30,
+            FontSize = 28,
             FontWeight = FontWeight.Bold,
             Foreground = new SolidColorBrush(Gold),
         });
@@ -233,22 +233,22 @@ public sealed class HomePage : UserControl
             int i = idx;
             var card = new Border
             {
-                MinWidth = 180,
-                Margin = new Thickness(0, 0, 12, 12),
+                MinWidth = 190,
+                Margin = new Thickness(0, 0, 10, 10),
                 Background = Res("AppCard", Panel),
                 BorderBrush = Res("AppCardLine", Line),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(Design.Radius),
                 BoxShadow = Avalonia.Application.Current?.Resources["AppShadow"] is BoxShadows sh
                     ? sh : default,
-                Padding = new Thickness(14),
+                Padding = new Thickness(16),
                 Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
             };
             var sp = new StackPanel { Spacing = 6 };
             var top = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
             var tile = new Border
             {
-                Width = 36, Height = 36, CornerRadius = new CornerRadius(11),
+                Width = 34, Height = 34, CornerRadius = new CornerRadius(10),
                 Background = new SolidColorBrush(Avalonia.Media.Color.FromArgb((byte)(Pal.Dark ? 30 : 16), Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B)),
                 BorderBrush = new SolidColorBrush(Avalonia.Media.Color.FromArgb((byte)(Pal.Dark ? 70 : 45), Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B)),
                 BorderThickness = new Thickness(1),
@@ -256,7 +256,7 @@ public sealed class HomePage : UserControl
                 Child = Icons.Make(icon, 20, "#d99b4a"),
             };
             top.Children.Add(tile);
-            top.Children.Add(new TextBlock { Text = title, FontFamily = new FontFamily(Fonts.Heading), FontSize = 16, FontWeight = FontWeight.Bold, Foreground = new SolidColorBrush(Ink), VerticalAlignment = VerticalAlignment.Center });
+            top.Children.Add(new TextBlock { Text = title, FontFamily = new FontFamily(Fonts.Heading), FontSize = 15, FontWeight = FontWeight.SemiBold, Foreground = new SolidColorBrush(Ink), VerticalAlignment = VerticalAlignment.Center });
             sp.Children.Add(top);
             sp.Children.Add(new TextBlock { Text = desc, FontSize = 11.5, Foreground = new SolidColorBrush(Muted), TextWrapping = TextWrapping.Wrap });
             card.Child = sp;

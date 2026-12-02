@@ -1,0 +1,37 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches:
+      - redesign/modern-customizable-ui
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Build installer and portable package
+        shell: pwsh
+        run: ./build-installer.ps1 -Version 1.0.5 -Dotnet (Get-Command dotnet).Source
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: EmberKeeper-Windows-x64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14

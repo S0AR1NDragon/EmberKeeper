@@ -175,9 +175,9 @@ public partial class MainWindow : Window
         {
             var (icon, label, hint) = Nav[idx];
 
-            var iconTb = Icons.Make(icon, 20, "#b98f52");
-            var labelTb = new TextBlock { Text = label, FontSize = 13.5, FontWeight = FontWeight.Bold, Foreground = Pal.B("#b7a794"), Margin = new Thickness(2, 0, 0, 0) };
-            var hintTb = new TextBlock { Text = hint, FontSize = 10.5, Foreground = Pal.B("#83725f") };
+            var iconTb = Icons.Make(icon, 20, "#cf9245");
+            var labelTb = new TextBlock { Text = label, FontSize = 13, FontWeight = FontWeight.Medium, Foreground = Pal.B("#a6b1b7"), Margin = new Thickness(2, 0, 0, 0) };
+            var hintTb = new TextBlock { Text = hint, FontSize = 10.5, Foreground = Pal.B("#77858d") };
 
             var copy = new StackPanel { Spacing = 0 };
             copy.Children.Add(labelTb);
@@ -249,7 +249,7 @@ public partial class MainWindow : Window
                     Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
                 };
             }
-            border.PointerEntered += (_, _) => { if (!IsActive(idx)) border.Background = Pal.B("#1f1915"); };
+            border.PointerEntered += (_, _) => { if (!IsActive(idx)) border.Background = Pal.B("#202a30"); };
             border.PointerExited += (_, _) => { if (!IsActive(idx)) border.Background = Brushes.Transparent; };
             border.PointerPressed += (_, _) => ShowTab(idx);
 
@@ -300,12 +300,14 @@ public partial class MainWindow : Window
         {
             bool on = _navIdx[i] == idx;
             _navItems[i].Background = on
-                ? new SolidColorBrush(Color.FromArgb(38, Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B))
+                ? new SolidColorBrush(Color.FromArgb(28, Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B))
                 : Brushes.Transparent;
-            _navItems[i].BorderBrush = on ? Pal.B("#4a3728") : Brushes.Transparent;
-            _navLabels[i].Foreground = Pal.B(on ? "#f3e6d4" : "#b7a794");
-            _navHints[i].Foreground = Pal.B("#83725f");
-            Icons.Recolor(_navIcons[i], on ? "#f0c27b" : "#b98f52");
+            _navItems[i].BorderBrush = on
+                ? new SolidColorBrush(Color.FromArgb(62, Pal.C("#cf9245").R, Pal.C("#cf9245").G, Pal.C("#cf9245").B))
+                : Brushes.Transparent;
+            _navLabels[i].Foreground = Pal.B(on ? "#edf5f5" : "#a6b1b7");
+            _navHints[i].Foreground = Pal.B("#77858d");
+            Icons.Recolor(_navIcons[i], on ? "#cf9245" : "#83939a");
         }
 
         _sidebarVisible = idx == IxHome;

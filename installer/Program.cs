@@ -180,11 +180,19 @@ internal static class Program
     {
         // payload.zip содержит файлы приложения в корне
         using var zip = new ZipArchive(payload, ZipArchiveMode.Read);
+        var installRoot = Path.GetFullPath(dir);
+        if (!installRoot.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal))
+            installRoot += Path.DirectorySeparatorChar;
+
         foreach (var entry in zip.Entries)
         {
             if (string.IsNullOrEmpty(entry.Name) && entry.FullName.EndsWith("/")) continue;
 
-            var target = Path.Combine(dir, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+            var relativePath = entry.FullName.Replace('/', Path.DirectorySeparatorChar);
+            var target = Path.GetFullPath(Path.Combine(installRoot, relativePath));
+            if (!target.StartsWith(installRoot, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Архив содержит недопустимый путь: " + entry.FullName);
+
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
 
             if (string.IsNullOrEmpty(entry.Name)) continue; // каталог
