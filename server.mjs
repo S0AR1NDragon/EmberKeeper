@@ -15,7 +15,11 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = Number((process.argv.includes('--port') && process.argv[process.argv.indexOf('--port') + 1]) || process.env.PORT || 8080);
+const ARGV = process.argv.slice(2);
+const flag = (name) => ARGV.includes(name);
+const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
+const QUIET = flag('--quiet');          // без баннера: вывод читает приложение
+const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberForge Player» для телефонов
 const MAX_PLAYERS = 12;
 const BODY_CAP = 8 * 1024 * 1024;
 
@@ -280,6 +284,16 @@ setInterval(() => {
 
 server.listen(PORT, '0.0.0.0', () => {
   const ips = lanIPs();
+  if (QUIET) {
+    // машиночитаемая строка для настольного приложения: по ней оно узнаёт,
+    // что сервер поднялся, и какой адрес давать игрокам
+    console.log(JSON.stringify({
+      ready: true, port: PORT, invite: INVITE,
+      local: `http://localhost:${PORT}/`,
+      players: ips.map((ip) => `http://${ip.address}:${PORT}/player.html`),
+    }));
+    return;
+  }
   console.log('');
   console.log('  \x1b[1m\x1b[33m🔥 EmberForge · живой стол\x1b[0m');
   console.log('');
@@ -290,6 +304,10 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log('  \x1b[90mМастер: «Стол» → «LAN» → введите адрес и код.');
   console.log('  Игроки открывают /player.html и вводят код. Ctrl+C — остановить.\x1b[0m');
   console.log('');
+  if (OPEN_PLAYER) {
+    const target = ips.length ? `http://${ips[0].address}:${PORT}/player.html` : `http://localhost:${PORT}/player.html`;
+    console.log('  \x1b[1mЭкран игроков:\x1b[0m ' + target);
+  }
 });
 
 process.on('SIGINT', () => {

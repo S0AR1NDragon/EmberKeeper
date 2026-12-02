@@ -1,5 +1,9 @@
 name: pages
 
+# Собирает сайт EmberForge и публикует его на GitHub Pages.
+# Если Pages в репозитории не включён, деплой падает с понятной ошибкой —
+# сайт всё равно остаётся в артефакте сборки.
+
 on:
   push:
     branches: [main, master]
@@ -37,11 +41,16 @@ jobs:
       - name: Собрать site/
         run: |
           mkdir -p site
-          rsync -a --exclude 'node_modules' --exclude '.git' --exclude '.github' --exclude 'package.json' \
-            --exclude 'tests' --exclude 'scripts' --exclude 'README.md' ./ site/
+          rsync -a --exclude 'node_modules' --exclude '.git' --exclude '.github' \
+            --exclude 'package.json' --exclude 'package-lock.json' \
+            --exclude 'tests' --exclude 'scripts' --exclude 'README.md' \
+            --exclude 'server.mjs' --exclude 'site' ./ site/
           : > site/.nojekyll
-          # GitHub Pages: клиентские маршруты (#/...) работают и без 404, но пусть будет
+          # клиентские маршруты вида #/... работают и без этого,
+          # но 404.html не помешает при прямых ссылках
           cp site/index.html site/404.html
+          du -sh site
+          ls site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

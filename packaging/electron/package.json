@@ -1,0 +1,73 @@
+{
+  "name": "emberforge-desktop",
+  "productName": "EmberForge",
+  "version": "1.0.0",
+  "description": "EmberForge — компаньон мастера D&D 5e",
+  "author": "EmberForge",
+  "license": "MIT",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "app.emberforge.dm",
+    "productName": "EmberForge",
+    "copyright": "EmberForge",
+    "directories": {
+      "output": "../../dist/electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../../index.html", "to": "index.html" },
+      { "from": "../../player.html", "to": "player.html" },
+      { "from": "../../manifest.json", "to": "manifest.json" },
+      { "from": "../../sw.js", "to": "sw.js" },
+      { "from": "../../server.mjs", "to": "server.mjs" },
+      { "from": "../../css", "to": "css" },
+      { "from": "../../js", "to": "js" },
+      { "from": "../../assets", "to": "assets" },
+      { "from": "../../data", "to": "data" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "../../assets/img/logo.ico",
+      "artifactName": "EmberForge-${version}-Setup-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EmberForge",
+      "installerIcon": "../../assets/img/logo.ico",
+      "uninstallerIcon": "../../assets/img/logo.ico",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Game",
+      "icon": "../../assets/img",
+      "artifactName": "EmberForge-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.games",
+      "icon": "../../assets/img",
+      "artifactName": "EmberForge-${version}-${arch}.${ext}"
+    }
+  }
+}

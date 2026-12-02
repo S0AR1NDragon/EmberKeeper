@@ -1,0 +1,295 @@
+// ============================================================
+// EmberForge · установщик для Windows (x64)
+// Один exe: распаковывает встроенный payload.zip в папку пользователя,
+// создаёт ярлыки, регистрирует деинсталлятор в «Программы и компоненты».
+// Без внешних зависимостей: чистый .NET + Win32.
+// ============================================================
+
+using System.Diagnostics;
+using System.IO.Compression;
+using System.Reflection;
+using System.Runtime.InteropServices;
+
+namespace EmberForgeSetup;
+
+internal static class Program
+{
+    private const string AppName = "EmberForge";
+    private const string Version = "1.0.0";
+    private const string Publisher = "EmberForge";
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EmberForge";
+
+    // ---- Win32 ----
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateDirectoryExW(IntPtr hwnd, string path, IntPtr sa);
+
+    private const uint MB_OK = 0x0;
+    private const uint MB_OKCANCEL = 0x1;
+    private const uint MB_YESNO = 0x4;
+    private const uint MB_ICONERROR = 0x10;
+    private const uint MB_ICONINFORMATION = 0x40;
+    private const uint MB_YESNO_QUESTION = MB_YESNO | 0x20;
+
+    private static bool _silent;
+
+    private static int Main(string[] args)
+    {
+        try
+        {
+            _silent = Has(args, "/silent") || Has(args, "/S");
+            var dir = Value(args, "/dir=") ?? DefaultDir();
+
+            if (Has(args, "/uninstall"))
+            {
+                Uninstall(dir);
+                return 0;
+            }
+
+            Install(dir, Value(args, "/launch") != "never");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Log("ошибка: " + ex);
+            if (!_silent)
+                Say("Не удалось установить EmberForge:\n\n" + ex.Message, MB_OK | MB_ICONERROR);
+            return 1;
+        }
+    }
+
+    /* ---------------- установка ---------------- */
+
+    private static void Install(string dir, bool launch)
+    {
+        if (!_silent)
+        {
+            var answer = Say(
+                "EmberForge — компаньон мастера D&D 5e.\n\n" +
+                $"Установить в папку:\n{dir}\n\n" +
+                "Приложение займёт около 40 МБ. Данные кампаний хранятся " +
+                "в браузере и при обновлении не удаляются.",
+                MB_YESNO_QUESTION);
+            if (answer != 6) return; // IDYES
+        }
+
+        ShimCreateDir(dir);
+
+        var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
+            ?? throw new InvalidOperationException("в установщике нет payload.zip — сборка неполная");
+
+        Log($"распаковка в {dir}");
+        ZipFile.ExtractToDirectory(payload, dir, overwriteFiles: true);
+
+        var exe = Path.Combine(dir, "EmberForge.exe");
+        if (!File.Exists(exe))
+            throw new InvalidOperationException("после распаковки нет EmberForge.exe");
+
+        var startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+
+        TryLink(Path.Combine(desktop, "EmberForge.lnk"), exe, dir);
+        TryLink(Path.Combine(startMenu, "EmberForge.lnk"), exe, dir);
+        TryLink(Path.Combine(startMenu, "Удалить EmberForge.lnk"),
+            Path.Combine(dir, "EmberForgeSetup.exe"), dir, "/uninstall");
+
+        WriteRegistry(dir, exe);
+        InstallPlayer(dir, startMenu);
+
+        Log("установка завершена");
+        if (!_silent)
+        {
+            Say("EmberForge установлен.\n\n" +
+                "Запустится локальный сервер и откроется браузер: " +
+                "в нём живёт карта, инициатива и библиотека.\n\n" +
+                "Для игроков: «Стол» → «LAN» покажет адрес и код приглашения.",
+                MB_OK | MB_ICONINFORMATION);
+        }
+
+        if (launch)
+        {
+            try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true }); }
+            catch (Exception ex) { Log("не удалось запустить: " + ex.Message); }
+        }
+    }
+
+    /* ---------------- удаление ---------------- */
+
+    private static void Uninstall(string dir)
+    {
+        if (!_silent)
+        {
+            var answer = Say(
+                "Удалить EmberForge?\n\n" +
+                "Само приложение будет стёрто. Данные кампаний останутся в браузере — " +
+                "их можно удалить в настройках приложения.",
+                MB_YESNO_QUESTION);
+            if (answer != 6) return;
+        }
+
+        KillRunning();
+        SafeDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "EmberForge.lnk"));
+        var startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
+        SafeDelete(Path.Combine(startMenu, "EmberForge.lnk"));
+        SafeDelete(Path.Combine(startMenu, "Удалить EmberForge.lnk"));
+        SafeDelete(Path.Combine(startMenu, "EmberForge Player.lnk"));
+
+        try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); }
+        catch (Exception ex) { Log("реестр: " + ex.Message); }
+
+        // само приложение удаляем последним: exe установщика лежит в той же папке,
+        // поэтому копируем себя в temp и запускаем оттуда
+        try
+        {
+            var self = Environment.ProcessPath ?? throw new InvalidOperationException("нет пути к себе");
+            var tmp = Path.Combine(Path.GetTempPath(), "EmberForgeSetup-uninstall.exe");
+            File.Copy(self, tmp, true);
+            Process.Start(new ProcessStartInfo(tmp, $"/silent /nolaunch /dir=\"{dir}\"")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+            });
+            Environment.Exit(0);
+        }
+        catch (Exception ex)
+        {
+            Log("финальная зачистка: " + ex.Message);
+            TryDeleteDir(dir);
+        }
+
+        if (!_silent) Say("EmberForge удалён.", MB_OK | MB_ICONINFORMATION);
+    }
+
+    /* ---------------- ярлыки и реестр ---------------- */
+
+    private static void TryLink(string lnkPath, string target, string workDir, string arguments = "")
+    {
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("WScript.Shell")
+                ?? throw new InvalidOperationException("нет WScript.Shell");
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            dynamic link = shell.CreateShortcut(lnkPath);
+            link.TargetPath = target;
+            link.WorkingDirectory = workDir;
+            link.Arguments = arguments;
+            link.Description = AppName;
+            link.Save();
+        }
+        catch (Exception ex)
+        {
+            Log($"ярлык {lnkPath}: {ex.Message}");
+        }
+    }
+
+    private static void WriteRegistry(string dir, string exe)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(UninstallKey);
+            key.SetValue("DisplayName", AppName);
+            key.SetValue("DisplayVersion", Version);
+            key.SetValue("Publisher", Publisher);
+            key.SetValue("InstallLocation", dir);
+            key.SetValue("DisplayIcon", exe);
+            key.SetValue("UninstallString", $"\"{Path.Combine(dir, "EmberForgeSetup.exe")}\" /uninstall");
+            key.SetValue("QuietUninstallString", $"\"{Path.Combine(dir, "EmberForgeSetup.exe")}\" /silent /uninstall");
+            key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
+            var size = DirSize(dir) / 1024;
+            key.SetValue("EstimatedSize", (int)size, Microsoft.Win32.RegistryValueKind.DWord);
+        }
+        catch (Exception ex)
+        {
+            Log("реестр: " + ex.Message);
+        }
+    }
+
+    /* ---------------- player-ярлык для телефонов ---------------- */
+
+    private static void InstallPlayer(string dir, string startMenu)
+    {
+        try
+        {
+            // LAN-раздача для игроков: server.mjs уже внутри payload
+            var server = Path.Combine(dir, "server.mjs");
+            if (!File.Exists(server)) return;
+            var lnk = Path.Combine(startMenu, "EmberForge Player.lnk");
+            TryLink(lnk, "cmd.exe", dir, "/c node server.mjs --open-player");
+        }
+        catch (Exception ex) { Log("player: " + ex.Message); }
+    }
+
+    /* ---------------- утилиты ---------------- */
+
+    private static string DefaultDir() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "EmberForge");
+
+    private static void ShimCreateDir(string dir)
+    {
+        try { SHCreateDirectoryExW(IntPtr.Zero, dir, IntPtr.Zero); }
+        catch { Directory.CreateDirectory(dir); }
+        Directory.CreateDirectory(dir);
+    }
+
+    private static bool Has(string[] args, string flag) =>
+        args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
+
+    private static string? Value(string[] args, string prefix) =>
+        args.FirstOrDefault(a => a.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))?[prefix.Length..];
+
+    private static int Say(string text, uint type) => MessageBoxW(IntPtr.Zero, text, AppName, type);
+
+    private static void SafeDelete(string path)
+    {
+        try { if (File.Exists(path)) File.Delete(path); } catch (Exception ex) { Log($"удаление {path}: {ex.Message}"); }
+    }
+
+    private static void TryDeleteDir(string dir)
+    {
+        try { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
+        catch (Exception ex) { Log("папка: " + ex.Message); }
+    }
+
+    private static void KillRunning()
+    {
+        foreach (var name in new[] { "EmberForge", "node" })
+        {
+            try
+            {
+                foreach (var p in Process.GetProcessesByName(name))
+                {
+                    try
+                    {
+                        if (p.MainModule?.FileName?.Contains("EmberForge", StringComparison.OrdinalIgnoreCase) == true)
+                            p.Kill(true);
+                    }
+                    catch { /* нет прав на модуль — пропускаем */ }
+                }
+            }
+            catch { }
+        }
+    }
+
+    private static long DirSize(string dir)
+    {
+        try
+        {
+            return Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)
+                .Sum(f => new FileInfo(f).Length);
+        }
+        catch { return 0; }
+    }
+
+    private static void Log(string message)
+    {
+        try
+        {
+            var path = Path.Combine(Path.GetTempPath(), "EmberForgeSetup.log");
+            File.AppendAllText(path, $"{DateTime.Now:u}  {message}{Environment.NewLine}");
+        }
+        catch { }
+    }
+}
