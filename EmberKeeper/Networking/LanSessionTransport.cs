@@ -480,13 +480,14 @@ public sealed class LanSessionHost : IAsyncDisposable
                 }
 
                 string? resumeToken = null;
-                if (!string.IsNullOrWhiteSpace(hello.PlayerId))
+                if (hello.PlayerId != null || hello.ResumeToken != null)
                 {
                     var resumeError = "";
                     lock (_resumeSync)
                     {
                         PurgeExpiredResumeEntriesLocked();
-                        if (hello.PlayerId.Length != 32 || hello.PlayerId.Any(c => !Uri.IsHexDigit(c)) ||
+                        if (string.IsNullOrWhiteSpace(hello.PlayerId) ||
+                            hello.PlayerId.Length != 32 || hello.PlayerId.Any(c => !Uri.IsHexDigit(c)) ||
                             !_resumeCredentials.TryGetValue(hello.PlayerId, out var credential))
                         {
                             resumeError = "Срок повторного подключения истёк или хост был перезапущен. Подключись ещё раз как новый участник.";
