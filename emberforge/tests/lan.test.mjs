@@ -33,6 +33,19 @@ try {
   const traversal = await fetch(`http://127.0.0.1:${PORT}/%2e%2e%2f%2e%2e%2fetc%2fpasswd`);
   ok('обход каталога закрыт', traversal.status === 403 || traversal.status === 404);
 
+  // сжатие: библиотека должна ужаться в разы
+  const plain = await fetch(`http://127.0.0.1:${PORT}/css/app.css`, { headers: { 'accept-encoding': 'identity' } });
+  const plainLen = Number(plain.headers.get('content-length') || 0);
+  const gz = await fetch(`http://127.0.0.1:${PORT}/css/app.css`, { headers: { 'accept-encoding': 'gzip' } });
+  const gzLen = Number(gz.headers.get('content-length') || 0);
+  ok('gzip включён для css', gz.headers.get('content-encoding') === 'gzip');
+  ok('css сжимается заметно', plainLen > 0 && gzLen > 0 && gzLen < plainLen * 0.6);
+  const br = await fetch(`http://127.0.0.1:${PORT}/js/main.js`, { headers: { 'accept-encoding': 'br' } });
+  ok('brotli включён для js', br.headers.get('content-encoding') === 'br');
+  const etag = plain.headers.get('etag');
+  const revalidated = await fetch(`http://127.0.0.1:${PORT}/css/app.css`, { headers: { 'if-none-match': etag } });
+  ok('повторный запрос отдаёт 304', revalidated.status === 304);
+
   // --- WebSocket-клиент ---
   function client(code, role) {
     const sock = net.connect(PORT, '127.0.0.1');

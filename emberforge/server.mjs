@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -69,12 +70,53 @@ const server = http.createServer((req, res) => {
   sendFile(res, target);
 });
 
+// библиотека — 19 МБ JSON; gzip сжимает её до ~3.7 МБ, brotli до ~2.2 МБ
+const COMPRESSIBLE = new Set(['.json', '.js', '.mjs', '.css', '.html', '.svg', '.webmanifest']);
+const compressionCache = new Map(); // file → { etag, gzip, br }
+
+function compressedBody(file, stat) {
+  const key = file;
+  const hit = compressionCache.get(key);
+  if (hit && hit.etag === `${stat.size}-${stat.mtimeMs}`) return hit;
+  const raw = fs.readFileSync(file);
+  const entry = {
+    etag: `${stat.size}-${stat.mtimeMs}`,
+    gzip: zlib.gzipSync(raw, { level: 6 }),
+    br: zlib.brotliCompressSync(raw, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }),
+  };
+  compressionCache.set(key, entry);
+  // держим кэш маленьким: библиотека + пара файлов
+  if (compressionCache.size > 6) compressionCache.delete(compressionCache.keys().next().value);
+  return entry;
+}
+
 function sendFile(res, file) {
   const ext = path.extname(file).toLowerCase();
   const type = MIME[ext] || 'application/octet-stream';
   const stat = fs.statSync(file);
   const etag = `W/"${stat.size}-${stat.mtimeMs}"`;
   if (res.req?.headers['if-none-match'] === etag) { res.writeHead(304); res.end(); return; }
+
+  const accept = String(res.req?.headers['accept-encoding'] || '');
+  const wants = COMPRESSIBLE.has(ext) && stat.size > 4096 && !String(res.req?.headers['range'] || '');
+
+  if (wants && (accept.includes('br') || accept.includes('gzip'))) {
+    const body = compressedBody(file, stat);
+    const useBr = accept.includes('br');
+    const buf = useBr ? body.br : body.gzip;
+    res.writeHead(200, {
+      'content-type': type,
+      'content-length': buf.length,
+      'content-encoding': useBr ? 'br' : 'gzip',
+      vary: 'Accept-Encoding',
+      etag,
+      'cache-control': ext === '.json' ? 'no-cache' : 'public, max-age=300',
+      'access-control-allow-origin': '*',
+    });
+    res.end(buf);
+    return;
+  }
+
   res.writeHead(200, {
     'content-type': type,
     'content-length': stat.size,
