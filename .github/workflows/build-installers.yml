@@ -93,6 +93,11 @@ jobs:
             Copy-Item $item dist/win-stage/ -Recurse -Force
           }
           Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force
+          # вложенный node.exe: установленное приложение не зависит от Node в системе
+          $node = (Get-Command node).Source
+          Copy-Item $node dist/win-stage/node.exe -Force
+          Write-Host "node.exe: $node"
+          & dist/win-stage/node.exe --version
           Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
           Get-Item packaging/windows/payload.zip | Select-Object Name, Length
           dotnet publish packaging/windows/EmberForgeSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
@@ -224,7 +229,8 @@ jobs:
   # ---------------------------------------------------------------- релиз
   release:
     name: Прикрепить к релизу
-    if: startsWith(github.ref, 'refs/tags/v')
+    # релиз собираем при теге v*, а также вручную
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [windows-setup, android-apk, electron]
     runs-on: ubuntu-latest
     steps:
@@ -233,14 +239,32 @@ jobs:
           path: artifacts
 
       - name: Показать файлы
-        run: find artifacts -type f | head -20
+        run: find artifacts -type f -printf '%p  %s байт\n' | head -20
 
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', env.APP_VERSION) }}
+          name: EmberForge ${{ env.APP_VERSION }}
+          draft: true
+          body: |
+            ## EmberForge ${{ env.APP_VERSION }} — установщики
+
+            | Файл | Что это |
+            |---|---|
+            | `EmberForge-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
+            | `EmberForge-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
+            | `EmberForge-*-debug.apk` | Android: установить APK (разрешить установку из этого источника). |
+            | `EmberForge-*-Setup-*.exe` (Electron) | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
+
+            **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
+            Нажмите «Подробнее» → «Выполнить всё равно».
+
+            **Android:** после установки приложение работает офлайн; LAN-стол доступен,
+            пока запущен сервер на компьютере мастера.
           files: |
             artifacts/EmberForge-Setup-x64/*.exe
             artifacts/EmberForge-portable/*.zip
             artifacts/EmberForge-Android-APK/*.apk
             artifacts/EmberForge-Electron/*.exe
-          generate_release_notes: true
+          generate_release_notes: false
           fail_on_unmatched_files: false

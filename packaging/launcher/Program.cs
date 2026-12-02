@@ -30,9 +30,10 @@ internal static class Program
         if (!HasNode())
         {
             ShowFatal(
-                "Не найден Node.js.\n\n" +
-                "EmberForge показывает карту через локальный мини-сервер, ему нужен Node.js 18+.\n" +
-                "Скачайте LTS с https://nodejs.org и запустите EmberForge снова.\n\n" +
+                "Не найден Node.js — ни рядом с приложением, ни в системе.\n\n" +
+                "Установщик EmberForge кладёт node.exe рядом с EmberForge.exe. " +
+                "Если файл пропал (например, удалён антивирусом), переустановите приложение " +
+                "или скачайте Node.js LTS с https://nodejs.org.\n\n" +
                 "Можно и без установки: открыть index.html в Chrome или Edge — " +
                 "почти всё работает и так, кроме LAN-стола.");
             return;
@@ -146,7 +147,7 @@ internal static class Program
         _port = FreePort(8080);
         url = $"http://localhost:{_port}/";
 
-        var psi = new ProcessStartInfo("node")
+        var psi = new ProcessStartInfo(NodeExe())
         {
             WorkingDirectory = baseDir,
             UseShellExecute = false,
@@ -262,11 +263,22 @@ internal static class Program
         return preferred;
     }
 
+    /// <summary>node.exe рядом с приложением (кладёт установщик), иначе из PATH.</summary>
+    private static string NodeExe()
+    {
+        var bundled = Path.Combine(AppContext.BaseDirectory, "node.exe");
+        if (File.Exists(bundled)) return bundled;
+        // установщик распаковывает приложение в ту же папку, что и лаунчер,
+        // поэтому проверяем и подпапку на случай ручной раскладки
+        var nested = Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe");
+        return File.Exists(nested) ? nested : "node";
+    }
+
     private static bool HasNode()
     {
         try
         {
-            var psi = new ProcessStartInfo("node", "--version")
+            var psi = new ProcessStartInfo(NodeExe(), "--version")
             {
                 UseShellExecute = false,
                 CreateNoWindow = true,
