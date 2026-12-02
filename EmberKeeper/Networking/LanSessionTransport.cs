@@ -23,6 +23,7 @@ public sealed class LanWireMessage
 {
     public string Type { get; set; } = "";
     public string? JoinCode { get; set; }
+    public string? ResumeToken { get; set; }
     public string? SessionId { get; set; }
     public string? PlayerId { get; set; }
     public string? DisplayName { get; set; }
@@ -71,8 +72,13 @@ public sealed class LanSessionHost : IAsyncDisposable
     public const int MaxChatLength = 2000;
     public const int MaxPlayers = 12;
     private const int MaxPendingConnections = 24;
+    private const int ResumeWindowMinutes = 5;
+    private const int PeerIdleTimeoutSeconds = 75;
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
+    private readonly ConcurrentDictionary<string, ResumeCredential> _resumeCredentials = new();
+    private readonly HashSet<string> _resumeConnecting = new(StringComparer.Ordinal);
+    private readonly object _resumeSync = new();
     private readonly ConcurrentDictionary<string, string> _characterAssignments = new();
     private readonly ConcurrentDictionary<string, PlayerVisibleCharacter> _playerCharacterSnapshots = new();
     private readonly ConcurrentDictionary<string, string> _mapBackgroundSent = new();
@@ -89,6 +95,8 @@ public sealed class LanSessionHost : IAsyncDisposable
     private PlayerSessionSnapshot? _snapshot;
     private volatile CharacterEditMode _editMode = CharacterEditMode.FullAccess;
     private string _pairingCode = "";
+
+    private sealed record ResumeCredential(byte[] TokenHash, DateTimeOffset ExpiresAt);
 
     public LanSessionHost(string sessionName)
     {
@@ -225,6 +233,8 @@ public sealed class LanSessionHost : IAsyncDisposable
         _characterAssignments.Clear();
         _playerCharacterSnapshots.Clear();
         _mapBackgroundSent.Clear();
+        _resumeCredentials.Clear();
+        lock (_resumeSync) _resumeConnecting.Clear();
 
         if (_acceptTask != null)
         {
@@ -439,6 +449,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         Peer? peer = null;
         bool slotReserved = false;
         bool registered = false;
+        bool resumeClaimed = false;
         try
         {
             using (client)
@@ -466,6 +477,45 @@ public sealed class LanSessionHost : IAsyncDisposable
                     return;
                 }
 
+                string? resumeToken = null;
+                if (!string.IsNullOrWhiteSpace(hello.PlayerId))
+                {
+                    lock (_resumeSync)
+                    {
+                        PurgeExpiredResumeEntriesLocked();
+                        if (_resumeCredentials.TryGetValue(hello.PlayerId, out var credential))
+                        {
+                            if (!IsValidResumeToken(hello.ResumeToken, credential.TokenHash))
+                            {
+                                // Do not silently downgrade an invalid credential to a new player.
+                                resumeToken = "";
+                            }
+                            else if (_peers.ContainsKey(hello.PlayerId) || !_resumeConnecting.Add(hello.PlayerId))
+                            {
+                                resumeToken = "";
+                            }
+                            else
+                            {
+                                playerId = hello.PlayerId;
+                                resumeToken = hello.ResumeToken!.Trim().ToUpperInvariant();
+                                resumeClaimed = true;
+                            }
+                        }
+                    }
+
+                    if (resumeToken == "")
+                    {
+                        await TrySendErrorAsync(stream,
+                            "Не удалось восстановить подключение: ключ недействителен или этот игрок уже подключён.",
+                            linked.Token).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else
+                {
+                    lock (_resumeSync) PurgeExpiredResumeEntriesLocked();
+                }
+
                 if (!_playerSlots.Wait(0))
                 {
                     await TrySendErrorAsync(stream, "В сессии уже максимальное число игроков (12).", linked.Token).ConfigureAwait(false);
@@ -474,11 +524,21 @@ public sealed class LanSessionHost : IAsyncDisposable
                 slotReserved = true;
 
                 var displayName = CleanDisplayName(hello.DisplayName);
-                playerId = Guid.NewGuid().ToString("N");
+                if (playerId == null)
+                {
+                    playerId = Guid.NewGuid().ToString("N");
+                    resumeToken = CreateResumeToken();
+                }
                 peer = new Peer(playerId, displayName, client, stream);
                 if (!_peers.TryAdd(playerId, peer))
                     return;
                 registered = true;
+                lock (_resumeSync)
+                {
+                    _resumeConnecting.Remove(playerId);
+                    _resumeCredentials[playerId] = new ResumeCredential(
+                        HashResumeToken(resumeToken!), DateTimeOffset.MaxValue);
+                }
                 linked.CancelAfter(Timeout.InfiniteTimeSpan);
 
                 PlayerSessionSnapshot? currentSnapshot;
@@ -495,6 +555,7 @@ public sealed class LanSessionHost : IAsyncDisposable
                     Snapshot = currentSnapshot,
                     Character = _playerCharacterSnapshots.TryGetValue(playerId, out var assignedCharacter)
                         ? assignedCharacter : null,
+                    ResumeToken = resumeToken,
                     Players = GetPlayers()
                 }, linked.Token).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(currentSnapshot?.Map?.BackgroundImageId) &&
@@ -505,6 +566,7 @@ public sealed class LanSessionHost : IAsyncDisposable
 
                 while (!linked.IsCancellationRequested && client.Connected)
                 {
+                    linked.CancelAfter(TimeSpan.FromSeconds(PeerIdleTimeoutSeconds));
                     var message = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                     if (message == null) break;
                     await HandleClientMessageAsync(peer, message, linked.Token).ConfigureAwait(false);
@@ -534,16 +596,29 @@ public sealed class LanSessionHost : IAsyncDisposable
             if (registered && playerId != null)
             {
                 _peers.TryRemove(playerId, out _);
-                _characterAssignments.TryRemove(playerId, out _);
-                _playerCharacterSnapshots.TryRemove(playerId, out _);
+                lock (_resumeSync)
+                {
+                    _resumeConnecting.Remove(playerId);
+                    if (_resumeCredentials.TryGetValue(playerId, out var credential))
+                        _resumeCredentials[playerId] = credential with
+                        {
+                            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(ResumeWindowMinutes)
+                        };
+                }
+                // Keep the character assignment and its last private snapshot for a short reconnect window.
                 _mapBackgroundSent.TryRemove(playerId, out _);
                 peer?.Dispose();
                 _playerSlots.Release();
                 NotifyPlayersChanged();
             }
-            else if (slotReserved)
+            else
             {
-                _playerSlots.Release();
+                if (resumeClaimed && playerId != null)
+                {
+                    lock (_resumeSync) _resumeConnecting.Remove(playerId);
+                }
+                if (slotReserved)
+                    _playerSlots.Release();
             }
             _connectionGate.Release();
         }
@@ -676,6 +751,40 @@ public sealed class LanSessionHost : IAsyncDisposable
                 await peer.SendAsync(new LanWireMessage { Type = "error", Error = "Неизвестный тип сообщения." }, cancellationToken).ConfigureAwait(false);
                 break;
         }
+    }
+
+    private void PurgeExpiredResumeEntriesLocked()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var pair in _resumeCredentials)
+        {
+            if (pair.Value.ExpiresAt > now || _peers.ContainsKey(pair.Key) || _resumeConnecting.Contains(pair.Key))
+                continue;
+
+            if (_resumeCredentials.TryRemove(pair.Key, out _))
+            {
+                _characterAssignments.TryRemove(pair.Key, out _);
+                _playerCharacterSnapshots.TryRemove(pair.Key, out _);
+                _mapBackgroundSent.TryRemove(pair.Key, out _);
+            }
+        }
+    }
+
+    private static string CreateResumeToken()
+        => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    private static byte[] HashResumeToken(string token)
+        => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    private static bool IsValidResumeToken(string? provided, byte[] expectedHash)
+    {
+        if (string.IsNullOrWhiteSpace(provided))
+            return false;
+        var token = provided.Trim().ToUpperInvariant();
+        if (token.Length != 64 || token.Any(c => !Uri.IsHexDigit(c)))
+            return false;
+        var actualHash = HashResumeToken(token);
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
     }
 
     private bool IsValidPairingCode(string? provided)
