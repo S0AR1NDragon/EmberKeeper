@@ -482,34 +482,34 @@ public sealed class LanSessionHost : IAsyncDisposable
                 string? resumeToken = null;
                 if (!string.IsNullOrWhiteSpace(hello.PlayerId))
                 {
+                    var resumeError = "";
                     lock (_resumeSync)
                     {
                         PurgeExpiredResumeEntriesLocked();
-                        if (_resumeCredentials.TryGetValue(hello.PlayerId, out var credential))
+                        if (hello.PlayerId.Length != 32 || hello.PlayerId.Any(c => !Uri.IsHexDigit(c)) ||
+                            !_resumeCredentials.TryGetValue(hello.PlayerId, out var credential))
                         {
-                            if (!IsValidResumeToken(hello.ResumeToken, credential.TokenHash))
-                            {
-                                // Do not silently downgrade an invalid credential to a new player.
-                                resumeToken = "";
-                            }
-                            else if (_peers.ContainsKey(hello.PlayerId) || !_resumeConnecting.Add(hello.PlayerId))
-                            {
-                                resumeToken = "";
-                            }
-                            else
-                            {
-                                playerId = hello.PlayerId;
-                                resumeToken = hello.ResumeToken!.Trim().ToUpperInvariant();
-                                resumeClaimed = true;
-                            }
+                            resumeError = "Срок повторного подключения истёк или хост был перезапущен. Подключись ещё раз как новый участник.";
+                        }
+                        else if (!IsValidResumeToken(hello.ResumeToken, credential.TokenHash))
+                        {
+                            resumeError = "Ключ повторного подключения недействителен.";
+                        }
+                        else if (_peers.ContainsKey(hello.PlayerId) || !_resumeConnecting.Add(hello.PlayerId))
+                        {
+                            resumeError = "Этот участник уже подключён. Закрой предыдущее подключение и повтори попытку.";
+                        }
+                        else
+                        {
+                            playerId = hello.PlayerId;
+                            resumeToken = hello.ResumeToken!.Trim().ToUpperInvariant();
+                            resumeClaimed = true;
                         }
                     }
 
-                    if (resumeToken == "")
+                    if (resumeError.Length > 0)
                     {
-                        await TrySendErrorAsync(stream,
-                            "Не удалось восстановить подключение: ключ недействителен или этот игрок уже подключён.",
-                            linked.Token).ConfigureAwait(false);
+                        await TrySendErrorAsync(stream, resumeError, linked.Token).ConfigureAwait(false);
                         return;
                     }
                 }
