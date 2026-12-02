@@ -37,10 +37,10 @@ jobs:
         run: dotnet workload install android
 
       - name: Restore Android Player
-        run: dotnet restore EmberKeeper.Player/EmberKeeper.Player.csproj -p:TargetFramework=net8.0-android
+        run: dotnet restore EmberKeeper.Player/EmberKeeper.Player.csproj -p:TargetFramework=net8.0-android34.0
 
       - name: Publish test APK
-        run: dotnet publish EmberKeeper.Player/EmberKeeper.Player.csproj --configuration Debug --framework net8.0-android -p:AndroidPackageFormat=apk --output artifacts/android
+        run: dotnet publish EmberKeeper.Player/EmberKeeper.Player.csproj --configuration Debug --framework net8.0-android34.0 -p:AndroidPackageFormat=apk --output artifacts/android
 
       - name: List generated APK
         run: find artifacts/android -maxdepth 2 -type f -name '*.apk' -print
