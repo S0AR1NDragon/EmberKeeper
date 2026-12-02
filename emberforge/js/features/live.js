@@ -18,7 +18,7 @@ export function saveLanSettings(s) {
 
 export function openLanDialog() {
   const s = lanSettings();
-  const hostI = input(s.host || 'localhost:36741', { placeholder: 'localhost:36741' });
+  const hostI = input(s.host || 'localhost:8080', { placeholder: 'localhost:8080' });
   const codeI = input(s.code || '', { placeholder: 'код приглашения (из консоли сервера)' });
   const roleSeg = el('div', { class: 'seg' },
     el('button', { class: 'on' }, 'Мастер'),
@@ -40,13 +40,25 @@ export function openLanDialog() {
       status.innerHTML = `<b style="color:var(--sage)">Подключено</b> к ${host}. Трансляция на игроков идёт.`;
       toastOk('LAN-сессия запущена');
       live.ws = ws;
-      if (live.bc) live.bc.postMessage({ type: 'hello' });
+      ws.send(JSON.stringify({ type: 'hello', name: 'Мастер' }));
+      // догоняем опоздавших и тех, кто переподключился
+      if (live.last) ws.send(JSON.stringify({ type: 'stage', payload: live.last }));
     });
     ws.addEventListener('message', (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'players') { status.innerHTML = `<b>${msg.count ?? '?'}</b> игроков подключено · код ${codeI.value}`; }
-        else if (msg.type === 'state') live.emit(msg);
+        if (msg.type === 'players') {
+          live.players = msg.count;
+          live.invite = msg.invite || live.invite;
+          status.innerHTML = `<b>${msg.count ?? 0}</b> игроков подключено · код <b>${live.invite || codeI.value || '—'}</b>`;
+        } else if (msg.type === 'stage') {
+          // сервер пересылает состояние игроков мастеру (чат и т.п.) — показываем в тосте
+          if (msg.payload?.chat) toast(`${msg.payload.from}: ${msg.payload.text}`);
+        } else if (msg.type === 'state') {
+          live.emit(msg);
+        } else if (msg.type === 'chat') {
+          toast(`${msg.from}: ${msg.text}`);
+        }
       } catch {}
     });
     ws.addEventListener('close', () => {
@@ -60,10 +72,22 @@ export function openLanDialog() {
     title: 'LAN-сессия', sub: 'игроки подключаются со своих устройств', size: 'md',
     body: el('div', { class: 'stack-2' },
       el('div', { class: 'kicker' }, '1. Запустите сервер'),
-      el('div', { class: 'codeblock' }, 'node server.mjs\n# затем откройте адрес из консоли: http://192.168.x.x:8080'),
+      el('div', { class: 'codeblock' }, 'node server.mjs\n# адрес и код приглашения печатаются в консоли:\n# По сети:  http://192.168.x.x:8080/player.html\n# Код:      4F5836'),
       el('div', { class: 'kicker', style: { marginTop: '8px' } }, '2. Подключите «Стол» к серверу'),
       el('div', { class: 'grid cols-2' }, field('Адрес сервера', hostI), field('Код приглашения', codeI)),
-      el('div', { class: 'row tight' }, btn('Подключиться', { icon: 'wifi', cls: 'primary', size: 'sm', onClick: connect }), btn('Скопировать адрес', { icon: 'copy', size: 'sm', onClick: () => copy(`http://${hostI.value}/player.html`) })),
+      el('div', { class: 'row tight' },
+        btn('Подключиться', { icon: 'wifi', cls: 'primary', size: 'sm', onClick: connect }),
+        btn('Код с сервера', { icon: 'key', size: 'sm', onClick: async () => {
+          const host = hostI.value.replace(/^wss?:\/\//, '').replace(/\/$/, '');
+          try {
+            const info = await fetch(`${location.protocol === 'https:' ? 'https' : 'http'}://${host}/api/info`).then(r => r.json());
+            codeI.value = info.invite || '';
+            status.innerHTML = `<b>Код:</b> ${info.invite} · игроков ${info.players}/${info.max}`;
+            toastOk('Код приглашения получен');
+          } catch { toastWarn('Сервер не ответил — проверьте адрес'); }
+        } }),
+        btn('Скопировать адрес', { icon: 'copy', size: 'sm', onClick: () => copy(`http://${hostI.value}/player.html`) }),
+      ),
       status,
       el('div', { class: 'divider' }),
       el('div', { class: 'kicker' }, '3. Раздайте игрокам'),

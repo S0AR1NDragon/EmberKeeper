@@ -17,7 +17,9 @@ export function liveBus() {
     window.__emberLive = {
       bc: 'BroadcastChannel' in window ? new BroadcastChannel('emberforge.live') : null,
       ws: null, code: '', host: false,
+      last: null,
       send(msg) {
+        if (msg?.type === 'stage') this.last = msg.payload;
         if (this.bc) this.bc.postMessage(msg);
         if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg));
         localStorage.setItem(STAGE_KEY, JSON.stringify({ ...msg, ts: Date.now() }));

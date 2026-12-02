@@ -12,7 +12,7 @@
     "start": "node server.mjs",
     "serve": "node server.mjs",
     "check": "node scripts/audit.mjs && node scripts/scopecheck.mjs",
-    "test": "node tests/core.test.mjs && node tests/interaction.test.mjs",
+    "test": "node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "icons": "python3 scripts/make-icons.py",
     "library": "node scripts/build-library.mjs",

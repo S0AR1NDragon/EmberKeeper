@@ -36,11 +36,12 @@ jobs:
         working-directory: ${{ steps.app.outputs.dir }}
         run: node scripts/scopecheck.mjs
 
-      - name: Тесты логики и взаимодействий
+      - name: Тесты логики, взаимодействий и LAN
         working-directory: ${{ steps.app.outputs.dir }}
         run: |
           node tests/core.test.mjs
           node tests/interaction.test.mjs
+          node tests/lan.test.mjs
 
       - name: Смоук всех разделов
         working-directory: ${{ steps.app.outputs.dir }}

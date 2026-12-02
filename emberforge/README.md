@@ -72,8 +72,8 @@ node server.mjs            # http://<ip>:8080, код приглашения п�
 
 ```bash
 npm run check      # согласованность импортов/экспортов + неразрешённые имена
-npm test           # тесты логики: кости, XP, библиотека, энкаунтеры, инварианты файлов
-npm run smoke      # прогон всех 15 разделов в jsdom: boot → рендер → действия
+npm test           # 63 проверки: логика, бой и карта, живой стол по WebSocket
+npm run smoke      # прогон всех 15 разделов в jsdom: boot → рендер → действия (28 проверок)
 npm run verify     # всё вышеперечисленное сразу
 npm run icons      # перегенерировать PNG-иконки из геометрии логотипа
 npm run library    # пересобрать data/library.json из выгрузки dnd.su
@@ -91,7 +91,7 @@ js/features/demo.js   демо-кампания
 server.mjs            LAN-сервер: статика + WebSocket, без зависимостей
 sw.js                 service worker: оболочка, медиа и библиотека в отдельных кэшах
 scripts/              проверки, сборка библиотеки, генератор иконок
-tests/                тесты логики
+tests/                core (логика) · interaction (бой, карта) · lan (WebSocket)
 ```
 
 ### Хранилище
