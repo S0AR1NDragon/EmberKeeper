@@ -987,20 +987,36 @@ public sealed class LanSessionClient : IAsyncDisposable
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             timeout.CancelAfter(TimeSpan.FromSeconds(10));
             await client.ConnectAsync(host.Trim(), port, timeout.Token).ConfigureAwait(false);
+            var certificatePinRejected = false;
             tlsStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
                 (_, certificate, _, _) =>
                 {
-                    if (certificate == null) return false;
+                    if (certificate == null)
+                    {
+                        certificatePinRejected = true;
+                        return false;
+                    }
                     var actualFingerprint = SHA256.HashData(certificate.GetRawCertData());
-                    return CryptographicOperations.FixedTimeEquals(actualFingerprint, expectedFingerprint);
+                    var matches = CryptographicOperations.FixedTimeEquals(actualFingerprint, expectedFingerprint);
+                    certificatePinRejected = !matches;
+                    return matches;
                 });
 
-            await tlsStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+            try
             {
-                TargetHost = host.Trim(),
-                EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-                CertificateRevocationCheckMode = X509RevocationMode.NoCheck
-            }, timeout.Token).ConfigureAwait(false);
+                await tlsStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = host.Trim(),
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                }, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (certificatePinRejected &&
+                (ex is AuthenticationException || ex is IOException))
+            {
+                throw new AuthenticationException(
+                    "Отпечаток сертификата мастера не совпадает. Сверь SHA-256 отпечаток с мастером.", ex);
+            }
 
             // Код приглашения передаётся только после успешной проверки TLS-сертификата.
             await LanProtocol.WriteAsync(tlsStream, new LanWireMessage
