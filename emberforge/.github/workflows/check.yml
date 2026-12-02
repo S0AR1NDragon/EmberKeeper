@@ -1,0 +1,55 @@
+name: check
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Найти каталог приложения
+        id: app
+        run: |
+          if [ -f emberforge/index.html ]; then echo "dir=emberforge" >> "$GITHUB_OUTPUT";
+          else echo "dir=." >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Проверка импортов и имён
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: |
+          node scripts/audit.mjs
+          node scripts/scopecheck.mjs
+
+      - name: Тесты логики
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: node tests/core.test.mjs
+
+      - name: Смоук всех разделов
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: |
+          mkdir -p /tmp/lint
+          npm install --prefix /tmp/lint --no-save jsdom fake-indexeddb acorn acorn-walk --silent
+          node scripts/smoke.mjs
+
+      - name: Валидация PWA-манифеста
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: |
+          node -e "const m=JSON.parse(require('fs').readFileSync('manifest.json','utf8')); if(!m.icons||m.icons.length<3) { console.error('мало иконок'); process.exit(1); } console.log('manifest ok:', m.short_name, m.icons.length, 'иконок')"
+
+      - name: Оболочка service worker'а существует
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: node -e "
+          const fs=require('fs'); const sw=fs.readFileSync('sw.js','utf8');
+          const list=[...sw.matchAll(/'(\\.\\/[^']+)'/g)].map(m=>m[1]).filter(p=>p!=='./');
+          const missing=[...new Set(list)].filter(p=>!fs.existsSync(p.slice(2)));
+          if(missing.length){console.error('нет файлов:',missing.join(', '));process.exit(1);}
+          console.log('shell ok:', new Set(list).size, 'файлов');
+        "

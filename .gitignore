@@ -11,6 +11,7 @@
 !/tools/
 !/packaging/
 !/make-license.cmd
+!/emberforge/
 
 /tools/license-tool/
 /licenses/

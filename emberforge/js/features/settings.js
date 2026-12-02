@@ -1,0 +1,332 @@
+// ============================================================
+// EmberForge · настройки: темы, шрифты, раскладка, кампании,
+// экспорт/импорт, сервисные действия
+// ============================================================
+
+import { el, icon, download, chooseFile, todayISO } from '../core/util.js';
+import { btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog, promptDialog, field, input, select, badge, segmented, emptyState } from '../core/ui.js';
+import { App, bus, deleteCampaign, createCampaign, renameCampaign, loadRegistry } from '../core/store.js';
+import { db, settings as SettingsStore } from '../core/db.js';
+
+// настройки — это SettingsStore из db.js
+const getSettings = () => SettingsStore.load();
+const saveSettings = (patch) => SettingsStore.patch(patch);
+const applySettings = (s) => {
+  const root = document.documentElement;
+  root.dataset.theme = s.theme || 'ember';
+  if (s.accent) root.style.setProperty('--accent', s.accent);
+  if (s.radius != null) root.style.setProperty('--radius', s.radius + 'px');
+  if (s.bodyFont) root.dataset.body = s.bodyFont;
+  if (s.density) root.dataset.density = s.density;
+  window.dispatchEvent(new CustomEvent('emberforge:settings', { detail: s }));
+};
+
+const THEMES = [
+  { id: 'ember', name: 'Тлеющий очаг', desc: 'тёплый тёмный, пепел и латунь', colors: ['#15110e', '#241c16', '#d2542f', '#f0c27b'] },
+  { id: 'parchment', name: 'Пергамент', desc: 'светлый, для чтения за столом', colors: ['#f4ecd9', '#efe3cc', '#a66b3c', '#7a4a24'] },
+  { id: 'obsidian', name: 'Обсидиан', desc: 'холодный тёмный, бирюза', colors: ['#0c0e11', '#171b21', '#6fb0aa', '#a487c9'] },
+];
+
+const FONTS = [
+  { id: 'display', label: 'Quicksand (дисплей)' },
+  { id: 'body', label: 'Nunito (текст)' },
+  { id: 'narr', label: 'Comfortaa (нарратив)' },
+  { id: 'round', label: 'Fredoka (округлый)' },
+  { id: 'serif', label: 'Playfair Display (сериф)' },
+];
+
+export function renderSettings(view, header) {
+  let settings = getSettings();
+  const c = App.c;
+
+  const page = el('div', { class: 'page' },
+    el('div', { class: 'page-head' },
+      el('div', { class: 'grow' },
+        el('h1', { class: 'page-title' }, 'Настройки'),
+        el('p', { class: 'muted', style: { marginTop: '4px', fontSize: '12.5px' } }, 'Внешний вид, кампании, данные. Всё хранится локально в браузере.'),
+      ),
+      btn('Сохранить и применить', { icon: 'check', cls: 'primary', onClick: () => { saveSettings(settings); applySettings(settings); bus.emit('settings:changed'); toastOk('Настройки применены'); } }),
+    ),
+    el('div', { class: 'settings-grid' },
+      el('div', {},
+        el('div', { class: 'kicker', style: { marginBottom: '8px' } }, 'Разделы'),
+        el('div', { class: 'stack-2', id: 'setNav' },
+          ...[['look', 'Вид и темы'], ['campaigns', 'Кампании'], ['data', 'Данные и резервные копии'], ['about', 'О программе']].map(([id, label], i) =>
+            el('button', { class: 'btn' + (i === 0 ? ' primary' : ''), style: { justifyContent: 'flex-start' }, 'data-nav': id, onclick: (e) => scrollTo(id, e.currentTarget) }, label)),
+        ),
+      ),
+      el('div', { class: 'stack-3' },
+        section('look', 'Вид'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'kicker' }, 'Тема'),
+          el('div', { class: 'grid cols-3', style: { marginTop: '8px' } },
+            ...THEMES.map(t => {
+              const pv = el('div', { class: 'theme-preview' + (settings.theme === t.id ? ' on' : ''), onclick: () => {
+                settings.theme = t.id;
+                page.querySelectorAll('.theme-preview').forEach(x => x.classList.remove('on'));
+                pv.classList.add('on');
+                saveSettings(settings); applySettings(settings);
+              } },
+                el('div', { class: 'chrome' },
+                  el('div', { class: 'a', style: { background: t.colors[0] } }),
+                  el('div', { class: 'b', style: { background: t.colors[1] } }),
+                  el('div', { class: 'c', style: { background: `linear-gradient(160deg, ${t.colors[2]}, ${t.colors[3]})` } }),
+                ),
+                el('div', { class: 'cap' }, el('span', {}, t.name), settings.theme === t.id ? icon('check') : null),
+              );
+              return pv;
+            }),
+          ),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'grid cols-2' },
+            field('Акцентный цвет', el('input', { type: 'color', class: 'input', value: settings.accent || '#d2542f', style: { height: '36px' }, onchange: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Шрифт текста', select(FONTS.map(f => ({ value: f.id, label: f.label })).filter(f => f.value !== 'display'), settings.bodyFont || 'body', { onchange: (e) => { settings.bodyFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'grid cols-2' },
+            field('Скругление', el('input', { type: 'range', min: 0, max: 20, class: 'input', value: String(settings.radius ?? 12), oninput: (e) => { settings.radius = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
+            field('Плотность', segmented([{ id: 'cozy', label: 'Уютно' }, { id: 'compact', label: 'Компактно' }], { value: settings.density || 'cozy', onPick: (v) => { settings.density = v; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'tiny muted' }, 'У каждого игрока своя тема — она хранится локально.'),
+        ),
+
+        section('campaigns', 'Кампании'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'row between', style: { marginBottom: '8px' } },
+            el('div', { class: 'kicker' }, 'Список'),
+            el('div', { class: 'row tight' },
+              btn('＋ Новая', { icon: 'plus', size: 'sm', onClick: createNew }),
+              btn('Импорт', { icon: 'upload', size: 'sm', onClick: importCampaign }),
+            ),
+          ),
+          el('div', { class: 'stack-2', id: 'campList' }),
+        ),
+
+        section('data', 'Данные'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'kicker' }, 'Резервная копия'),
+          el('div', { class: 'tiny muted', style: { margin: '4px 0 10px' } }, 'Экспорт включает карты, героев, НПС, сцены, связи, хоумбрю и всю историю сессий.'),
+          el('div', { class: 'row tight' },
+            btn('Экспорт кампании', { icon: 'download', size: 'sm', cls: 'primary', onClick: exportCampaign }),
+            btn('Импорт файла', { icon: 'upload', size: 'sm', onClick: importCampaign }),
+            btn('Экспорт всех кампаний', { icon: 'download', size: 'sm', onClick: exportAll }),
+          ),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'kicker' }, 'Хранилище'),
+          el('div', { class: 'tiny muted', id: 'storageInfo' }, 'считаем…'),
+          el('div', { class: 'row tight', style: { marginTop: '8px' } },
+            btn('Очистить кэш библиотеки', { icon: 'trash', size: 'sm', onClick: clearLibCache }),
+            btn('Обновить приложение', { icon: 'refresh', size: 'sm', onClick: refreshApp }),
+          ),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'danger-zone' },
+            el('div', { class: 'row between' },
+              el('div', {},
+                el('div', { style: { fontWeight: '700', fontSize: '13px' } }, 'Удалить эту кампанию'),
+                el('div', { class: 'tiny muted' }, 'Действие необратимо, если нет резервной копии.'),
+              ),
+              btn('Удалить кампанию', { icon: 'trash', size: 'sm', cls: 'danger', onClick: deleteCurrent }),
+            ),
+          ),
+        ),
+
+        section('about', 'О программе'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'row', style: { gap: '14px', alignItems: 'center' } },
+            el('img', { src: 'assets/img/logo.svg', style: { width: '54px', height: '54px' }, onerror: (e) => e.target.remove() }),
+            el('div', {},
+              el('div', { style: { fontFamily: 'var(--font-display)', fontSize: '22px' } }, 'EmberForge'),
+              el('div', { class: 'tiny muted' }, 'Версия 1.0 · офлайн-инструмент мастера D&D 5e (2014 / 2024)'),
+            ),
+          ),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'small muted' },
+            'Работает без интернета: библиотека 3 900+ статей упакована локально, данные кампании хранятся в IndexedDB.',
+          ),
+          el('div', { class: 'row tight', style: { marginTop: '10px' } },
+            btn('Что нового', { icon: 'sparkles', size: 'sm', onClick: showChangelog }),
+            btn('Горячие клавиши', { icon: 'keyboard', size: 'sm', onClick: showHotkeys }),
+            btn('Диагностика', { icon: 'activity', size: 'sm', onClick: runDiagnostics }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  view.replaceChildren(page);
+  header.replaceChildren(
+    el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Настройки'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'вид и данные')),
+    el('div', { class: 'spacer' }),
+  );
+
+  function section(id, label) {
+    const h = el('h2', { id: 'sec-' + id, style: { fontFamily: 'var(--font-display)', fontSize: '22px', marginTop: '10px' } }, label);
+    return h;
+  }
+  function scrollTo(id, navBtn) {
+    page.querySelectorAll('#setNav .btn').forEach(b => b.classList.remove('primary'));
+    navBtn.classList.add('primary');
+    document.getElementById('sec-' + id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function drawCampaigns() {
+    const host = page.querySelector('#campList');
+    const reg = App.registry || { list: [] };
+    const list = reg.list || [];
+    host.replaceChildren(...(list.length ? list.map(entry => {
+      const active = entry.id === c?.id;
+      return el('div', { class: 'campaign-row' + (active ? ' on' : '') },
+        el('div', { class: 'dot', style: { background: entry.color || 'var(--accent)' } }),
+        el('div', { class: 'grow', style: { minWidth: 0 } },
+          el('div', { style: { fontWeight: '700', fontSize: '13px' } }, entry.name),
+          el('div', { class: 'tiny muted' }, `${entry.updated ? new Date(entry.updated).toLocaleDateString('ru') : '—'}${active ? ' · открыта' : ''}`),
+        ),
+        active ? badge('текущая', 'gold') : btn('Открыть', { size: 'xs', onClick: async () => {
+          await App.loadCampaign(entry.id);
+          toastOk(`Открыта «${entry.name}»`);
+          location.hash = '#/home'; location.reload();
+        } }),
+        iconBtn('edit', 'Переименовать', async () => {
+          const name = await promptDialog({ title: 'Название', value: entry.name });
+          if (name) { await renameCampaign(entry.id, name); drawCampaigns(); }
+        }, 'ghost'),
+        entry.id !== 'demo' ? iconBtn('trash', 'Удалить', async () => {
+          if (await confirmDialog({ title: 'Удалить кампанию?', text: entry.name, danger: true, ok: 'Удалить' })) {
+            await deleteCampaign(entry.id);
+            await loadRegistry();
+            if (entry.id === c?.id) location.reload();
+            drawCampaigns();
+          }
+        }, 'ghost') : null,
+      );
+    }) : [emptyState({ icon: 'folder', title: 'Нет кампаний' })]));
+  }
+
+  async function createNew() {
+    const name = await promptDialog({ title: 'Название новой кампании', value: 'Новая кампания' });
+    if (!name) return;
+    const id = await createCampaign(name);
+    await App.loadCampaign(id);
+    toastOk('Кампания создана');
+    setTimeout(() => location.reload(), 300);
+  }
+
+  async function exportCampaign() {
+    if (!c) return;
+    const bundle = await c.exportAll();
+    download(`${(c.meta.name || 'campaign').replace(/\s+/g, '-')}-${todayISO()}.ember.json`, JSON.stringify(bundle, null, 2));
+    toastOk('Кампания выгружена в файл');
+  }
+
+  async function importCampaign() {
+    const f = await chooseFile('.json,application/json');
+    if (!f) return;
+    try {
+      const bundle = JSON.parse(await f.text());
+      const campaign = new (await import('../core/store.js')).Campaign(crypto.randomUUID?.() || ('c_' + Date.now()));
+      await campaign.importAll(bundle);
+      await loadRegistry();
+      toastOk('Импортировано! Откройте новую кампанию в списке');
+      drawCampaigns();
+      await App.loadCampaign(campaign.id);
+      location.reload();
+    } catch (e) { toastErr('Ошибка импорта: ' + e.message); }
+  }
+
+  async function exportAll() {
+    const reg = App.registry || { list: [] };
+    const out = { app: 'emberforge', kind: 'archive', version: 1, exported: new Date().toISOString(), campaigns: [] };
+    for (const entry of reg.list || []) {
+      try {
+        const campaign = new (await import('../core/store.js')).Campaign(entry.id);
+        await campaign.load();
+        out.campaigns.push(await campaign.exportAll());
+      } catch {}
+    }
+    download(`emberforge-archive-${todayISO()}.json`, JSON.stringify(out, null, 2));
+    toastOk('Архив выгружен');
+  }
+
+  async function deleteCurrent() {
+    if (!c) return;
+    if (c.id === 'demo') { toastWarn('Демо-кампанию удалить нельзя — это ваша песочница'); return; }
+    if (!(await confirmDialog({ title: 'Удалить кампанию?', text: 'Все данные этой кампании исчезнут безвозвратно.', danger: true, ok: 'Удалить навсегда' }))) return;
+    await deleteCampaign(c.id);
+    toast('Кампания удалена');
+    setTimeout(() => location.hash = '#/home' || location.reload(), 400);
+  }
+
+  async function clearLibCache() {
+    try {
+      const keys = await caches.keys();
+      await Promise.all(keys.map(k => caches.delete(k)));
+      toastOk('Кэш очищен — библиотека загрузится заново');
+    } catch { toast('Кэш недоступен', { type: 'warn' }); }
+  }
+
+  async function refreshApp() {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.update()));
+      toastOk('Проверено обновление; перезагрузите страницу');
+    } else location.reload();
+  }
+
+  function showHotkeys() {
+    const rows = [
+      ['Ctrl/⌘ + K', 'Командная палитра'],
+      ['G, потом H/M/I/R/L', 'переход: главная / карта / инициатива / герои / библиотека'],
+      ['V S D F T P R L N M', 'инструменты карты'],
+      ['Пробел + ЛКМ', 'панорама карты'],
+      ['Колесо', 'зум карты'],
+      ['Delete', 'удалить выбранное на карте'],
+      ['Esc', 'закрыть меню / снять выделение'],
+      ['?', 'показать эту шпаргалку'],
+    ];
+    openModal({
+      title: 'Горячие клавиши', size: 'sm',
+      body: el('table', { class: 'table' },
+        el('tbody', {}, ...rows.map(([k, v]) => el('tr', {}, el('td', { style: { width: '40%' } }, el('code', { class: 'rollcode' }, k)), el('td', {}, v)))),
+      ),
+    });
+  }
+
+  function showChangelog() {
+    openModal({
+      title: 'Что нового', sub: 'EmberForge 1.0', size: 'sm',
+      body: el('div', { class: 'prose' },
+        el('p', { class: 'prose-p' }, el('b', {}, 'Библиотека без интернета: '), 'заклинания, предметы, черты, классы, виды, предыстории и 3 270 статблоков 2014 и 2024 — одним поиском.'),
+        el('p', { class: 'prose-p' }, el('b', {}, 'Живой стол: '), 'карта с туманом и светом, инициатива, партия и раздатка на втором экране или по LAN.'),
+        el('p', { class: 'prose-p' }, el('b', {}, 'Быстрее мастера: '), 'командная палитра, генераторы с ОП-бюджетом, граф связей, музыка к карточкам НПС.'),
+        el('p', { class: 'prose-p' }, el('b', {}, 'Работает офлайн '), 'и устанавливается как приложение (PWA).'),
+      ),
+    });
+  }
+
+  async function runDiagnostics() {
+    const info = [];
+    info.push(['Браузер', navigator.userAgent.slice(0, 80)]);
+    info.push(['Онлайн', navigator.onLine ? 'да' : 'нет']);
+    info.push(['IndexedDB', 'idb' in window ? 'есть' : 'нет']);
+    info.push(['BroadcastChannel', 'BroadcastChannel' in window ? 'есть' : 'нет']);
+    info.push(['Service Worker', 'serviceWorker' in navigator ? (navigator.serviceWorker.controller ? 'активен' : 'зарегистрирован') : 'нет']);
+    try {
+      const est = await navigator.storage?.estimate?.();
+      if (est) info.push(['Занято', `${Math.round(est.usage / 1048576)} МБ из ${Math.round(est.quota / 1048576)} МБ`]);
+    } catch {}
+    info.push(['Кампания', c?.meta?.name || '—']);
+    info.push(['Сущностей', `героев ${c?.heroes.length}, НПС ${c?.npcs.length}, карт ${c?.maps.length}`]);
+    openModal({
+      title: 'Диагностика', size: 'md',
+      body: el('table', { class: 'table' }, el('tbody', {}, ...info.map(([k, v]) => el('tr', {}, el('th', {}, k), el('td', {}, String(v)))))),
+    });
+  }
+
+  // объём хранилища
+  navigator.storage?.estimate?.().then(est => {
+    const host = page.querySelector('#storageInfo');
+    if (host && est) host.textContent = `занято ${Math.round(est.usage / 1048576)} МБ из доступных ${Math.round(est.quota / 1048576)} МБ`;
+  }).catch(() => {});
+
+  drawCampaigns();
+  return { destroy() {} };
+}

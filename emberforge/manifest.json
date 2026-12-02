@@ -1,0 +1,84 @@
+{
+  "name": "EmberForge — угли вашей кампании",
+  "short_name": "EmberForge",
+  "description": "Компаньон мастера для D&D 5e: карты с туманом войны, инициатива, бестиарий, связи, живой стол. Работает офлайн.",
+  "lang": "ru",
+  "dir": "ltr",
+  "start_url": "./?src=pwa",
+  "scope": "./",
+  "display": "standalone",
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "any",
+  "background_color": "#0b0806",
+  "theme_color": "#0b0806",
+  "categories": [
+    "games",
+    "productivity",
+    "entertainment"
+  ],
+  "icons": [
+    {
+      "src": "assets/img/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/img/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/img/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/img/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Стол",
+      "short_name": "Стол",
+      "url": "./#/table",
+      "icons": [
+        {
+          "src": "assets/img/logo-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Карта",
+      "short_name": "Карта",
+      "url": "./#/map",
+      "icons": [
+        {
+          "src": "assets/img/logo-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    },
+    {
+      "name": "Инициатива",
+      "short_name": "Инициатива",
+      "url": "./#/initiative",
+      "icons": [
+        {
+          "src": "assets/img/logo-192.png",
+          "sizes": "192x192"
+        }
+      ]
+    }
+  ]
+}

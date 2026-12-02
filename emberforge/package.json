@@ -1,0 +1,26 @@
+{
+  "name": "emberforge",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Компаньон мастера D&D 5e: карты с туманом войны, инициатива, бестиарий, связи, живой стол. Работает офлайн.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "serve": "node server.mjs",
+    "check": "node scripts/audit.mjs && node scripts/scopecheck.mjs",
+    "test": "node tests/core.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "library": "node scripts/build-library.mjs",
+    "verify": "npm run check && npm test && npm run smoke"
+  },
+  "keywords": ["dnd", "dnd5e", "ttrpg", "dm-tools", "offline-first", "pwa"],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/S0AR1NDragon/EmberKeeper"
+  }
+}

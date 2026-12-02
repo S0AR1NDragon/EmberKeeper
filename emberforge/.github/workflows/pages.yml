@@ -1,0 +1,62 @@
+name: pages
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Найти каталог приложения
+        id: app
+        run: |
+          if [ -f emberforge/index.html ]; then echo "dir=emberforge" >> "$GITHUB_OUTPUT";
+          else echo "dir=." >> "$GITHUB_OUTPUT"; fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Проверки
+        working-directory: ${{ steps.app.outputs.dir }}
+        run: |
+          node scripts/audit.mjs
+          node scripts/scopecheck.mjs
+          node tests/core.test.mjs
+
+      - name: Собрать site/
+        run: |
+          APP="${{ steps.app.outputs.dir }}"
+          mkdir -p site
+          rsync -a --exclude 'node_modules' --exclude '.git' --exclude '.github' --exclude 'package.json' "$APP"/ site/
+          : > site/.nojekyll
+          # GitHub Pages: клиентские маршруты (#/...) работают и без 404, но пусть будет
+          cp site/index.html site/404.html
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

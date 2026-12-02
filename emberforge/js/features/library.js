@@ -1,0 +1,704 @@
+// ============================================================
+// EmberForge · библиотека dnd.su: поиск, фильтры, статьи, статблоки
+// ============================================================
+
+import { el, icon, clamp, debounce } from '../core/util.js';
+import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
+import { App, bus } from '../core/store.js';
+import { quickRoll } from './dice.js';
+
+export const CATS = [
+  { id: 'spells', label: 'Заклинания', icon: 'sparkles' },
+  { id: 'items', label: 'Предметы', icon: 'chest' },
+  { id: 'feats', label: 'Черты', icon: 'star' },
+  { id: 'classes', label: 'Классы', icon: 'shield' },
+  { id: 'races', label: 'Виды', icon: 'leaf' },
+  { id: 'backgrounds', label: 'Предыстории', icon: 'scroll' },
+  { id: 'bestiary', label: 'Бестиарий', icon: 'skull' },
+];
+
+export const MTYPES = ['Аберрация', 'Великан', 'Гуманоид', 'Гоблиноид', 'Дракон', 'Животное', 'Зверь',
+  'Исчадие', 'Конструкт', 'Нежить', 'Небожитель', 'Планарий', 'Растение', 'Слизь', 'Фея', 'Элементаль', 'Монстр'];
+
+export const MONSTER_COLORS = {
+  'Нежить': '#5a5f6b', 'Зверь': '#4d5a3c', 'Животное': '#4d5a3c', 'Растение': '#3f6b3f',
+  'Гуманоид': '#7c2a2c', 'Гоблиноид': '#7c5a2c', 'Великан': '#8a5a32', 'Аберрация': '#5c3d6e',
+  'Исчадие': '#7a2230', 'Элементаль': '#2f5f7a', 'Конструкт': '#6b6b63', 'Слизь': '#4a6b3a',
+  'Фея': '#2f6b5f', 'Дракон': '#7a4a1f', 'Небожитель': '#b08b3a', 'Планарий': '#6a5a9a',
+  'Монстр': '#6b4a3a',
+};
+
+const library = {
+  data: null,
+  loading: null,
+  async load() {
+    if (this.data) return this.data;
+    if (this.loading) return this.loading;
+    this.loading = fetch('data/library.json', { cache: 'force-cache' })
+      .then(r => { if (!r.ok) throw new Error('Не удалось загрузить библиотеку'); return r.json(); })
+      .then(d => {
+        this.data = d;
+        const idx = new Map();
+        for (const [ed, cats] of Object.entries(d.editions || {})) {
+          for (const [cat, list] of Object.entries(cats)) {
+            for (const e of list) idx.set(`${ed}|${cat}|${e.n}`, e);
+          }
+        }
+        this.index = idx;
+        this.monsterList = Object.values(d.monsters || {});
+        return d;
+      })
+      .catch(err => { this.loading = null; throw err; });
+    return this.loading;
+  },
+  editions: () => Object.keys(library.data?.editions || { 2014: {}, 2024: {} }),
+  list(ed, cat) {
+    if (cat === 'bestiary') return library.data?.editions?.[ed]?.bestiary || [];
+    return library.data?.editions?.[ed]?.[cat] || [];
+  },
+  monster(name, ed) {
+    return library.data?.monsters?.[`${ed}|${name}`] || library.data?.monsters?.[`2014|${name}`] || library.data?.monsters?.[`2024|${name}`] || null;
+  },
+  entry(ed, cat, name) {
+    return library.index?.get(`${ed}|${cat}|${name}`) || null;
+  },
+  async counts() {
+    const d = await library.load();
+    const out = {};
+    for (const ed of Object.keys(d.editions)) {
+      out[ed] = {};
+      for (const [cat, list] of Object.entries(d.editions[ed])) out[ed][cat] = list.length;
+    }
+    return out;
+  },
+};
+
+export default library;
+
+const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е');
+function matches(hay, q) {
+  if (!q) return true;
+  return norm(hay).includes(norm(q));
+}
+
+// ---------------- страница ----------------
+
+export function renderLibrary(view, header, opts = {}) {
+  const { cat: initialCat = 'spells', edition: initialEd = '2014', q: initialQ = '' } = opts || {};
+  view.classList.add('no-scroll');
+  const state = {
+    cat: CATS.some(c => c.id === initialCat) ? initialCat : 'spells',
+    ed: initialEd,
+    q: initialQ,
+    filters: {},
+    selected: null,
+    tab: 'main',
+  };
+
+  const catNav = el('aside', { class: 'lib-cats' });
+  const filtersHost = el('div', { class: 'lib-filters' });
+  const listHost = el('div', { class: 'lib-list', tabindex: '0' });
+  const detailHost = el('section', { class: 'lib-detail' });
+
+  const layout = el('div', { class: 'lib-layout' },
+    catNav,
+    el('div', { class: 'lib-mid' }, filtersHost, listHost),
+    detailHost,
+  );
+  const page = el('div', { class: 'page lib-page' }, layout);
+  view.replaceChildren(page);
+
+  const edSeg = segmented([{ id: '2014', label: '2014' }, { id: '2024', label: '2024' }], {
+    value: state.ed,
+    onPick: (v) => { state.ed = v; state.selected = null; renderList(); renderCatNav(); renderDetail(); },
+  });
+
+  header.replaceChildren(
+    el('div', { class: 'crumb' },
+      el('span', { class: 'k' }, 'Библиотека'),
+      icon('chevron-right', 'i', { width: '12px', height: '12px' }),
+      el('span', { class: 'v' }, 'правила и бестиарий'),
+    ),
+    el('div', { class: 'spacer' }),
+    el('div', { class: 'tools' },
+      el('div', { class: 'searchbox' },
+        icon('search'),
+        el('input', {
+          class: 'input', placeholder: 'Поиск по названию и тексту…', value: state.q,
+          oninput: debounce(e => { state.q = e.target.value.trim(); renderList(); }, 160),
+        }),
+      ),
+      edSeg,
+    ),
+  );
+
+  async function boot() {
+    try {
+      await library.load();
+    } catch (e) {
+      listHost.replaceChildren(emptyState({
+        icon: 'book', title: 'Библиотека не загрузилась',
+        text: 'Файл data/library.json не найден. Запустите «node scripts/build-library.mjs», чтобы собрать её из открытых данных dnd.su.',
+        actions: [btn('Повторить', { cls: 'primary', onClick: () => { library.loading = null; boot(); } })],
+      }));
+      return;
+    }
+    renderCatNav();
+    renderList();
+    renderDetail();
+  }
+
+  function renderCatNav() {
+    const counts = {};
+    for (const c of CATS) counts[c.id] = library.list(state.ed, c.id).length;
+    catNav.replaceChildren(
+      el('div', { class: 'kicker', style: { padding: '0 8px 8px' } }, 'Разделы'),
+      ...CATS.map(c => el('button', {
+        class: 'lib-cat' + (state.cat === c.id ? ' on' : ''),
+        onclick: () => { state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; renderCatNav(); renderList(); renderDetail(); },
+      },
+        icon(c.icon),
+        el('span', { class: 'l' }, c.label),
+        el('span', { class: 'n' }, String(counts[c.id])),
+      )),
+      el('div', { class: 'divider' }),
+      el('div', { class: 'tiny faint', style: { padding: '0 8px' } }, `данные dnd.su · ${state.ed}`),
+    );
+  }
+
+  function currentList() {
+    let list = library.list(state.ed, state.cat);
+    const f = state.filters;
+    if (state.q) {
+      const q = norm(state.q);
+      list = list.filter(e =>
+        norm(e.n).includes(q) || norm(e.e).includes(q) || norm(e.h).includes(q) ||
+        norm(e.s).includes(q) || (e.cls || []).some(c => norm(c).includes(q)) ||
+        norm(e.typ).includes(q) || norm(e.mt).includes(q)
+      );
+    }
+    if (state.cat === 'spells') {
+      if (f.level != null && f.level !== '') list = list.filter(e => String(e.lvl) === String(f.level));
+      if (f.school) list = list.filter(e => e.sch === f.school);
+      if (f.klass) list = list.filter(e => (e.cls || []).some(c => norm(c) === norm(f.klass)));
+    }
+    if (state.cat === 'items') {
+      if (f.rarity) list = list.filter(e => norm(e.rar) === norm(f.rarity));
+      if (f.type) list = list.filter(e => (e.typ || '') === f.type);
+    }
+    if (state.cat === 'bestiary') {
+      if (f.mtype) list = list.filter(e => e.mt === f.mtype);
+      if (f.cr) {
+        const [a, b] = f.cr.split('-').map(Number);
+        list = list.filter(e => { const v = crNum(e.cr); return v >= a && v <= b; });
+      }
+    }
+    return list;
+  }
+
+  function renderFilters() {
+    filtersHost.replaceChildren();
+    const list = library.list(state.ed, state.cat);
+    if (!list.length) return;
+    const row = el('div', { class: 'chips' });
+    const mk = (label, key, options) => {
+      const sel = state.filters[key];
+      row.append(el('div', { class: 'chipwrap' },
+        el('select', {
+          class: 'select sm', style: { maxWidth: '170px' },
+          onchange: (e) => { state.filters[key] = e.target.value || null; renderList(); },
+        },
+          el('option', { value: '' }, label + ': все'),
+          ...options.map(o => {
+            const opt = el('option', { value: o }, o);
+            if (String(sel) === String(o)) opt.selected = true;
+            return opt;
+          }),
+        ),
+      ));
+    };
+    if (state.cat === 'spells') {
+      const levels = [...new Set(list.map(e => e.lvl).filter(v => v != null))].sort((a, b) => a - b);
+      mk('Уровень', 'level', levels);
+      const schools = [...new Set(list.map(e => e.sch).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+      mk('Школа', 'school', schools);
+      const classes = [...new Set(list.flatMap(e => e.cls || []))].sort((a, b) => a.localeCompare(b, 'ru'));
+      mk('Класс', 'klass', classes);
+    } else if (state.cat === 'items') {
+      const rar = [...new Set(list.map(e => e.rar).filter(Boolean))].sort();
+      mk('Редкость', 'rarity', rar);
+      const typ = [...new Set(list.map(e => e.typ).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+      mk('Тип', 'type', typ);
+    } else if (state.cat === 'bestiary') {
+      const types = [...new Set(list.map(e => e.mt).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru'));
+      mk('Тип', 'mtype', types);
+      mk('ОП', 'cr', ['0-0.25', '0.25-1', '1-3', '3-5', '5-10', '10-17', '17-31'].map(s => s));
+    }
+    const count = currentList().length;
+    filtersHost.replaceChildren(
+      el('div', { class: 'row between', style: { gap: '6px' } },
+        el('div', { class: 'row tight', style: { flex: 1, flexWrap: 'wrap' } }, ...row.childNodes),
+        el('span', { class: 'tiny faint nowrap' }, `${count} шт.`),
+      ),
+    );
+  }
+
+  function renderList() {
+    renderFilters();
+    const list = currentList();
+    const CAP = 400;
+    const shown = list.slice(0, CAP);
+    if (!list.length) {
+      listHost.replaceChildren(emptyState({ icon: 'search', title: 'Ничего не найдено', text: 'Измените запрос или сбросьте фильтры.' }));
+      return;
+    }
+    listHost.replaceChildren(
+      ...shown.map(e => el('button', {
+        class: 'lib-item' + (state.selected === e.n ? ' on' : ''),
+        onclick: () => { state.selected = e.n; state.tab = 'main'; renderList(); renderDetail(); },
+      },
+        el('div', { class: 't' }, e.n),
+        el('div', { class: 's' },
+          state.cat === 'spells' ? [e.lvl === 0 ? 'Заговор' : `${e.lvl} ур.`, e.sch].filter(Boolean).join(' · ') :
+            state.cat === 'bestiary' ? ['ОП ' + (e.cr || '—'), e.mt, e.size].filter(Boolean).join(' · ') :
+              state.cat === 'items' ? [e.typ, e.rar].filter(Boolean).join(' · ') :
+                state.cat === 'classes' ? (e.s || '').split(',')[0] :
+                  (e.cls || []).slice(0, 3).join(', ')
+        ),
+        e.e && state.cat !== 'classes' ? el('div', { class: 'e' }, e.e) : null,
+      )),
+      list.length > CAP ? el('div', { class: 'tiny faint center', style: { padding: '12px' } }, `Показаны первые ${CAP}. Уточните поиск.`) : null,
+    );
+    // автовыбор первого
+    if (!state.selected && shown[0]) { state.selected = shown[0].n; renderDetail(); }
+  }
+
+  function renderDetail() {
+    const name = state.selected;
+    detailHost.replaceChildren();
+    if (!name) { detailHost.append(emptyState({ icon: 'book', title: 'Выберите статью' })); return; }
+    const entry = library.entry(state.ed, state.cat, name);
+    if (!entry) return;
+
+    if (state.cat === 'bestiary') renderMonsterDetail(entry);
+    else renderEntryDetail(entry);
+  }
+
+  // ----- обычная статья -----
+  function renderEntryDetail(e) {
+    const meta = [];
+    if (state.cat === 'spells') {
+      if (e.lvl != null) meta.push(e.lvl === 0 ? 'Заговор' : `${e.lvl} уровень`);
+      if (e.sch) meta.push(e.sch);
+    }
+    if (state.cat === 'items') { if (e.typ) meta.push(e.typ); if (e.rar) meta.push(e.rar); }
+    if (e.at) meta.push(`источник: ${e.at}`);
+    const tabs = [{ id: 'main', label: 'Описание' }];
+    if (e.subs?.length) tabs.push({ id: 'subs', label: `Подклассы (${e.subs.length})` });
+    if (state.cat === 'classes') tabs.push({ id: 'features', label: 'Умения' });
+    if (e.tb?.length) tabs.push({ id: 'table', label: 'Таблица' });
+
+    const head = el('div', { class: 'detail-head' },
+      el('div', {},
+        el('div', { class: 'kicker' }, CATS.find(c => c.id === state.cat)?.label || ''),
+        el('h2', { class: 'detail-title' }, e.n),
+        e.e ? el('div', { class: 'detail-en' }, e.e) : null,
+        meta.length ? el('div', { class: 'chips', style: { marginTop: '8px' } }, ...meta.map(m => badge(m, 'gold'))) : null,
+      ),
+      iconBtn('copy', 'Скопировать', () => copy(e.n), 'ghost'),
+    );
+
+    const tabbar = el('div', { class: 'seg', style: { margin: '14px 0 4px' } },
+      ...tabs.map(t => el('button', {
+        class: state.tab === t.id ? 'on' : '', onclick: () => { state.tab = t.id; renderDetail(); },
+      }, t.label)),
+    );
+
+    const bodyHost = el('div', { class: 'detail-body' });
+    if (state.tab === 'subs') renderSubs(bodyHost, e);
+    else if (state.tab === 'features') renderClassFeatures(bodyHost, e);
+    else if (state.tab === 'table') bodyHost.append(renderTable(e.tb));
+    else bodyHost.append(renderEntryMain(e));
+
+    detailHost.append(el('div', { class: 'detail' }, head, tabbar, bodyHost));
+  }
+
+  function renderEntryMain(e) {
+    const wrap = el('div', { class: 'prose' });
+    if (state.cat === 'items') {
+      const props = [
+        e.typ && ['Тип', e.typ], e.rar && ['Редкость', e.rar], e.e && ['Оригинал', e.e],
+      ].filter(Boolean);
+      if (props.length) wrap.append(el('div', { class: 'propbox' }, ...props.map(([k, v]) => el('div', { class: 'prop' }, el('b', {}, k), el('span', {}, v)))));
+    }
+    if (state.cat === 'spells' || state.cat === 'items') {
+      const lines = (e.p || []);
+      if (lines.length) {
+        wrap.append(el('div', { class: 'spell-meta' }, ...lines.map(l => {
+          const m = l.match(/^([^:]{2,40}):\s*([\s\S]*)$/);
+          return m ? el('div', { class: 'sm' }, el('b', {}, m[1]), ': ', m[2]) : el('div', { class: 'sm' }, l);
+        })));
+      }
+    }
+    if (e.s && state.cat === 'spells') wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
+    if (e.h) wrap.append(proseHtml(e.h));
+    if (state.cat === 'races' && e.p?.length) wrap.append(proseHtml(e.p.join('\n')));
+    if (!e.h && !e.p?.length) wrap.append(el('div', { class: 'muted' }, 'Нет описания в источнике.'));
+    attachInlineRolls(wrap);
+    return wrap;
+  }
+
+  function renderSubs(host, e) {
+    for (const s of e.subs) {
+      const card = el('details', { class: 'sub-card' },
+        el('summary', {}, el('b', {}, s.n)),
+        proseHtml(s.h || ''),
+      );
+      attachInlineRolls(card);
+      host.append(card);
+    }
+  }
+
+  function renderClassFeatures(host, e) {
+    const feats = parseClassFeatures(e);
+    if (!feats.length) { host.append(el('div', { class: 'muted' }, 'Умения не распознаны в тексте источника.')); return; }
+    const byLevel = new Map();
+    for (const f of feats) {
+      if (!byLevel.has(f.level)) byLevel.set(f.level, []);
+      byLevel.get(f.level).push(f);
+    }
+    host.append(el('div', { class: 'row', style: { marginBottom: '10px' } },
+      badge(`${feats.length} умений`, 'gold'),
+      badge(`до ${Math.max(...feats.map(f => f.level))} уровня`, ''),
+    ));
+    for (const lvl of [...byLevel.keys()].sort((a, b) => a - b)) {
+      host.append(el('div', { class: 'lvl-group' },
+        el('div', { class: 'lvl-badge' }, lvl === 0 ? 'Основа' : `${lvl} ур.`),
+        el('div', { class: 'lvl-items' },
+          ...byLevel.get(lvl).map(f => el('details', { class: 'sub-card' },
+            el('summary', {}, el('b', {}, f.name)),
+            proseHtml(f.text),
+          )),
+        ),
+      ));
+    }
+    attachInlineRolls(host);
+  }
+
+  function renderMonsterDetail(entry) {
+    const m = library.monster(entry.n, state.ed) || {};
+    const color = MONSTER_COLORS[m.mt] || '#6b4a3a';
+    const abil = m.abilities || {};
+    const mod = (v) => Math.floor(((v || 10) - 10) / 2);
+    const fmt = (n) => (n >= 0 ? '+' : '') + n;
+    const cr = crNum(m.cr);
+    const prof = 2 + Math.floor(Math.max(0, cr) / 4);
+
+    const head = el('div', { class: 'monster-head' },
+      el('div', { class: 'monster-title-row' },
+        el('div', { class: 'monster-emblem', style: { background: color } }, icon(iconForType(m.mt))),
+        el('div', {},
+          el('h2', { class: 'detail-title' }, m.n || entry.n),
+          el('div', { class: 'detail-en' }, [m.size, m.mt, m.e].filter(Boolean).join(' · ') || entry.e || ''),
+        ),
+        el('div', { class: 'monster-cr' },
+          el('span', { class: 'k' }, 'ОП'),
+          el('span', { class: 'v' }, m.cr || '—'),
+          m.xp ? el('span', { class: 'x' }, `${m.xp} оп`): null,
+        ),
+      ),
+      el('div', { class: 'monster-stats' },
+        stat('КД', m.ac || '—'),
+        stat('Хиты', m.hp || '—'),
+        stat('Инициатива', fmt(m.init || 0)),
+        stat('Скорость', (m.speed || '—').replace(/\s+/g, ' ').slice(0, 26)),
+      ),
+      el('div', { class: 'ability-grid' },
+        ...['str', 'dex', 'con', 'int', 'wis', 'cha'].map(k => el('div', { class: 'ability' },
+          el('div', { class: 'ab' }, { str: 'СИЛ', dex: 'ЛОВ', con: 'ТЕЛ', int: 'ИНТ', wis: 'МДР', cha: 'ХАР' }[k]),
+          el('div', { class: 'score' }, String(abil[k] ?? '—')),
+          el('div', { class: 'mod' }, abil[k] ? fmt(mod(abil[k])) : ''),
+        )),
+      ),
+      (m.saves || m.skills || m.senses || m.languages || m.immunity || m.resist) ? el('div', { class: 'monster-extra' },
+        m.saves ? extra('Спасброски', m.saves) : null,
+        m.skills ? extra('Навыки', m.skills) : null,
+        m.resist ? extra('Сопротивление', m.resist) : null,
+        m.immunity ? extra('Иммунитет', m.immunity) : null,
+        m.senses ? extra('Чувства', m.senses) : null,
+        m.languages ? extra('Языки', m.languages) : null,
+        m.proficiency ? extra('Бонус мастерства', m.proficiency) : null,
+      ) : null,
+    );
+
+    const actions = el('div', { class: 'monster-actions' });
+    for (const sec of m.sections || []) {
+      if (!sec.items?.length) continue;
+      actions.append(el('div', { class: 'section-title' }, sec.title));
+      for (const it of sec.items) {
+        if (!it.n && (!it.h || it.h.length < 3)) continue;
+        actions.append(el('div', { class: 'action-row' },
+          it.n ? el('b', {}, it.n + '. ') : null,
+          el('span', {}, it.h || ''),
+          it.h && /атак|урон|спасброс/i.test(it.h) ? el('button', {
+            class: 'btn sm ghost', title: 'Бросить из текста',
+            onclick: () => autoRoll(it.h),
+          }, icon('dice')) : null,
+        ));
+      }
+    }
+
+    const foot = el('div', { class: 'detail-actions' },
+      btn('На карту', { icon: 'map', cls: 'primary', onClick: () => addMonsterToMap(m) }),
+      btn('В инициативу', { icon: 'clash', onClick: () => addMonsterToInit(m) }),
+      btn('Своя версия', { icon: 'edit', onClick: () => openHomebrewFrom(m) }),
+    );
+
+    detailHost.append(el('div', { class: 'detail monster-detail' }, head, actions, foot));
+  }
+
+  function stat(k, v) {
+    return el('div', { class: 'mstat' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, String(v)));
+  }
+  function extra(k, v) {
+    return el('div', { class: 'xrow' }, el('b', {}, k + ': '), el('span', {}, v));
+  }
+
+  boot();
+
+  // ---------------- API страницы ----------------
+  return { destroy() { view.classList.remove('no-scroll'); } };
+}
+
+// ---------------- утилиты ----------------
+
+export function crNum(cr) {
+  if (cr == null) return 0;
+  const s = String(cr).trim().replace(',', '.');
+  if (s === '1/8') return 0.125;
+  if (s === '1/4') return 0.25;
+  if (s === '1/2') return 0.5;
+  const n = parseFloat(s);
+  return Number.isFinite(n) ? n : 0;
+}
+
+export const XP_BY_CR = { 0: 10, 0.125: 25, 0.25: 50, 0.5: 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900, 11: 7200, 12: 8400, 13: 10000, 14: 11500, 15: 13000, 16: 15000, 17: 18000, 18: 20000, 19: 22000, 20: 25000, 21: 33000, 22: 41000, 23: 50000, 24: 62000, 25: 75000 };
+export function xpForCr(cr) { return XP_BY_CR[crNum(cr)] || (crNum(cr) > 25 ? 155000 : 0); }
+
+export function iconForType(t) {
+  const m = {
+    'Нежить': 'skull', 'Зверь': 'heart', 'Животное': 'heart', 'Растение': 'leaf', 'Гуманоид': 'user',
+    'Гоблиноид': 'user', 'Великан': 'bolt', 'Аберрация': 'eye', 'Исчадие': 'flame', 'Элементаль': 'flame',
+    'Конструкт': 'shield', 'Слизь': 'fog', 'Фея': 'sparkles', 'Дракон': 'flame', 'Небожитель': 'sun',
+    'Планарий': 'sparkles', 'Монстр': 'skull',
+  };
+  return m[t] || 'swords';
+}
+
+// текст с абзацами, списками «•» и подстановкой бросков
+export function proseHtml(text) {
+  const lines = String(text || '').split('\n');
+  const frag = document.createDocumentFragment();
+  let list = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) { list = null; continue; }
+    if (/^[•\-–]\s?/.test(line)) {
+      if (!list) { list = el('ul', { class: 'prose-list' }); frag.append(list); }
+      list.append(el('li', {}, inlineFormat(line.replace(/^[•\-–]\s?/, ''))));
+      continue;
+    }
+    list = null;
+    // заголовки вида "Умение. текст"
+    const m = line.match(/^([А-ЯЁA-Z][^.!?\n]{2,60})\.\s+([\s\S]+)$/);
+    if (m && line.length > 80) {
+      frag.append(el('p', { class: 'prose-p' }, el('b', {}, m[1] + '. '), inlineFormat(m[2])));
+    } else {
+      const italic = /^[«"—]/.test(line) && line.length < 140;
+      frag.append(el('p', { class: 'prose-p' + (italic ? ' prose-quote' : '') }, inlineFormat(line)));
+    }
+  }
+  return frag;
+}
+
+function inlineFormat(text) {
+  const span = el('span');
+  // выделяем броски 1к6+2 / 2d6 + 3
+  const re = /(\d+[кd]\d+(?:\s*[+-]\s*\d+)?)/gi;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) span.append(text.slice(last, m.index));
+    span.append(el('code', { class: 'rollcode', title: 'Бросить', onclick: (e) => { e.stopPropagation(); quickRoll(m[1].replace(/к/g, 'd').replace(/\s/g, '')); } }, m[1]));
+    last = re.lastIndex;
+  }
+  span.append(text.slice(last));
+  return span;
+}
+
+function attachInlineRolls(root) {
+  // уже собирается через inlineFormat; оставлено для будущего
+  return root;
+}
+
+export function renderTable(tb) {
+  if (!tb?.length) return el('div');
+  const wrap = el('div', { class: 'table-wrap' });
+  const table = el('table', { class: 'table' });
+  const [head, ...rows] = tb;
+  if (head) table.append(el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))));
+  table.append(el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c))))));
+  wrap.append(table);
+  return wrap;
+}
+
+// ---------------- умения классов ----------------
+
+const LEVEL_RE = /^(?:С\s*(\d+)\s*уровня|(\d+)(?:-?го|\.)?\s*уровн)/i;
+
+export function parseClassFeatures(entry) {
+  const text = [entry.h, ...(entry.p || [])].join('\n');
+  const feats = [];
+  const lines = text.split('\n');
+  let cur = null;
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) continue;
+    const m = line.match(/^([А-ЯЁA-Z][^.!?\n]{2,60})\.\s*([\s\S]*)$/);
+    if (!m) { if (cur) cur.text += '\n' + line; continue; }
+    const name = m[1];
+    const body = m[2];
+    let level = null;
+    const lm = body.match(LEVEL_RE) || name.match(LEVEL_RE);
+    if (lm) level = parseInt(lm[1] || lm[2], 10);
+    if (level == null) {
+      // ищем "на 3 уровне" в тексте
+      const lv2 = body.match(/(?:на|с)\s+(\d+)\s+уровне/i);
+      if (lv2) level = parseInt(lv2[1], 10);
+    }
+    cur = { name, text: body, level: clamp(level ?? 0, 0, 20) };
+    feats.push(cur);
+  }
+  return feats.filter(f => f.text && f.text.length > 10).slice(0, 120);
+}
+
+export function classFeaturesByLevel(feats) {
+  const map = new Map();
+  for (const f of feats) {
+    if (!map.has(f.level)) map.set(f.level, []);
+    map.get(f.level).push(f);
+  }
+  return [...map.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+// ---------------- действия из статьи ----------------
+
+export function addMonsterToMap(m) {
+  const c = App.c;
+  if (!c) return;
+  const map = c.activeMap;
+  if (!map) return;
+  const { newToken } = window.__emberModel;
+  const t = newToken({
+    name: m.n, type: 'mob', refId: m.n,
+    hp: m.hp || 10, maxHp: m.hp || 10, ac: m.ac || 10, init: m.init || 0,
+    cells: m.size === 'Большой' ? 2 : m.size === 'Огромный' ? 3 : m.size === 'Громадный' ? 4 : 1,
+    color: MONSTER_COLORS[m.mt] || '#7c2a2c',
+    notes: [`ОП ${m.cr || '—'}`, m.mt, m.size].filter(Boolean).join(' · '),
+  });
+  // ставим в свободное место
+  const occupied = new Set(map.tokens.map(x => `${Math.round(x.x)},${Math.round(x.y)}`));
+  let x = 2, y = 2;
+  outer: for (let r = 0; r < map.rows; r++) for (let cc = 0; cc < map.cols; cc++) {
+    if (!occupied.has(`${cc},${r}`)) { x = cc; y = r; break outer; }
+  }
+  t.x = x; t.y = y;
+  map.tokens.push(t);
+  c.saveMaps();
+  bus.emit('map:changed');
+  toast(`«${m.n}» добавлен на «${map.name}»`, { type: 'ok' });
+}
+
+export function addMonsterToInit(m) {
+  const c = App.c;
+  const { uid } = window.__emberModel;
+  c.initiative.push({
+    id: uid('cb_'), name: m.n, init: 0, bonus: m.init || 0,
+    hp: m.hp || 10, maxHp: m.hp || 10, ac: m.ac || 10, isPc: false,
+    color: MONSTER_COLORS[m.mt] || '#7c2a2c', conditions: [], notes: `ОП ${m.cr || '—'}`,
+    refId: m.n, xp: m.xp || 0,
+  });
+  c.saveInitiative();
+  bus.emit('init:changed');
+  toast(`«${m.n}» в инициативе`, { type: 'ok' });
+}
+
+export function openHomebrewFrom(m) {
+  import('./homebrew.js').then(mod => mod.openHomebrewEditor(null, {
+    n: m.n, cr: m.cr, mt: m.mt, hp: m.hp, ac: m.ac, init: m.init, size: m.size, xp: m.xp,
+    speed: m.speed, abilities: m.abilities, sections: m.sections,
+  }));
+}
+
+// ---------------- модалка «просмотр статьи» для других разделов ----------------
+
+export async function openLibraryEntry(ed, cat, name) {
+  await library.load();
+  const entry = cat === 'bestiary' ? library.monster(name, ed) : library.entry(ed, cat, name);
+  if (!entry) { toast('Статья не найдена', { type: 'warn' }); return; }
+  const wrap = el('div', { class: 'modal-lib' });
+  const fakeHost = el('div', { class: 'detail' });
+  if (cat === 'bestiary') {
+    const m = entry;
+    fakeHost.append(el('h2', { class: 'detail-title' }, m.n),
+      el('div', { class: 'chips' }, badge('ОП ' + (m.cr || '—'), 'gold'), badge(m.mt || ''), badge(m.size || '')),
+      el('div', { class: 'monster-stats', style: { marginTop: '12px' } },
+        statBox('КД', m.ac), statBox('Хиты', m.hp), statBox('Инициатива', m.init)),
+    );
+    for (const sec of m.sections || []) {
+      fakeHost.append(el('div', { class: 'section-title' }, sec.title));
+      for (const it of sec.items) {
+        if (!it.h) continue;
+        fakeHost.append(el('div', { class: 'action-row' }, it.n ? el('b', {}, it.n + '. ') : null, el('span', {}, it.h)));
+      }
+    }
+    fakeHost.querySelectorAll('.rollcode').forEach(c => c.remove());
+  } else {
+    fakeHost.append(el('h2', { class: 'detail-title' }, entry.n), el('div', { class: 'detail-en' }, entry.e || ''));
+    fakeHost.append(proseHtml([entry.s, entry.h, ...(entry.p || [])].filter(Boolean).join('\n')));
+  }
+  wrap.append(fakeHost);
+  openModal({ title: 'Библиотека', sub: `${ed} · ${CATS.find(c => c.id === cat)?.label || cat}`, size: 'lg', body: wrap });
+}
+
+function statBox(k, v) {
+  return el('div', { class: 'mstat' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, String(v ?? '—')));
+}
+
+function autoRoll(text) {
+  // «+4 к попаданию» / «5 (1к6 + 2)»
+  const hit = text.match(/([+-]\d+)\s*(?:к попаданию|к броску атаки|атаки)/i);
+  const dmg = text.match(/(\d+[кd]\d+(?:\s*[+-]\s*\d+)?)/i);
+  if (hit && dmg) {
+    const h = rollFormulaSafe(`d20${hit[1]}`);
+    const d = rollFormulaSafe(dmg[1].replace(/к/g, 'd').replace(/\s/g, ''));
+    if (h && d) {
+      toast(`Атака: d20${hit[1]} → ${h.total} · Урон: ${d.formula} → ${d.total}`, { type: 'ok', ms: 3800 });
+      return;
+    }
+  }
+  if (dmg) quickRoll(dmg[1].replace(/к/g, 'd').replace(/\s/g, ''));
+  else if (hit) quickRoll(`d20${hit[1]}`);
+}
+
+function rollFormulaSafe(f) {
+  try {
+    // ленивый импорт, чтобы не тянуть зависимость в чистые утилиты
+    const m = f.match(/^(\d*)d(\d+)([+-]\d+)?$/i);
+    if (!m) return null;
+    const n = parseInt(m[1] || '1', 10), sides = parseInt(m[2], 10);
+    const bonus = m[3] ? parseInt(m[3], 10) : 0;
+    let total = bonus, rolls = [];
+    for (let i = 0; i < n; i++) { const v = 1 + Math.floor(Math.random() * sides); rolls.push(v); total += v; }
+    return { formula: f, total, rolls };
+  } catch { return null; }
+}

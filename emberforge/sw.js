@@ -1,0 +1,152 @@
+// ============================================================
+// EmberForge · service worker
+// Приложение должно открываться в подвале без интернета.
+//  · shell (html/css/js/svg/шрифты) — cache-first после установки
+//  · картинки карт — stale-while-revalidate
+//  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
+// ============================================================
+
+const VERSION = 'ef-v1.0.3';
+const SHELL = `${VERSION}-shell`;
+const MEDIA = `${VERSION}-media`;
+const DATA = `${VERSION}-data`;
+
+const SHELL_FILES = [
+  './',
+  './index.html',
+  './player.html',
+  './manifest.json',
+  './css/app.css',
+  './css/views.css',
+  './js/main.js',
+  './js/core/util.js',
+  './js/core/db.js',
+  './js/core/ui.js',
+  './js/core/store.js',
+  './js/core/router.js',
+  './js/core/fx.js',
+  './js/features/home.js',
+  './js/features/map.js',
+  './js/features/initiative.js',
+  './js/features/table.js',
+  './js/features/heroes.js',
+  './js/features/npcs.js',
+  './js/features/relations.js',
+  './js/features/library.js',
+  './js/features/homebrew.js',
+  './js/features/glossary.js',
+  './js/features/generator.js',
+  './js/features/scenes.js',
+  './js/features/sessions.js',
+  './js/features/dice.js',
+  './js/features/tokens.js',
+  './js/features/live.js',
+  './js/features/settings.js',
+  './js/features/demo.js',
+  './js/features/player.js',
+  './assets/img/logo.svg',
+  './assets/img/logo-180.png',
+  './assets/img/logo-192.png',
+  './assets/img/logo-512.png',
+  './assets/fonts/Quicksand-Regular.ttf',
+  './assets/fonts/Quicksand-Bold.ttf',
+  './assets/fonts/Nunito-Regular.ttf',
+  './assets/fonts/Nunito-Bold.ttf',
+  './assets/fonts/PlayfairDisplay.ttf',
+];
+
+self.addEventListener('install', (e) => {
+  e.waitUntil((async () => {
+    const cache = await caches.open(SHELL);
+    // не падаем, если чего-то нет
+    await Promise.all(SHELL_FILES.map(async (f) => {
+      try {
+        const res = await fetch(f, { cache: 'reload' });
+        if (res.ok) await cache.put(f, res);
+      } catch { /* офлайн-сборка может не содержать файл */ }
+    }));
+    await self.skipWaiting();
+  })());
+});
+
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    await Promise.all(keys.filter(k => !k.startsWith(VERSION)).map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+
+self.addEventListener('message', (e) => {
+  if (e.data === 'skip-waiting') self.skipWaiting();
+  if (e.data === 'clear-data') {
+    e.waitUntil(caches.delete(DATA).then(() => caches.delete(MEDIA)));
+  }
+});
+
+function isRange(req) { return req.headers.has('range'); }
+
+self.addEventListener('fetch', (event) => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+
+  let url;
+  try { url = new URL(req.url); } catch { return; }
+  if (url.origin !== location.origin) return;
+  if (url.pathname.endsWith('/sw.js')) return;
+  // Audio/video ranges не кэшируем
+  if (isRange(req)) return;
+
+  // большая библиотека — сеть, затем кэш; офлайн — из кэша
+  if (url.pathname.endsWith('/data/library.json') || url.pathname.endsWith('/data/library.manifest.json')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(DATA);
+      try {
+        const res = await fetch(req);
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      } catch {
+        const hit = await cache.match(req, { ignoreSearch: true });
+        if (hit) return hit;
+        return new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'content-type': 'application/json' } });
+      }
+    })());
+    return;
+  }
+
+  // картинки/фоны — показываем из кэша, обновляем в фоне
+  if (/\.(png|jpg|jpeg|webp|gif|svg|woff2?|ttf|otf)$/i.test(url.pathname) || url.pathname.startsWith('/assets/')) {
+    event.respondWith((async () => {
+      const cache = await caches.open(MEDIA);
+      const hit = await cache.match(req, { ignoreSearch: false });
+      const net = fetch(req).then((res) => {
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      }).catch(() => null);
+      return hit || (await net) || new Response('', { status: 504 });
+    })());
+    return;
+  }
+
+  // оболочка: cache-first, обновление раз в сессию
+  if (/\.(?:js|css|html|json|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/') || req.mode === 'navigate') {
+    event.respondWith((async () => {
+      const cache = await caches.open(SHELL);
+      const key = req.mode === 'navigate' ? './index.html' : req;
+      const hit = await cache.match(key);
+      if (hit) {
+        event.waitUntil(fetch(req).then((res) => { if (res.ok) cache.put(key, res.clone()); }).catch(() => {}));
+        return hit;
+      }
+      try {
+        const res = await fetch(req);
+        if (res.ok) cache.put(key, res.clone());
+        return res;
+      } catch {
+        const fallback = await cache.match('./index.html');
+        if (fallback) return fallback;
+        return new Response('<!doctype html><meta charset="utf-8"><body style="background:#0b0806;color:#e9c894;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">🔥</div><h1>EmberForge</h1><p>Нет сети, а оболочка ещё не сохранена.<br>Подключитесь один раз — дальше всё работает офлайн.</p></div></body>', { headers: { 'content-type': 'text/html; charset=utf-8' }, status: 200 });
+      }
+    })());
+  }
+});

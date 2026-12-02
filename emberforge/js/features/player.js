@@ -1,0 +1,281 @@
+// ============================================================
+// EmberForge · экран игрока: отдельная вкладка/устройство.
+// Слушает BroadcastChannel/localStorage (и WebSocket в LAN-режиме)
+// и показывает карту, инициативу, партию, сцены и раздатка.
+// ============================================================
+
+import { el, clamp } from '../core/util.js';
+import { portraitDataURL } from '../core/fx.js';
+import { App, bus } from '../core/store.js';
+import { createMapRenderer, computeVisibility } from './map.js';
+
+const STAGE_KEY = 'emberforge.stage';
+
+export function renderPlayer(view, header) {
+  // страница игрока полностью самостоятельная — без рейки
+  document.body.classList.add('player-mode');
+  const shell = document.getElementById('rail');
+  if (shell) shell.style.display = 'none';
+  document.getElementById('mobilebar')?.style.setProperty('display', 'none');
+  document.getElementById('header')?.style.setProperty('display', 'none');
+
+  view.classList.add('no-scroll');
+  view.style.padding = '0';
+
+  const state = {
+    mode: 'map',
+    sceneId: null,
+    handoutId: null,
+    mapId: null,
+    connected: false,
+    lastMessage: null,
+  };
+
+  const stage = el('div', { class: 'player-full' });
+  const overlay = el('div', { class: 'player-overlay' });
+  const badgeEl = el('div', { class: 'player-conn' });
+  view.replaceChildren(stage, overlay, badgeEl);
+
+  // ---------- подключение ----------
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('emberforge.live') : null;
+  const wsUrl = new URLSearchParams(location.search).get('ws');
+
+  function onMessage(msg) {
+    state.connected = true;
+    drawConn();
+    if (msg?.type === 'stage') {
+      state.lastMessage = msg.payload;
+      const p = msg.payload || {};
+      if (p.mode) state.mode = p.mode;
+      if (p.sceneId) state.sceneId = p.sceneId;
+      if (p.handoutId) state.handoutId = p.handoutId;
+      if (p.mapId) state.mapId = p.mapId;
+      draw();
+    }
+    if (msg?.type === 'state') { onMessage({ type: 'stage', payload: msg.payload }); }
+    if (msg?.type === 'flash') flash(msg.payload);
+  }
+  bc?.addEventListener('message', e => onMessage(e.data));
+  window.addEventListener('storage', (e) => {
+    if (e.key === STAGE_KEY && e.newValue) {
+      try { onMessage(JSON.parse(e.newValue)); } catch {}
+    }
+  });
+
+  let ws = null;
+  if (window.__emberWS) {
+    ws = window.__emberWS;                 // соединение поднято на странице входа
+    try { ws.addEventListener('message', (ev) => { try { onMessage(JSON.parse(ev.data)); } catch {} }); ws.send(JSON.stringify({ type: 'hello', role: 'player' })); } catch {}
+  }
+  if (!ws && wsUrl) {
+    try {
+      ws = new WebSocket(wsUrl);
+      ws.addEventListener('open', () => { state.connected = true; drawConn(); ws.send(JSON.stringify({ type: 'hello', role: 'player' })); });
+      ws.addEventListener('message', (ev) => { try { onMessage(JSON.parse(ev.data)); } catch {} });
+      ws.addEventListener('close', () => { state.connected = false; drawConn(); });
+    } catch {}
+  }
+
+  function drawConn() {
+    badgeEl.className = 'player-conn' + (state.connected ? ' on' : '');
+    badgeEl.innerHTML = '';
+    badgeEl.append(
+      el('span', { class: 'dot' }),
+      el('span', { class: 'txt' }, state.connected ? 'синхронизировано' : 'ожидание мастера…'),
+    );
+  }
+
+  function flash(payload) {
+    const n = el('div', { class: 'flash-card' },
+      el('div', { class: 'fc-name' }, payload?.name || ''),
+      payload?.maxHp ? el('div', { class: 'fc-hp' }, `${payload.hp} / ${payload.maxHp} хитов`) : null,
+    );
+    overlay.replaceChildren(n);
+    setTimeout(() => n.classList.add('out'), 1600);
+    setTimeout(() => n.remove(), 2200);
+  }
+
+  // ---------- отрисовка ----------
+  let destroyMap = null;
+  function draw() {
+    destroyMap?.();
+    destroyMap = null;
+    stage.replaceChildren();
+    if (state.mode === 'map') return drawMap();
+    if (state.mode === 'init') return drawInit();
+    if (state.mode === 'heroes') return drawHeroes();
+    if (state.mode === 'scene') return drawScene();
+    if (state.mode === 'handout') return drawHandout();
+    if (state.mode === 'clock') return drawClock();
+    if (state.mode === 'relations') return drawRelations();
+    drawMap();
+  }
+
+  function drawMap() {
+    const map = App.c?.map(state.mapId) || App.c?.activeMap;
+    if (!map) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Мастер ещё не выбрал карту'));
+    const board = el('div', { class: 'pv-board', style: { position: 'absolute', inset: '0' } });
+    const canvas = el('canvas');
+    board.append(canvas);
+    stage.append(board);
+    const v = { ox: 0, oy: 0, zoom: 1 };
+    const rend = createMapRenderer(canvas, { doc: map, view: v, asPlayer: true });
+    // видимость: открытые мастерителем клетки + свет героев
+    const compute = () => {
+      // базовый слой: то, что мастер уже открыл (map.fog)
+      const visible = new Map();
+      for (const k of Object.keys(map.fog || {})) visible.set(k, true);
+      const feetPerCell = map.feetPerCell || 5;
+      // добавляем всё, что видят или освещают токены игроков
+      const sources = map.tokens.filter(t => !t.hidden && (t.type === 'player' || t.visionFt || t.lightOn));
+      for (const t of sources) {
+        const radiusCells = Math.max(t.visionFt || 0, t.lightOn ? (t.lightFt || 0) : 0) / feetPerCell || 0;
+        if (!radiusCells) continue;
+        const lit = computeVisibility({
+          cols: map.cols, rows: map.rows, walls: map.walls || [],
+          startCells: [{ x: Math.floor(t.x), y: Math.floor(t.y) }],
+          radiusCells,
+        });
+        for (const [k, v] of lit) if (v) visible.set(k, true);
+      }
+      rend.state.lastVis = map.fogOn ? visible : null;
+      rend.paint();
+    };
+    const fit = () => {
+      const r = board.getBoundingClientRect();
+      const z = Math.min(r.width / (map.cols * map.gridSize), r.height / (map.rows * map.gridSize));
+      v.zoom = z;
+      v.ox = (r.width - map.cols * map.gridSize * z) / 2;
+      v.oy = (r.height - map.rows * map.gridSize * z) / 2;
+      rend.paint();
+    };
+    requestAnimationFrame(() => { rend.resize(); fit(); compute(); });
+    const ro = new ResizeObserver(() => { rend.resize(); fit(); compute(); });
+    ro.observe(board);
+    const off = bus.on('map:changed', () => compute());
+    destroyMap = () => { ro.disconnect(); off(); rend.destroy(); };
+  }
+
+  function drawInit() {
+    const c = App.c;
+    const list = [...c.initiative].sort((a, b) => b.init - a.init);
+    const cur = list.find(x => x.id === c.meta.activeCombatantId) || list[0];
+    stage.append(el('div', { class: 'pv-wrap' },
+      el('div', { class: 'pv-round' },
+        el('span', { class: 'k' }, 'Раунд'),
+        el('span', { class: 'n' }, String(c.meta.round || 1)),
+        cur ? el('span', { class: 'who' }, 'ходит: ' + cur.name) : null,
+      ),
+      el('div', { class: 'pv-init big' }, ...list.map(cb => el('div', { class: 'row-i' + (cb.id === cur?.id ? ' current' : '') },
+        el('span', { class: 'v' }, String(cb.init)),
+        el('span', { class: 'grow nm' }, cb.name),
+        cb.conditions?.length ? el('span', { class: 'tiny muted' }, cb.conditions.join(', ')) : null,
+        cb.maxHp ? el('span', { class: 'hp-inline' },
+          el('span', { class: 'hp-bar', style: { width: '120px' } }, el('i', { style: { width: clamp(cb.hp / Math.max(1, cb.maxHp) * 100, 0, 100) + '%' } })),
+          el('span', { class: 'tiny' }, `${cb.hp}`),
+        ) : null,
+      ))),
+    ));
+  }
+
+  function drawHeroes() {
+    const c = App.c;
+    stage.append(el('div', { class: 'pv-wrap' },
+      el('div', { class: 'pv-grid' }, ...c.heroes.map(h => el('div', { class: 'pv-hero' },
+        el('div', { class: 'ava', style: { backgroundImage: `url("${h.portrait || portraitDataURL(h.name)}")` } }),
+        el('div', { class: 'nm' }, h.name),
+        el('div', { class: 'sub' }, [h.klass, h.level ? h.level + ' ур.' : '', h.race].filter(Boolean).join(' · ')),
+        el('div', { class: 'hp-bar', style: { height: '8px' } }, el('i', { style: { width: clamp(h.hp / Math.max(1, h.maxHp) * 100, 0, 100) + '%' } })),
+        el('div', { class: 'nums' }, el('b', {}, `${h.hp}`), ` / ${h.maxHp}`, el('span', { class: 'ac' }, 'КД ' + h.ac)),
+      ))),
+    ));
+  }
+
+  function drawScene() {
+    const c = App.c;
+    const s = c.scene(state.sceneId) || c.scenes[0];
+    if (!s) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Сцена не выбрана'));
+    const r = el('div', { class: 'pv-scene' });
+    if (s.image) r.append(el('div', { class: 'bg', style: { backgroundImage: `url("${s.image}")` } }));
+    r.append(el('div', { class: 'title' }, s.title || s.name));
+    if (s.subtitle) r.append(el('div', { class: 'subtitle' }, s.subtitle));
+    if (s.text) r.append(el('div', { class: 'text' }, s.text));
+    for (const e2 of s.elements || []) {
+      const wrap = el('div', { class: 'el', style: { left: e2.x + '%', top: e2.y + '%', width: e2.w + '%', height: e2.h + '%', opacity: e2.opacity ?? 1, transform: `rotate(${e2.rotate || 0}deg)` } });
+      if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src }));
+      if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', whiteSpace: 'pre-wrap' } }, e2.text || ''));
+      r.append(wrap);
+    }
+    stage.append(r);
+  }
+
+  function drawHandout() {
+    const c = App.c;
+    const ho = (c.meta.handouts || []).find(h => h.id === state.handoutId) || (c.meta.handouts || [])[0];
+    if (!ho) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Раздатка не выбрана'));
+    stage.append(el('div', { class: 'pv-wrap narrow' },
+      el('div', { class: 'pv-letter' },
+        el('div', { class: 'lt' }, ho.title),
+        ho.image ? el('img', { src: ho.image }) : null,
+        el('div', { class: 'lb' }, ho.text || ''),
+      ),
+    ));
+  }
+
+  function drawClock() {
+    const cl = App.c.meta.clock || { name: 'Часы', value: 0, max: 8 };
+    stage.append(el('div', { class: 'pv-wrap center' },
+      el('div', { class: 'pv-clock' },
+        el('div', { class: 'k' }, cl.name),
+        el('div', { class: 'pips' }, ...Array.from({ length: cl.max || 8 }, (_, i) => el('div', { class: 'pip' + (i < (cl.value || 0) ? ' on' : '') }))),
+        el('div', { class: 'n' }, `${cl.value || 0} / ${cl.max}`),
+      ),
+    ));
+  }
+
+  function drawRelations() {
+    const rel = App.c.relations || { nodes: [], links: [] };
+    stage.append(el('div', { class: 'pv-wrap' },
+      el('div', { class: 'pv-grid' }, ...rel.nodes.map(n => el('div', { class: 'pv-hero' },
+        el('div', { class: 'nm' }, n.name),
+        el('div', { class: 'sub' }, rel.links.filter(l => l.a === n.id || l.b === n.id).map(l => {
+          const o = rel.nodes.find(x => x.id === (l.a === n.id ? l.b : l.a));
+          return (o?.name || '?') + ' — ' + (l.label || 'связь');
+        }).join('; ') || '—'),
+      ))),
+    ));
+  }
+
+  // приветствие, пока нет синхронизации
+  if (!state.connected) {
+    setTimeout(() => {
+      if (!state.connected) {
+        stage.replaceChildren(el('div', { class: 'pv-welcome' },
+          el('div', { class: 'mark' }, '🔥'),
+          el('h1', {}, 'EmberForge · экран игрока'),
+          el('p', {}, 'Этот экран показывает то, что мастер выводит на «Стол». Откройте «Стол» на устройстве мастера и выберите режим.'),
+          el('div', { class: 'tiny muted' }, 'Соединение: BroadcastChannel внутри браузера или WebSocket по LAN.'),
+        ));
+      }
+    }, 900);
+  }
+
+  drawConn();
+  if (App.c) draw();
+  else setTimeout(draw, 600);
+
+  const offInit = bus.on('init:changed', () => { if (state.mode === 'init') draw(); });
+  const offMap = bus.on('map:changed', () => { if (state.mode === 'map') draw(); });
+  const offMeta = bus.on('meta:changed', () => { if (state.mode === 'clock') draw(); });
+
+  return {
+    destroy() {
+      offInit(); offMap(); offMeta();
+      destroyMap?.();
+      document.body.classList.remove('player-mode');
+      document.getElementById('rail')?.style.removeProperty('display');
+      document.getElementById('mobilebar')?.style.removeProperty('display');
+      document.getElementById('header')?.style.removeProperty('display');
+    },
+  };
+}

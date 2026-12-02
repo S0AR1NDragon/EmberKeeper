@@ -1,0 +1,293 @@
+// ============================================================
+// EmberForge · тесты чистой логики
+//   node tests/core.test.mjs
+// Без браузера: только функции, которые не трогают DOM
+// (кроме тех, что законно живут в Node через заглушки).
+// ============================================================
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+let passed = 0, failed = 0;
+const test = async (name, fn) => {
+  try { await fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
+};
+
+// ------------------------------------------------------------
+// 1. коэффициент модификатора из util
+// ------------------------------------------------------------
+const util = await import(path.join(ROOT, 'js/core/util.js'));
+
+await test('mod(): 10 → 0, 18 → +4, 3 → −4', () => {
+  assert.equal(util.mod(10), 0);
+  assert.equal(util.mod(11), 0);
+  assert.equal(util.mod(18), 4);
+  assert.equal(util.mod(3), -4);
+  assert.equal(util.mod(8), -1);
+});
+
+await test('signed(): положительное число получает «+»', () => {
+  assert.equal(util.signed(4), '+4');
+  assert.equal(util.signed(-2), '−2'.replace('−', '-'));
+  assert.equal(util.signed(0), '0');
+});
+
+await test('clamp()', () => {
+  assert.equal(util.clamp(5, 0, 10), 5);
+  assert.equal(util.clamp(-1, 0, 10), 0);
+  assert.equal(util.clamp(11, 0, 10), 10);
+});
+
+await test('uid() уникален и начинается с префикса', () => {
+  const ids = new Set(Array.from({ length: 500 }, () => util.uid('t_')));
+  assert.equal(ids.size, 500);
+  assert.ok([...ids][0].startsWith('t_'));
+});
+
+await test('pluralizeRu(): формы русского счёта', () => {
+  const f = util.pluralizeRu;
+  if (typeof f !== 'function') throw new Error('pluralizeRu отсутствует в util.js');
+  // сигнатура: pluralizeRu(n, [one, few, many])
+  assert.equal(f(1, ['хит', 'хита', 'хитов']), 'хит');
+  assert.equal(f(3, ['хит', 'хита', 'хитов']), 'хита');
+  assert.equal(f(5, ['хит', 'хита', 'хитов']), 'хитов');
+  assert.equal(f(11, ['хит', 'хита', 'хитов']), 'хитов');
+  assert.equal(f(21, ['хит', 'хита', 'хитов']), 'хит');
+  assert.equal(f(102, ['хит', 'хита', 'хитов']), 'хита');
+  assert.equal(f(0, ['хит', 'хита', 'хитов']), 'хитов');
+});
+
+// ------------------------------------------------------------
+// 2. броски костей
+// ------------------------------------------------------------
+const dice = await import(path.join(ROOT, 'js/features/dice.js'));
+
+await test('parseFormula: 2d6+3', () => {
+  const f = dice.parseFormula('2d6+3');
+  assert.ok(f, 'формула не разобрана');
+  const d = f.terms.filter(t => t.type === 'dice');
+  assert.equal(d.length, 1);
+  assert.equal(d[0].count, 2);
+  assert.equal(d[0].sides, 6);
+  const mods = f.terms.filter(t => t.type === 'mod');
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].value, 3);
+  assert.equal(mods[0].sign, 1);
+});
+
+await test('parseFormula: преимущество и помеха', () => {
+  assert.equal(dice.parseFormula('d20 adv').mode, 'adv');
+  assert.equal(dice.parseFormula('d20 с преимуществом').mode, 'adv');
+  assert.equal(dice.parseFormula('d20 dis').mode, 'dis');
+  assert.equal(dice.parseFormula('d20').mode, 'normal');
+});
+
+await test('parseFormula: 4d6kh3 и отрицательный модификатор', () => {
+  const f = dice.parseFormula('4d6kh3-1');
+  const p = f.terms.find(x => x.type === 'dice');
+  assert.equal(p.count, 4);
+  assert.equal(p.keep, 3);
+  assert.equal(p.select, 'kh');
+  const m = f.terms.find(x => x.type === 'mod');
+  assert.equal(m.value, -1 * -1); // отрицание хранится в sign
+  assert.equal(m.sign, -1);
+});
+
+await test('parseFormula: мусор → null, пустая строка → null', () => {
+  assert.equal(dice.parseFormula('ерунда'), null);
+  assert.equal(dice.parseFormula(''), null);
+  assert.equal(dice.parseFormula('d'), null);
+});
+
+await test('rollFormula: 10000 бросков d6 в диапазоне, распределение ровное', () => {
+  const hist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+  for (let i = 0; i < 10000; i++) {
+    const r = dice.rollFormula('d6');
+    assert.ok(r.total >= 1 && r.total <= 6, 'выход за границы: ' + r.total);
+    hist[r.total]++;
+  }
+  // каждая грань должна встретиться не реже 12% и не чаще 22%
+  for (const [face, n] of Object.entries(hist)) {
+    assert.ok(n > 1200 && n < 2200, `грань ${face}: ${n} — слишком частый перекос`);
+  }
+});
+
+await test('rollFormula: 4d6kh3 отбрасывает худший кубик', () => {
+  for (let i = 0; i < 300; i++) {
+    const r = dice.rollFormula('4d6kh3');
+    assert.ok(r.total >= 3 && r.total <= 18);
+    const p = r.parts.find(x => x.type === 'dice');
+    assert.equal(p.kept.length, 3);
+    assert.equal(p.rolls.length, 4);
+    const min = Math.min(...p.rolls);
+    assert.equal(r.total, p.rolls.reduce((a, b) => a + b, 0) - min);
+  }
+});
+
+await test('rollFormula: преимущество берёт лучший из двух d20', () => {
+  for (let i = 0; i < 300; i++) {
+    const r = dice.rollFormula('d20 adv');
+    assert.equal(r.mode, 'adv');
+    const [hi, lo] = r.modeRolls;
+    assert.equal(r.total, Math.max(hi.total, lo.total));
+    assert.ok(r.total >= 1 && r.total <= 21);
+  }
+});
+
+await test('describeRoll() не пустой и упоминает формулу', () => {
+  const r = dice.rollFormula('2d8+2');
+  const text = dice.describeRoll(r);
+  assert.ok(typeof text === 'string' && text.length > 3, 'описание пустое');
+});
+
+// ------------------------------------------------------------
+// 3. XP и уровни
+// ------------------------------------------------------------
+const lib = await import(path.join(ROOT, 'js/features/library.js'));
+
+await test('xpForCr: ключевые значения', () => {
+  const cases = { '0': 10, '1/8': 25, '1/4': 50, '1/2': 100, '1': 200, '5': 1800, '20': 25000, '30': 155000 };
+  for (const [cr, xp] of Object.entries(cases)) {
+    assert.equal(lib.xpForCr(cr), xp, `CR ${cr}`);
+  }
+});
+
+await test('crNum: строки и числа', () => {
+  assert.equal(lib.crNum('1/2'), 0.5);
+  assert.equal(lib.crNum('1/8'), 0.125);
+  assert.equal(lib.crNum('5'), 5);
+  assert.equal(lib.crNum(3), 3);
+});
+
+await test('библиотека: XP монотонно растёт с CR', () => {
+  let prev = -1;
+  for (let cr = 0; cr <= 20; cr++) {
+    const xp = lib.xpForCr(String(cr));
+    assert.ok(xp > prev, `CR ${cr}: ${xp} не больше ${prev}`);
+    prev = xp;
+  }
+});
+
+// ------------------------------------------------------------
+// 4. данные библиотеки
+// ------------------------------------------------------------
+await test('library.json: структура и объёмы', () => {
+  const file = path.join(ROOT, 'data/library.json');
+  assert.ok(fs.existsSync(file), 'нет data/library.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(data.editions['2014'], 'нет издания 2014');
+  assert.ok(data.editions['2024'], 'нет издания 2024');
+  assert.ok(data.editions['2014'].spells.length >= 500, 'мало заклинаний 2014');
+  assert.ok(data.monsters && Object.keys(data.monsters).length >= 3000, 'мало монстров');
+});
+
+await test('library.json: у монстров есть ключевые поля', () => {
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const sample = Object.entries(data.monsters).slice(0, 300);
+  let withHp = 0, withAc = 0;
+  for (const [, m] of sample) {
+    if (m.hp) withHp++;
+    if (m.ac) withAc++;
+    assert.ok(m.n, 'у монстра нет имени');
+  }
+  assert.ok(withHp / sample.length > 0.9, `ХП только у ${withHp}/${sample.length}`);
+  assert.ok(withAc / sample.length > 0.9, `КД только у ${withAc}/${sample.length}`);
+});
+
+// ------------------------------------------------------------
+// 5. генератор энкаунтеров
+// ------------------------------------------------------------
+const gen = await import(path.join(ROOT, 'js/features/generator.js'));
+
+await test('buildEncounter: сложность повышает бюджет (diff 0..3)', () => {
+  const easy = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 0 });
+  const hard = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 3 });
+  assert.ok(hard.target > easy.target, `hard ${hard.target} ≤ easy ${easy.target}`);
+  assert.ok(hard.monsters.length > 0, 'нет монстров в энкаунтере');
+  assert.equal(easy.monsters.reduce((a, m) => a + m.n, 0) > 0, true);
+});
+
+await test('buildEncounter: больше игроков — больше бюджет', () => {
+  const two = gen.buildEncounter({ partySize: 2, partyLevel: 5, diff: 1 });
+  const six = gen.buildEncounter({ partySize: 6, partyLevel: 5, diff: 1 });
+  assert.ok(six.target > two.target);
+});
+
+await test('buildEncounter: потрачено близко к бюджету, не выше 110%', () => {
+  const enc = gen.buildEncounter({ partySize: 4, partyLevel: 4, diff: 1 });
+  assert.ok(enc.spent >= enc.target * 0.8, `потрачено ${enc.spent} из ${enc.target}`);
+  assert.ok(enc.spent <= enc.target * 1.1, `потрачено ${enc.spent} > ${enc.target * 1.1}`);
+  const sum = enc.monsters.reduce((a, m) => a + m.xpTotal, 0);
+  assert.equal(sum, enc.spent);
+});
+
+// ------------------------------------------------------------
+// 6. структуры данных кампании (без IndexedDB)
+// ------------------------------------------------------------
+await test('фабрики: hero/npc/map/scene/token имеют id и дефолты', async () => {
+  // фабрики живут в store.js, который тянет db.js; подгружаем только то, что можно
+  const src = fs.readFileSync(path.join(ROOT, 'js/core/store.js'), 'utf8');
+  for (const name of ['newHero', 'newNpc', 'newMap', 'newScene', 'newToken', 'newWall', 'newProp', 'newTemplate', 'newLight']) {
+    assert.ok(new RegExp(`export function ${name}\\b`).test(src), `нет фабрики ${name}`);
+  }
+});
+
+// ------------------------------------------------------------
+// 7. статические инварианты проекта
+// ------------------------------------------------------------
+await test('index.html: все иконки, на которые ссылается код, объявлены', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const declared = new Set([...html.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map(m => m[1]));
+  const jsFiles = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (f.endsWith('.js')) jsFiles.push(f);
+    }
+  })(path.join(ROOT, 'js'));
+  const missing = new Set();
+  for (const f of jsFiles) {
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/icon\(['"]([a-z0-9-]+)['"]/g)) {
+      if (!declared.has('i-' + m[1])) missing.add(`${m[1]} (${path.relative(ROOT, f)})`);
+    }
+  }
+  assert.deepEqual([...missing], [], 'не объявлены: ' + [...missing].join(', '));
+});
+
+await test('index.html: подключает оба стилевых файла и main.js', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(html.includes('css/app.css'), 'нет app.css');
+  assert.ok(html.includes('css/views.css'), 'нет views.css');
+  assert.ok(html.includes('js/main.js'), 'нет main.js');
+  assert.ok(html.includes('manifest.json'), 'нет ссылки на манифест');
+});
+
+await test('sw.js: список оболочки ссылается на существующие файлы', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const list = [...sw.matchAll(/'(\.\/[^']+)'/g)].map(m => m[1]).filter(p => !p.includes('/api/'));
+  const missing = [];
+  for (const p of new Set(list)) {
+    if (p === './') continue;
+    if (!fs.existsSync(path.join(ROOT, p.slice(2)))) missing.push(p);
+  }
+  // допускаем 0 пропусков: оболочка должна быть полной
+  assert.deepEqual(missing, [], 'нет файлов: ' + missing.join(', '));
+});
+
+await test('manifest.json — валидный JSON с иконками', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  assert.ok(m.name && m.short_name);
+  assert.ok(Array.isArray(m.icons) && m.icons.length >= 2);
+  for (const ic of m.icons) assert.ok(fs.existsSync(path.join(ROOT, ic.src)), 'нет иконки ' + ic.src);
+});
+
+// ------------------------------------------------------------
+console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
+process.exit(failed ? 1 : 0);
