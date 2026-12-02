@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFrameworks>net8.0;net8.0-android</TargetFrameworks>
     <Nullable>enable</Nullable>
     <AssemblyName>EmberKeeper.Player</AssemblyName>
     <RootNamespace>EmberKeeper.Player</RootNamespace>
@@ -10,11 +9,29 @@
     <Version>0.1.0</Version>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <OutputType>WinExe</OutputType>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0-android'">
+    <OutputType>Exe</OutputType>
+    <ApplicationId>com.emberkeeper.player</ApplicationId>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>0.1.0</ApplicationDisplayVersion>
+    <SupportedOSPlatformVersion>23.0</SupportedOSPlatformVersion>
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+  </PropertyGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\\EmberKeeper.Shared\\EmberKeeper.Shared.csproj" />
     <PackageReference Include="Avalonia" Version="11.3.6" />
-    <PackageReference Include="Avalonia.Desktop" Version="11.3.6" />
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.6" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.6" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.6" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageReference Include="Avalonia.Android" Version="11.3.6" Condition="'$(TargetFramework)' == 'net8.0-android'" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0-android'">
+    <Compile Remove="Program.cs" />
   </ItemGroup>
 </Project>
