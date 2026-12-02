@@ -652,3 +652,7 @@ button[title] { cursor: pointer; }
 
 /* контейнер модального окна (позиционирование задаётся инлайново) */
 .modal-host { z-index: 1; }
+
+/* иконки внутри кнопок не должны перехватывать клики и озвучиваться */
+.btn svg.i, .nav-item svg.i, .chip svg.i { pointer-events: none; }
+svg.i[aria-hidden="true"] { flex: none; }

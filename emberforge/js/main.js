@@ -63,13 +63,14 @@ function buildRail() {
       ),
     ),
     el('div', { class: 'rail-actions' },
-      el('button', { class: 'btn sm soft grow', title: 'Командная палитра (Ctrl+K)', onclick: openPalette },
+      el('button', { class: 'btn sm soft grow', title: 'Командная палитра (Ctrl+K)', 'aria-label': 'Открыть палитру команд', onclick: openPalette },
         icon('search'), el('span', { class: 'grow', style: { textAlign: 'left' } }, 'Найти…'), el('span', { class: 'kbd' }, '⌘K')),
     ),
     ...groups.flatMap(g => [
       el('div', { class: 'kicker', style: { padding: '12px 8px 4px' } }, g),
       ...NAV.filter(n => n.group === g).map(n => el('button', {
         class: 'nav-item' + (active === n.id ? ' active' : ''),
+        'aria-current': active === n.id ? 'page' : null,
         'data-nav': n.id,
         onclick: () => { Router.go(n.id); closeRail(); },
         title: n.label,

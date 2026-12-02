@@ -227,6 +227,20 @@ if (mounted.size) {
   else notes.push(`· маршруты: ${mounted.size} смонтировано, ${targets.size} переходов — все живые`);
 }
 
+// ---------- 9. доступность: кнопки-иконки без подписи ----------
+const a11y = [];
+for (const [file, { src }] of exportsMap) {
+  // el('button', { ... icon('x') ... }) без title/aria-label/текста
+  for (const m of src.matchAll(/el\('button',\s*\{([\s\S]{0,400}?)\}\)?/g)) {
+    const attrs = m[1];
+    const hasLabel = /aria-label|title\s*:/.test(attrs);
+    const hasText = /,\s*['"][^'"]{2,}['"]/.test(m[0]);
+    const iconOnly = /icon\(/.test(attrs) || /btn\([^)]*iconOnly/.test(m[0]);
+    if (iconOnly && !hasLabel && !hasText) a11y.push(`${rel(file)}: кнопка-иконка без подписи`);
+  }
+}
+if (a11y.length) notes.push(`· доступность: ${a11y.length} кнопок без подписи (не критично)`);
+
 // ---------- вывод ----------
 console.log(`модулей: ${jsFiles.length}`);
 console.log(`связей: ${resolved.size}`);

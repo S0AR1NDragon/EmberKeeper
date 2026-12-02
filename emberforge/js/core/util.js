@@ -7,6 +7,8 @@ export const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
+  // кнопка без явного типа внутри формы отправила бы её — по умолчанию «button»
+  if (tag === 'button' && !('type' in (attrs || {}))) node.type = 'button';
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k === 'class') node.className = v;
