@@ -11,7 +11,7 @@ name: build installers
 on:
   push:
     branches: ['**']
-    tags: ['v*']
+    tags: ['v*', 'emberforge-v*']
   pull_request:
   workflow_dispatch:
     inputs:
@@ -234,7 +234,7 @@ jobs:
   release:
     name: Прикрепить к релизу
     # релиз собираем при теге v*, а также вручную
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/emberforge-v') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [windows-setup, android-apk, electron]
     runs-on: ubuntu-latest
     steps:
@@ -247,7 +247,7 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v{0}', env.APP_VERSION) }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/emberforge-v') && github.ref_name || format('emberforge-v{0}', env.APP_VERSION) }}
           name: EmberForge ${{ env.APP_VERSION }}
           draft: false
           body: |
@@ -265,6 +265,7 @@ jobs:
 
             **Android:** после установки приложение работает офлайн; LAN-стол доступен,
             пока запущен сервер на компьютере мастера.
+          overwrite_files: true
           files: |
             artifacts/EmberForge-Setup-x64/*.exe
             artifacts/EmberForge-portable/*.zip

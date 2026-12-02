@@ -43,7 +43,7 @@
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "../../assets/img/logo.ico",
-      "artifactName": "EmberForge-${version}-Setup-${arch}.${ext}"
+      "artifactName": "EmberForge-${version}-Electron-Setup-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,

@@ -11,15 +11,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — на странице [релиза v1.0.0](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/v1.0.0)
-(в старых релизах v1.0.1–v1.0.5 лежат сборки прежнего WPF-приложения — их не путать):
+Готовые сборки — на странице [релиза EmberForge v1.0.0](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberforge-v1.0.0):
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
 | **Windows** | `EmberForge-1.0.0-Setup-x64.exe` | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
 | **Windows** (без установки) | `EmberForge-1.0.0-portable.zip` | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
 | **Android** | `EmberForge-1.0.0-debug.apk` | APK (arm64 + универсальный), офлайн-библиотека внутри |
-| Windows (альтернатива) | `EmberForge-1.0.0-Setup-1.0.0.exe` (Electron) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| Windows (альтернатива) | `EmberForge-1.0.0-Electron-Setup-x64.exe` | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
