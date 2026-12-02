@@ -290,6 +290,18 @@ await test('sw.js: список оболочки ссылается на сущ�
   assert.ok(sw.includes('.map((n) =>'), 'фоны не перечисляются генератором');
 });
 
+await test('sw.js: HTML обновляется по сети, а не из кэша', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const fetchBlock = sw.slice(sw.indexOf("addEventListener('fetch'"));
+  const navIdx = fetchBlock.indexOf("req.mode === 'navigate'");
+  assert.ok(navIdx > 0, 'нет ветки навигации');
+  const navBlock = fetchBlock.slice(navIdx, navIdx + 900);
+  const tryIdx = navBlock.indexOf('try {');
+  const cacheMatchIdx = navBlock.indexOf('cache.match');
+  assert.ok(tryIdx > 0 && cacheMatchIdx > tryIdx, 'HTML должен сначала идти в сеть, кэш — только в catch');
+  assert.ok(/const res = await fetch\(req\)/.test(navBlock), 'нет сетевого запроса в ветке навигации');
+});
+
 await test('sw.js: все JS-модули входят в оболочку', () => {
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const block = sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1];
