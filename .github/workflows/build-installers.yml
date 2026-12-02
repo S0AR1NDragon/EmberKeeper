@@ -65,11 +65,17 @@ jobs:
       - name: Собрать установщик и портативную версию
         shell: pwsh
         run: |
-          ./packaging/build.ps1 -Version $env:APP_VERSION -Targets windows,app -SkipChecks
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path "dist/EmberForge-$env:APP_VERSION-Setup-x64.exe")) {
+          $out = & ./packaging/build.ps1 -Version $env:APP_VERSION -Targets windows,app -SkipChecks 2>&1
+          $code = $LASTEXITCODE
+          $out | ForEach-Object { Write-Host $_ }
+          $exe = "dist/EmberForge-$env:APP_VERSION-Setup-x64.exe"
+          if ($code -ne 0 -or -not (Test-Path $exe)) {
+            $flat = ($out | Select-Object -Last 10) -join " || "
+            $flat = $flat -replace '%','%25' -replace "`r",' ' -replace "`n",' '
+            Write-Host ("::error::build.ps1 exit=$code; " + $flat)
             if (Test-Path dist/build.log) {
-              $tail = Get-Content dist/build.log -Tail 12 | ForEach-Object { $_ -replace '%','%25' -replace "`r",' ' }
-              Write-Host ("::error::" + ($tail -join " || "))
+              $tail = (Get-Content dist/build.log -Tail 8) -join " || "
+              Write-Host ("::error::log: " + ($tail -replace '%','%25' -replace "`r",' '))
             }
             throw "установщик не собран"
           }
