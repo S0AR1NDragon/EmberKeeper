@@ -16,7 +16,10 @@ const problems = [];
 const notes = [];
 
 const read = (p) => fs.readFileSync(p, 'utf8');
-const rel = (p) => path.relative(ROOT, p);
+const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
+// на Windows разделитель другой, а регистр может отличаться —
+// ключи карты экспортов должны совпадать при любом варианте
+const norm = (p) => path.resolve(p).split(path.sep).join('/').toLowerCase();
 
 function walk(dir, filter, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -57,6 +60,7 @@ for (const file of jsFiles) {
   }
   if (/^export\s+default/m.test(src)) exps.add('default');
 
+  exportsMap.set(norm(file), { exps, src });
   exportsMap.set(file, { exps, src });
 
   // импорты
