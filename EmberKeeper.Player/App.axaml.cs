@@ -24,9 +24,11 @@ public partial class App : Application
                 Content = new PlayerMainView()
             };
         }
-        else if (ApplicationLifetime is IActivityApplicationLifetime android)
+        else if (ApplicationLifetime is ISingleViewApplicationLifetime singleView)
         {
-            android.MainViewFactory = () => new PlayerMainView();
+            // Avalonia 11 Android uses the single-view lifetime.
+            // Avalonia 12 introduces IActivityApplicationLifetime/MainViewFactory.
+            singleView.MainView = new PlayerMainView();
         }
 
         base.OnFrameworkInitializationCompleted();
