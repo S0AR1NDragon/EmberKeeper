@@ -2,7 +2,7 @@
 // EmberForge · сцены: слайды, заголовки, элементы, показ игрокам
 // ============================================================
 
-import { el, icon, uid, deepClone, fileToDataURL } from '../core/util.js';
+import { el, icon, uid, deepClone, imageToDataURL } from '../core/util.js';
 import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu } from '../core/ui.js';
 import { App, bus, newScene } from '../core/store.js';
 
@@ -95,7 +95,7 @@ export function renderScenes(view, header) {
     imgInput.addEventListener('change', async () => {
       const f = imgInput.files?.[0];
       if (!f) return;
-      s.image = await fileToDataURL(f);
+      s.image = await imageToDataURL(f, 1600, 0.85);
       c.saveScenes(); drawStage(); drawList();
     });
 
@@ -134,7 +134,7 @@ export function renderScenes(view, header) {
           ),
           e2.kind === 'text'
             ? el('div', { class: 'stack-2' }, field('Текст', textarea(e2.text || '', { rows: 2, oninput: (ev) => { e2.text = ev.target.value; c.saveScenes(); drawStage(); } })))
-            : el('div', { class: 'field' }, el('label', {}, 'Картинка'), el('input', { type: 'file', accept: 'image/*', class: 'input', onchange: async (ev) => { const f = ev.target.files?.[0]; if (f) { e2.src = await fileToDataURL(f); c.saveScenes(); drawStage(); draw(); } } })),
+            : el('div', { class: 'field' }, el('label', {}, 'Картинка'), el('input', { type: 'file', accept: 'image/*', class: 'input', onchange: async (ev) => { const f = ev.target.files?.[0]; if (f) { e2.src = await imageToDataURL(f, 1400, 0.85); c.saveScenes(); drawStage(); draw(); } } })),
         )),
       );
     };

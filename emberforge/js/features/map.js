@@ -1706,8 +1706,8 @@ export function renderMap(view, header) {
     bgI.addEventListener('change', async () => {
       const file = bgI.files?.[0];
       if (!file) return;
-      const { fileToDataURL } = await import('../core/util.js');
-      const data = await fileToDataURL(file);
+      const { imageToDataURL } = await import('../core/util.js');
+      const data = await imageToDataURL(file, 2000, 0.85);
       // сжимаем большие фоны
       const img = new Image();
       img.onload = () => {

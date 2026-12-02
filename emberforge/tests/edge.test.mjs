@@ -173,6 +173,26 @@ await ta('рендер страницы с эмодзи в именах', async 
   return view.innerHTML.includes('Дракон');
 });
 
+/* ---------- сжатие картинок ---------- */
+await ta('imageToDataURL: битая картинка не виснет', async () => {
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const file = new window.File([png], 'dot.png', { type: 'image/png' });
+  const result = await Promise.race([
+    util.imageToDataURL(file, 512).catch(() => 'ошибка'),
+    new Promise((r) => setTimeout(() => r('таймаут'), 2200)),
+  ]);
+  return typeof result === 'string' && result !== 'таймаут';
+});
+
+await ta('imageToDataURL: не-картинку отдаёт как есть', async () => {
+  const file = new window.File([Buffer.from('%PDF-1.4')], 'doc.pdf', { type: 'application/pdf' });
+  const out = await Promise.race([
+    util.imageToDataURL(file, 512),
+    new Promise((r) => setTimeout(() => r('таймаут'), 1200)),
+  ]);
+  return typeof out === 'string' && out.startsWith('data:');
+});
+
 /* ---------- экспорт/импорт с чужими данными ---------- */
 await ta('импорт мусора отклоняется с понятной ошибкой', async () => {
   const c3 = new Campaign('edge-bad');

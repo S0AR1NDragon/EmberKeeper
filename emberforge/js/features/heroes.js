@@ -3,7 +3,7 @@
 // снаряжение, импорт JSON и Long Story Short, уровень и отдых
 // ============================================================
 
-import { el, icon, clamp, uid, mod, signed, chooseFile, fileToDataURL, deepClone } from '../core/util.js';
+import { el, icon, clamp, uid, mod, signed, chooseFile, deepClone, imageToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import {
   btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog,
@@ -189,7 +189,7 @@ export function renderHeroes(view, header) {
     av.onclick = async () => {
       const f = await chooseFile('image/*');
       if (!f) return;
-      h.portrait = await fileToDataURL(f);
+      h.portrait = await imageToDataURL(f, 512, 0.85);
       c.saveHeroes(); drawSheet(); drawList();
       toastOk('Портрет обновлён');
     };

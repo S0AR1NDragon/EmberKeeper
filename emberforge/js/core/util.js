@@ -178,6 +178,42 @@ export function fileToDataURL(file) {
   });
 }
 
+/**
+ * Картинка → dataURL, уменьшенная до maxDim по большей стороне.
+ * Портреты и фоны попадают в IndexedDB и в экспорт кампании:
+ * 4 МБ с телефона превращаются в ~60 КБ и не раздувают бэкап.
+ * При любой ошибке (нет canvas, битый файл) отдаём исходный dataURL.
+ */
+export async function imageToDataURL(file, maxDim = 720, quality = 0.82) {
+  const raw = await fileToDataURL(file);
+  if (!/^data:image\//.test(raw)) return raw;
+  try {
+    // декодирование может не дать ни onload, ни onerror (битый файл, отмена) —
+    // поэтому страхуемся таймаутом, иначе диалог висит вечно
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      const t = setTimeout(() => rej(new Error('decode timeout')), 1500);
+      i.onload = () => { clearTimeout(t); res(i); };
+      i.onerror = () => { clearTimeout(t); rej(new Error('decode failed')); };
+      i.src = raw;
+    });
+    const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+    if (scale >= 1 && raw.length < 300_000) return raw;      // уже маленькая
+    const w = Math.max(1, Math.round((img.width || maxDim) * scale));
+    const h = Math.max(1, Math.round((img.height || maxDim) * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return raw;
+    ctx.drawImage(img, 0, 0, w, h);
+    const type = file.type === 'image/png' ? 'image/png' : 'image/jpeg';
+    const out = canvas.toDataURL(type, quality);
+    return out.length < raw.length ? out : raw;
+  } catch {
+    return raw;
+  }
+}
+
 export function readTextFile(file) {
   return new Promise((res, rej) => {
     const r = new FileReader();

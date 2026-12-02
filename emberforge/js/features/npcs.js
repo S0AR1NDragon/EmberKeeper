@@ -2,7 +2,7 @@
 // EmberForge · НПС: карточки, портреты, голос, музыка, секреты
 // ============================================================
 
-import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone } from '../core/util.js';
+import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone, imageToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { btn, iconBtn, toastOk, toastWarn, confirmDialog, field, input, textarea, badge, emptyState, contextMenu, openDrawer } from '../core/ui.js';
 import { App, bus, newNpc } from '../core/store.js';
@@ -180,7 +180,7 @@ export function renderNpcs(view, header) {
             onclick: async () => {
               const file = await chooseFile('image/*');
               if (!file) return;
-              n2.portrait = await fileToDataURL(file);
+              n2.portrait = await imageToDataURL(file, 512, 0.85);
               c.saveNpcs(); paint();
             },
           }),
