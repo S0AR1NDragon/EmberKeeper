@@ -249,6 +249,8 @@ public sealed class LanSessionHost : IAsyncDisposable
             try { await Task.WhenAll(pending).ConfigureAwait(false); }
             catch { }
         }
+        _resumeCredentials.Clear();
+        lock (_resumeSync) _resumeConnecting.Clear();
 
         _pairingCode = "";
         Port = 0;
@@ -595,9 +597,9 @@ public sealed class LanSessionHost : IAsyncDisposable
         {
             if (registered && playerId != null)
             {
-                _peers.TryRemove(playerId, out _);
                 lock (_resumeSync)
                 {
+                    _peers.TryRemove(playerId, out _);
                     _resumeConnecting.Remove(playerId);
                     if (_resumeCredentials.TryGetValue(playerId, out var credential))
                         _resumeCredentials[playerId] = credential with
@@ -971,7 +973,7 @@ public sealed class LanSessionClient : IAsyncDisposable
         string? resumeToken = null,
         CancellationToken cancellationToken = default)
     {
-        if (IsConnected) throw new InvalidOperationException("Клиент уже подключён.");
+        if (_client != null) throw new InvalidOperationException("Клиент уже подключён.");
         if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Укажи IP-адрес компьютера мастера.", nameof(host));
         if (port < 1024 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (string.IsNullOrWhiteSpace(pairingCode)) throw new ArgumentException("Нужен код подключения.", nameof(pairingCode));
@@ -1018,6 +1020,9 @@ public sealed class LanSessionClient : IAsyncDisposable
             if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
                 throw new IOException("Сервер прислал некорректный ответ.");
 
+            if (string.IsNullOrWhiteSpace(response.ResumeToken))
+                throw new InvalidDataException("Сервер не выдал ключ повторного подключения.");
+
             _client = client;
             _stream = tlsStream;
             tlsStream = null; // ownership moves to the client instance
@@ -1025,8 +1030,6 @@ public sealed class LanSessionClient : IAsyncDisposable
             PlayerId = response.PlayerId;
             DisplayName = response.DisplayName;
             ResumeToken = response.ResumeToken;
-            if (string.IsNullOrWhiteSpace(ResumeToken))
-                throw new InvalidDataException("Сервер не выдал ключ повторного подключения.");
             Interlocked.Exchange(ref _connectionState, 1);
             Interlocked.Exchange(ref _lastPongUtcTicks, DateTime.UtcNow.Ticks);
             _receiveCancellation = new CancellationTokenSource();
