@@ -11,20 +11,20 @@
 
 ## 📦 Установка
 
-Готовые сборки — на странице [релиза EmberForge v1.0.0](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberforge-v1.0.0):
+Готовые сборки — в [релизе EmberForge 1.0.2](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberforge-v1.0.2).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | `EmberForge-1.0.0-Setup-x64.exe` | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | `EmberForge-1.0.0-portable.zip` | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | `EmberForge-1.0.0-debug.apk` | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу приложением игрока: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | `EmberForge-1.0.0-Electron-Setup-x64.exe` | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberForge-1.0.2-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.2/EmberForge-1.0.2-Setup-x64.exe) · 139 МБ | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberForge-1.0.2-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.2/EmberForge-1.0.2-portable.zip) · 8,8 МБ | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberForge-1.0.2-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.2/EmberForge-1.0.2-debug.apk) · 15 МБ | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberForge-1.0.2-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.2/EmberForge-1.0.2-Electron-Setup-x64.exe) · 89 МБ | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
 
-Размеры: Windows-установщик 132 МБ (внутри — node.exe и WebView2-лаунчер),
-портативный zip 8 МБ, APK 14 МБ, Electron 84 МБ.
+Размеры: Windows-установщик 139 МБ (внутри — node.exe и WebView2-лаунчер),
+портативный zip 8,8 МБ, APK 15 МБ, Electron 89 МБ.
 
 **Android:** при установке разрешите установку из этого источника
 («Настройки» → «Безопасность» → «Неизвестные источники»).

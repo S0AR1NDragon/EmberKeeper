@@ -161,7 +161,10 @@ jobs:
           sdkmanager --version || true
 
       - name: Оболочка Capacitor
-        run: bash packaging/android/make-shell.sh
+        run: |
+          bash packaging/android/make-shell.sh
+          # версия APK = версия релиза, чтобы «Настройки → О приложении» не врали
+          node -e "const f='packaging/android/shell/package.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.version=process.env.APP_VERSION;fs.writeFileSync(f,JSON.stringify(p,null,2))" 
 
       - name: Собрать APK
         working-directory: packaging/android/shell
