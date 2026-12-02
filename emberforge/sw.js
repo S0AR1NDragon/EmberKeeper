@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'ef-v1.0.3';
+const VERSION = 'ef-v1.0.4';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -62,13 +62,18 @@ const SHELL_FILES = [
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const cache = await caches.open(SHELL);
+    let failed = 0;
     // не падаем, если чего-то нет
     await Promise.all(SHELL_FILES.map(async (f) => {
       try {
         const res = await fetch(f, { cache: 'reload' });
         if (res.ok) await cache.put(f, res);
-      } catch { /* офлайн-сборка может не содержать файл */ }
+        else failed++;
+      } catch { failed++; }
     }));
+    // оболочка неполная — помечаем: в fetch офлайн-фолбэк на index.html
+    // всё равно отработает, а при первом же онлайне кэш доберётся
+    if (failed) console.warn(`EmberForge SW: ${failed} файлов не скачались — оболочка неполная`);
     await self.skipWaiting();
   })());
 });
@@ -132,25 +137,35 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // оболочка: cache-first, обновление раз в сессию
-  if (/\.(?:js|css|html|json|webmanifest)$/.test(url.pathname) || url.pathname.endsWith('/') || req.mode === 'navigate') {
+  // document/навигация: свежий HTML при сети, кэш — только офлайн,
+  // иначе после обновления приложения открывается старая разметка
+  if (req.mode === 'navigate' || /\.html$/.test(url.pathname) || url.pathname.endsWith('/')) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL);
-      const key = req.mode === 'navigate' ? './index.html' : req;
-      const hit = await cache.match(key);
-      if (hit) {
-        event.waitUntil(fetch(req).then((res) => { if (res.ok) cache.put(key, res.clone()); }).catch(() => {}));
-        return hit;
-      }
+      const key = './index.html';
       try {
         const res = await fetch(req);
-        if (res.ok) cache.put(key, res.clone());
+        if (res.ok && !url.pathname.endsWith('player.html')) cache.put(key, res.clone());
         return res;
       } catch {
-        const fallback = await cache.match('./index.html');
-        if (fallback) return fallback;
+        const hit = await cache.match(url.pathname.endsWith('player.html') ? './player.html' : key);
+        if (hit) return hit;
         return new Response('<!doctype html><meta charset="utf-8"><body style="background:#0b0806;color:#e9c894;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">🔥</div><h1>EmberForge</h1><p>Нет сети, а оболочка ещё не сохранена.<br>Подключитесь один раз — дальше всё работает офлайн.</p></div></body>', { headers: { 'content-type': 'text/html; charset=utf-8' }, status: 200 });
       }
+    })());
+    return;
+  }
+
+  // скрипты и стили: cache-first, в фоне обновляем
+  if (/\.(?:js|css|json)$/.test(url.pathname)) {
+    event.respondWith((async () => {
+      const cache = await caches.open(SHELL);
+      const hit = await cache.match(req, { ignoreSearch: true });
+      const net = fetch(req).then((res) => {
+        if (res.ok) cache.put(req, res.clone());
+        return res;
+      }).catch(() => null);
+      return hit || (await net) || new Response('', { status: 504 });
     })());
   }
 });
