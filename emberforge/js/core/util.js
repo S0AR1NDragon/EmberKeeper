@@ -43,7 +43,12 @@ export function icon(name, cls = 'i', style = null) {
 export const uid = (prefix = '') =>
   prefix + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 
-export const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+// NaN и не-числа прижимаются к нижней границе: иначе NaN утекает в размеры,
+// проценты полосок здоровья и координаты на карте
+export const clamp = (v, a, b) => {
+  const n = Number(v);
+  return Math.min(b, Math.max(a, Number.isFinite(n) ? n : a));
+};
 export const lerp = (a, b, t) => a + (b - a) * t;
 
 export function esc(s) {

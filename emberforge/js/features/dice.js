@@ -52,7 +52,7 @@ export function parseFormula(raw) {
       terms.push({ type: 'mod', sign: m[6] === '-' ? -1 : 1, value: parseInt(m[7], 10) });
       continue;
     }
-    const count = clamp(parseInt(m[2] || '1', 10), 1, 100);
+    const count = clamp(parseInt(m[2] || '1', 10), 0, 100);   // 0d6 — допустимая запись, даёт 0
     const sides = clamp(m[3] === '%' ? 100 : parseInt(m[3], 10), 2, 1000);
     let select = null, keep = null;
     if (m[4]) {

@@ -42,6 +42,7 @@ jobs:
           node tests/core.test.mjs
           node tests/interaction.test.mjs
           node tests/lan.test.mjs
+          node tests/edge.test.mjs
 
       - name: Смоук всех разделов
         working-directory: ${{ steps.app.outputs.dir }}
