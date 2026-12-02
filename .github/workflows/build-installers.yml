@@ -258,7 +258,7 @@ jobs:
             | `EmberForge-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
             | `EmberForge-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
             | `EmberForge-*-debug.apk` | Android: установить APK (разрешить установку из этого источника). |
-            | `EmberForge-*-Setup-*.exe` (Electron) | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
+            | `EmberForge-*-Electron-Setup-x64.exe` | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
 
             **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
             Нажмите «Подробнее» → «Выполнить всё равно».
