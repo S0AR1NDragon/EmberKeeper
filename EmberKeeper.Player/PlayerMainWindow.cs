@@ -68,6 +68,9 @@ public sealed class PlayerMainWindow : Window
     private bool _compactLayout;
     private readonly List<ConnectedPlayerInfo> _players = new();
     private LanSessionClient? _client;
+    private Action<string>? _disconnectedHandler;
+    private string? _resumePlayerId;
+    private string? _resumeToken;
     private int _messageCount;
 
     public PlayerMainWindow()
@@ -447,9 +450,13 @@ public sealed class PlayerMainWindow : Window
         }
 
         var client = new LanSessionClient();
+        Action<string> disconnectedHandler = reason => OnDisconnected(client, reason);
         client.MessageReceived += OnServerMessage;
-        client.Disconnected += OnDisconnected;
-        _connectStatus.Text = "Подключаюсь…";
+        client.Disconnected += disconnectedHandler;
+        _disconnectedHandler = disconnectedHandler;
+        _connectStatus.Text = _resumeToken == null
+            ? "Подключаюсь…"
+            : "Восстанавливаю прежнее подключение…";
         try
         {
             var welcome = await client.ConnectAsync(
@@ -457,9 +464,13 @@ public sealed class PlayerMainWindow : Window
                 port,
                 _codeInput.Text ?? "",
                 _nameInput.Text ?? "Игрок",
-                _fingerprintInput.Text ?? "");
+                _fingerprintInput.Text ?? "",
+                _resumePlayerId,
+                _resumeToken);
 
             _client = client;
+            _resumePlayerId = welcome.PlayerId;
+            _resumeToken = welcome.ResumeToken;
             _sessionTitle.Text = string.IsNullOrWhiteSpace(welcome.DisplayName)
                 ? "Игровая сессия"
                 : welcome.DisplayName;
@@ -474,7 +485,9 @@ public sealed class PlayerMainWindow : Window
         catch (Exception ex)
         {
             client.MessageReceived -= OnServerMessage;
-            client.Disconnected -= OnDisconnected;
+            client.Disconnected -= disconnectedHandler;
+            if (ReferenceEquals(_disconnectedHandler, disconnectedHandler))
+                _disconnectedHandler = null;
             await client.DisposeAsync();
             _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
         }
@@ -487,9 +500,13 @@ public sealed class PlayerMainWindow : Window
         if (client != null)
         {
             client.MessageReceived -= OnServerMessage;
-            client.Disconnected -= OnDisconnected;
+            if (_disconnectedHandler != null)
+                client.Disconnected -= _disconnectedHandler;
+            _disconnectedHandler = null;
             await client.DisposeAsync();
         }
+        _resumePlayerId = null;
+        _resumeToken = null;
         _sessionPanel.IsVisible = false;
         _connectPanel.IsVisible = true;
         _connectStatus.Text = "Отключено от игровой сессии.";
@@ -570,16 +587,20 @@ public sealed class PlayerMainWindow : Window
         });
     }
 
-    private void OnDisconnected(string reason)
+    private void OnDisconnected(LanSessionClient disconnected, string reason)
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var disconnected = _client;
-            if (disconnected == null) return;
-            _connectStatus.Text = reason;
+            // Ignore a late event from a client that has already been replaced.
+            if (!ReferenceEquals(_client, disconnected)) return;
+            _connectStatus.Text = reason +
+                " Нажми «Подключиться» в течение 5 минут, чтобы восстановить прежнее участие и назначенный лист.";
             _sessionPanel.IsVisible = false;
             _connectPanel.IsVisible = true;
             _client = null;
+            if (_disconnectedHandler != null)
+                disconnected.Disconnected -= _disconnectedHandler;
+            _disconnectedHandler = null;
             _ = DisposeDisconnectedClientAsync(disconnected);
         });
     }
