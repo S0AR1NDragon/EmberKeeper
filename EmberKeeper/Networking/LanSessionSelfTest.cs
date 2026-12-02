@@ -1,4 +1,6 @@
 using System;
+using System.IO;
+using System.Security.Authentication;
 using System.Threading.Tasks;
 
 namespace EmberKeeper.Networking;
@@ -14,6 +16,32 @@ public static class LanSessionSelfTest
         if (host.Port <= 0)
             throw new InvalidOperationException("Хост не получил свободный TCP-порт.");
 
+        if (host.CertificateFingerprint.Length != 64)
+            throw new InvalidOperationException("Хост не создал SHA-256 отпечаток TLS-сертификата.");
+
+        bool invalidPinRejected = false;
+        await using (var untrusted = new LanSessionClient())
+        {
+            try
+            {
+                await untrusted.ConnectAsync(
+                    "127.0.0.1", host.Port, host.PairingCode, "Неизвестный", new string('0', 64))
+                    .WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (AuthenticationException)
+            {
+                invalidPinRejected = true;
+            }
+            catch (IOException)
+            {
+                // На Windows SslStream может сообщить об отклонённом pin как об EOF
+                // после того, как сервер закрыл соединение при неуспешном TLS handshake.
+                invalidPinRejected = true;
+            }
+        }
+        if (!invalidPinRejected)
+            throw new InvalidOperationException("Клиент принял сервер с неверным отпечатком сертификата.");
+
         var hostChat = NewSource<SessionChatReceived>();
         host.ChatReceived += item => hostChat.TrySetResult(item);
 
@@ -21,9 +49,11 @@ public static class LanSessionSelfTest
         await using var bob = new LanSessionClient();
 
         var aliceWelcome = await alice.ConnectAsync(
-            "127.0.0.1", host.Port, host.PairingCode, "Алиса").WaitAsync(TimeSpan.FromSeconds(5));
+            "127.0.0.1", host.Port, host.PairingCode, "Алиса", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
         var bobWelcome = await bob.ConnectAsync(
-            "127.0.0.1", host.Port, host.PairingCode, "Боб").WaitAsync(TimeSpan.FromSeconds(5));
+            "127.0.0.1", host.Port, host.PairingCode, "Боб", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
 
         if (string.IsNullOrWhiteSpace(aliceWelcome.PrivacyNotice) ||
             !aliceWelcome.PrivacyNotice.Contains("мастер", StringComparison.OrdinalIgnoreCase))
@@ -31,6 +61,11 @@ public static class LanSessionSelfTest
 
         if (host.ConnectedPlayers.Count != 2)
             throw new InvalidOperationException("Список подключённых игроков не совпадает с числом клиентов.");
+
+        var lastPong = alice.LastPongAtUtc;
+        await alice.PingAsync();
+        await WaitUntilAsync(() => alice.LastPongAtUtc > lastPong, TimeSpan.FromSeconds(5),
+            "Клиент не получил pong от LAN-хоста.");
 
         host.AssignCharacterToPlayer(alice.PlayerId!, "hero-1");
         host.AssignCharacterToPlayer(bob.PlayerId!, "hero-2");
@@ -289,6 +324,67 @@ public static class LanSessionSelfTest
         };
         await alice.SendCharacterUpdateAsync("hero-1", CharacterField.Notes, "\"после снятия назначения\"");
         await updateAfterUnassign.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // A dropped player can reclaim the same identity and their private character snapshot.
+        await using var reconnecting = new LanSessionClient();
+        var firstJoin = await reconnecting.ConnectAsync(
+            "127.0.0.1", host.Port, host.PairingCode, "Карл", host.CertificateFingerprint)
+            .WaitAsync(TimeSpan.FromSeconds(5));
+        var resumablePlayerId = firstJoin.PlayerId!;
+        var resumeToken = firstJoin.ResumeToken!;
+        host.AssignCharacterToPlayer(resumablePlayerId, "hero-3");
+        await host.PublishCharacterSnapshotAsync(resumablePlayerId, new PlayerVisibleCharacter
+        {
+            Id = "hero-3",
+            Name = "Сохранённый лист Карла",
+            CurrentHitPoints = 17,
+            MaximumHitPoints = 25
+        });
+
+        await reconnecting.DisconnectAsync();
+        await WaitUntilAsync(() => host.ConnectedPlayers.Count == 2, TimeSpan.FromSeconds(5),
+            "Хост не зарегистрировал отключение игрока перед повторным входом.");
+        if (host.GetAssignedCharacterId(resumablePlayerId) != "hero-3")
+            throw new InvalidOperationException("Назначение персонажа было потеряно сразу после отключения.");
+
+        bool invalidResumeRejected = false;
+        await using (var invalidResume = new LanSessionClient())
+        {
+            try
+            {
+                await invalidResume.ConnectAsync(
+                    "127.0.0.1", host.Port, host.PairingCode, "Подмена", host.CertificateFingerprint,
+                    resumablePlayerId, new string('0', 64)).WaitAsync(TimeSpan.FromSeconds(5));
+            }
+            catch (InvalidOperationException ex) when (
+                ex.Message.Contains("недействителен", StringComparison.OrdinalIgnoreCase))
+            {
+                invalidResumeRejected = true;
+            }
+        }
+        if (!invalidResumeRejected)
+            throw new InvalidOperationException("Хост принял неверный ключ повторного подключения.");
+
+        await using var resumed = new LanSessionClient();
+        var resumedWelcome = await resumed.ConnectAsync(
+            "127.0.0.1", host.Port, host.PairingCode, "Карл", host.CertificateFingerprint,
+            resumablePlayerId, resumeToken).WaitAsync(TimeSpan.FromSeconds(5));
+        if (resumed.PlayerId != resumablePlayerId ||
+            resumedWelcome.Character?.Id != "hero-3" ||
+            resumedWelcome.Character.Name != "Сохранённый лист Карла")
+            throw new InvalidOperationException("Повторное подключение не восстановило игрока и его лист.");
+        await WaitUntilAsync(() => host.ConnectedPlayers.Count == 3, TimeSpan.FromSeconds(5),
+            "Повторно подключившийся игрок не появился в списке участников.");
+    }
+
+    private static async Task WaitUntilAsync(
+        Func<bool> condition, TimeSpan timeout, string failureMessage)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (!condition() && DateTime.UtcNow < deadline)
+            await Task.Delay(25);
+        if (!condition())
+            throw new TimeoutException(failureMessage);
     }
 
     private static TaskCompletionSource<T> NewSource<T>()

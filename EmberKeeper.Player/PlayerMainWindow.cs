@@ -17,6 +17,7 @@ public sealed class PlayerMainWindow : Window
     private readonly TextBox _hostInput;
     private readonly TextBox _portInput;
     private readonly TextBox _codeInput;
+    private readonly TextBox _fingerprintInput;
     private readonly TextBox _nameInput;
     private readonly CheckBox _privacyConsent;
     private readonly TextBlock _connectStatus;
@@ -67,6 +68,9 @@ public sealed class PlayerMainWindow : Window
     private bool _compactLayout;
     private readonly List<ConnectedPlayerInfo> _players = new();
     private LanSessionClient? _client;
+    private Action<string>? _disconnectedHandler;
+    private string? _resumePlayerId;
+    private string? _resumeToken;
     private int _messageCount;
 
     public PlayerMainWindow()
@@ -126,10 +130,19 @@ public sealed class PlayerMainWindow : Window
         _hostInput = Field("IP-адрес компьютера мастера", "Например, 192.168.1.20");
         _portInput = Field("Порт", LanSessionHost.DefaultPort.ToString());
         _codeInput = Field("Код приглашения", "12-значный код из EmberKeeper DM");
+        _fingerprintInput = Field("SHA-256 отпечаток сертификата мастера", "64 шестнадцатеричных символа");
         _nameInput = Field("Твоё имя в игре", "Игрок");
         _connectPanel.Children.Add(_hostInput);
         _connectPanel.Children.Add(_portInput);
         _connectPanel.Children.Add(_codeInput);
+        _connectPanel.Children.Add(_fingerprintInput);
+        _connectPanel.Children.Add(new TextBlock
+        {
+            Text = "Сверь отпечаток с тем, что показано у мастера. Не используй отпечаток, полученный только от неизвестного адресата.",
+            Foreground = Brush("#a5b4bc"),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap
+        });
         _connectPanel.Children.Add(_nameInput);
 
         _privacyConsent = new CheckBox
@@ -437,18 +450,27 @@ public sealed class PlayerMainWindow : Window
         }
 
         var client = new LanSessionClient();
+        Action<string> disconnectedHandler = reason => OnDisconnected(client, reason);
         client.MessageReceived += OnServerMessage;
-        client.Disconnected += OnDisconnected;
-        _connectStatus.Text = "Подключаюсь…";
+        client.Disconnected += disconnectedHandler;
+        _disconnectedHandler = disconnectedHandler;
+        _connectStatus.Text = _resumeToken == null
+            ? "Подключаюсь…"
+            : "Восстанавливаю прежнее подключение…";
         try
         {
             var welcome = await client.ConnectAsync(
                 _hostInput.Text ?? "",
                 port,
                 _codeInput.Text ?? "",
-                _nameInput.Text ?? "Игрок");
+                _nameInput.Text ?? "Игрок",
+                _fingerprintInput.Text ?? "",
+                _resumePlayerId,
+                _resumeToken);
 
             _client = client;
+            _resumePlayerId = welcome.PlayerId;
+            _resumeToken = welcome.ResumeToken;
             _sessionTitle.Text = string.IsNullOrWhiteSpace(welcome.DisplayName)
                 ? "Игровая сессия"
                 : welcome.DisplayName;
@@ -463,9 +485,20 @@ public sealed class PlayerMainWindow : Window
         catch (Exception ex)
         {
             client.MessageReceived -= OnServerMessage;
-            client.Disconnected -= OnDisconnected;
+            client.Disconnected -= disconnectedHandler;
+            if (ReferenceEquals(_disconnectedHandler, disconnectedHandler))
+                _disconnectedHandler = null;
             await client.DisposeAsync();
-            _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
+            if (ex.Message.Contains("Срок повторного подключения истёк", StringComparison.OrdinalIgnoreCase))
+            {
+                _resumePlayerId = null;
+                _resumeToken = null;
+                _connectStatus.Text = ex.Message + " Нажми «Подключиться» ещё раз.";
+            }
+            else
+            {
+                _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
+            }
         }
     }
 
@@ -476,9 +509,13 @@ public sealed class PlayerMainWindow : Window
         if (client != null)
         {
             client.MessageReceived -= OnServerMessage;
-            client.Disconnected -= OnDisconnected;
+            if (_disconnectedHandler != null)
+                client.Disconnected -= _disconnectedHandler;
+            _disconnectedHandler = null;
             await client.DisposeAsync();
         }
+        _resumePlayerId = null;
+        _resumeToken = null;
         _sessionPanel.IsVisible = false;
         _connectPanel.IsVisible = true;
         _connectStatus.Text = "Отключено от игровой сессии.";
@@ -559,16 +596,23 @@ public sealed class PlayerMainWindow : Window
         });
     }
 
-    private void OnDisconnected(string reason)
+    private void OnDisconnected(LanSessionClient disconnected, string reason)
     {
         Dispatcher.UIThread.Post(() =>
         {
-            var disconnected = _client;
-            if (disconnected == null) return;
-            _connectStatus.Text = reason;
+            // Ignore a late event from a client that has already been replaced.
+            if (!ReferenceEquals(_client, disconnected)) return;
+            _connectStatus.Text = reason +
+                " Нажми «Подключиться» в течение 5 минут, чтобы восстановить прежнее участие и назначенный лист.";
             _sessionPanel.IsVisible = false;
             _connectPanel.IsVisible = true;
             _client = null;
+            UpdateCharacter(null);
+            _currentEditMode = null;
+            _editPermission.Text = "Права листа: —";
+            if (_disconnectedHandler != null)
+                disconnected.Disconnected -= _disconnectedHandler;
+            _disconnectedHandler = null;
             _ = DisposeDisconnectedClientAsync(disconnected);
         });
     }

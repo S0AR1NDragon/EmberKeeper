@@ -18,6 +18,7 @@ public sealed class LanSessionWindow : Window
     private readonly TextBlock _status;
     private readonly TextBlock _address;
     private readonly TextBlock _pairingCode;
+    private readonly TextBlock _certificateFingerprint;
     private readonly TextBlock _players;
     private readonly ComboBox _assignmentPlayer;
     private readonly ComboBox _assignmentHero;
@@ -151,6 +152,39 @@ public sealed class LanSessionWindow : Window
         codeGrid.Children.Add(copyButton);
         codeCard.Child = codeGrid;
         body.Children.Add(codeCard);
+
+        var fingerprintCard = Card();
+        var fingerprintGrid = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 12 };
+        var fingerprintStack = new StackPanel { Spacing = 5 };
+        fingerprintStack.Children.Add(Label("SHA-256 ОТПЕЧАТОК СЕРТИФИКАТА"));
+        _certificateFingerprint = new TextBlock
+        {
+            Text = "Появится после запуска хоста",
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11,
+            Foreground = Pal.B("#d9e2e7"),
+            TextWrapping = TextWrapping.Wrap
+        };
+        fingerprintStack.Children.Add(_certificateFingerprint);
+        fingerprintStack.Children.Add(new TextBlock
+        {
+            Text = "Передай игрокам этот отпечаток по отдельному доверенному каналу. Он проверяется до отправки кода приглашения.",
+            FontSize = 11,
+            Foreground = Pal.B("#a5b4bc"),
+            TextWrapping = TextWrapping.Wrap
+        });
+        fingerprintGrid.Children.Add(fingerprintStack);
+        var copyFingerprint = MakeButton("Копировать", false);
+        copyFingerprint.Click += async (_, _) =>
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard != null && _host != null)
+                await clipboard.SetTextAsync(_host.CertificateFingerprint);
+        };
+        Grid.SetColumn(copyFingerprint, 1);
+        fingerprintGrid.Children.Add(copyFingerprint);
+        fingerprintCard.Child = fingerprintGrid;
+        body.Children.Add(fingerprintCard);
 
         body.Children.Add(Section("УЧАСТНИКИ"));
         _players = new TextBlock
@@ -339,6 +373,7 @@ public sealed class LanSessionWindow : Window
             await host.StartAsync(bindAddress!, port);
             _host = host;
             _pairingCode.Text = host.PairingCode;
+            _certificateFingerprint.Text = host.CertificateFingerprint;
             _address.Text = localIp + ":" + host.Port;
             _status.Text = "Хост запущен · порт " + host.Port;
             _players.Text = "Пока никто не подключился.";
@@ -365,6 +400,7 @@ public sealed class LanSessionWindow : Window
         await host.StopAsync();
         await host.DisposeAsync();
         _pairingCode.Text = "────────────";
+        _certificateFingerprint.Text = "Появится после запуска хоста";
         _address.Text = "После запуска здесь появятся адреса для игроков.";
         _players.Text = "Пока никто не подключился.";
         _status.Text = "Хост остановлен";

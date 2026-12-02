@@ -7,7 +7,10 @@ using System.Linq;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Net.Security;
+using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
@@ -20,6 +23,7 @@ public sealed class LanWireMessage
 {
     public string Type { get; set; } = "";
     public string? JoinCode { get; set; }
+    public string? ResumeToken { get; set; }
     public string? SessionId { get; set; }
     public string? PlayerId { get; set; }
     public string? DisplayName { get; set; }
@@ -68,8 +72,14 @@ public sealed class LanSessionHost : IAsyncDisposable
     public const int MaxChatLength = 2000;
     public const int MaxPlayers = 12;
     private const int MaxPendingConnections = 24;
+    private const int ResumeWindowMinutes = 5;
+    private const int PeerIdleTimeoutSeconds = 75;
+    private const int MaxResumeCredentials = MaxPlayers * 4;
 
     private readonly ConcurrentDictionary<string, Peer> _peers = new();
+    private readonly ConcurrentDictionary<string, ResumeCredential> _resumeCredentials = new();
+    private readonly HashSet<string> _resumeConnecting = new(StringComparer.Ordinal);
+    private readonly object _resumeSync = new();
     private readonly ConcurrentDictionary<string, string> _characterAssignments = new();
     private readonly ConcurrentDictionary<string, PlayerVisibleCharacter> _playerCharacterSnapshots = new();
     private readonly ConcurrentDictionary<string, string> _mapBackgroundSent = new();
@@ -81,10 +91,13 @@ public sealed class LanSessionHost : IAsyncDisposable
     private readonly object _snapshotLock = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _shutdown;
+    private X509Certificate2? _certificate;
     private Task? _acceptTask;
     private PlayerSessionSnapshot? _snapshot;
     private volatile CharacterEditMode _editMode = CharacterEditMode.FullAccess;
     private string _pairingCode = "";
+
+    private sealed record ResumeCredential(byte[] TokenHash, DateTimeOffset ExpiresAt);
 
     public LanSessionHost(string sessionName)
     {
@@ -100,6 +113,8 @@ public sealed class LanSessionHost : IAsyncDisposable
     public int Port { get; private set; }
     public string SessionId => _sessionId;
     public string PairingCode => _pairingCode;
+    /// <summary>SHA-256 отпечаток временного сертификата текущего хоста.</summary>
+    public string CertificateFingerprint { get; private set; } = "";
     public CharacterEditMode EditMode => _editMode;
     public IReadOnlyList<ConnectedPlayerInfo> ConnectedPlayers => GetPlayers();
 
@@ -122,6 +137,34 @@ public sealed class LanSessionHost : IAsyncDisposable
         {
             return Array.Empty<string>();
         }
+    }
+
+    private static X509Certificate2 CreateSessionCertificate()
+    {
+        using var rsa = RSA.Create(2048);
+        var request = new CertificateRequest(
+            "CN=EmberKeeper LAN Session", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(
+            X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, false));
+        var usages = new OidCollection();
+        usages.Add(new Oid("1.3.6.1.5.5.7.3.1")); // TLS Web Server Authentication
+        request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(usages, false));
+
+        using var generated = request.CreateSelfSigned(
+            DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(12));
+        // Windows Schannel cannot use an EphemeralKeySet for server-side TLS.
+        // UserKeySet keeps the temporary private key available to Schannel; disposing
+        // this certificate at session shutdown releases the imported key container.
+        var certificate = new X509Certificate2(
+            generated.Export(X509ContentType.Pfx), (string?)null,
+            X509KeyStorageFlags.UserKeySet | X509KeyStorageFlags.Exportable);
+        if (!certificate.HasPrivateKey)
+        {
+            certificate.Dispose();
+            throw new CryptographicException("Не удалось импортировать закрытый ключ TLS-сертификата.");
+        }
+        return certificate;
     }
 
     private static bool IsPrivateIPv4(IPAddress address)
@@ -148,6 +191,8 @@ public sealed class LanSessionHost : IAsyncDisposable
             throw new ArgumentException("Хост должен привязываться к IPv4-адресу.", nameof(bindAddress));
 
         _pairingCode = CreatePairingCode();
+        _certificate = CreateSessionCertificate();
+        CertificateFingerprint = Convert.ToHexString(SHA256.HashData(_certificate.RawData));
         _shutdown = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         _listener = new TcpListener(bindAddress, port);
 
@@ -165,6 +210,9 @@ public sealed class LanSessionHost : IAsyncDisposable
             _shutdown.Dispose();
             _shutdown = null;
             _pairingCode = "";
+            _certificate?.Dispose();
+            _certificate = null;
+            CertificateFingerprint = "";
             throw;
         }
     }
@@ -186,6 +234,8 @@ public sealed class LanSessionHost : IAsyncDisposable
         _characterAssignments.Clear();
         _playerCharacterSnapshots.Clear();
         _mapBackgroundSent.Clear();
+        _resumeCredentials.Clear();
+        lock (_resumeSync) _resumeConnecting.Clear();
 
         if (_acceptTask != null)
         {
@@ -200,9 +250,14 @@ public sealed class LanSessionHost : IAsyncDisposable
             try { await Task.WhenAll(pending).ConfigureAwait(false); }
             catch { }
         }
+        _resumeCredentials.Clear();
+        lock (_resumeSync) _resumeConnecting.Clear();
 
         _pairingCode = "";
         Port = 0;
+        _certificate?.Dispose();
+        _certificate = null;
+        CertificateFingerprint = "";
         shutdown?.Dispose();
         NotifyPlayersChanged();
     }
@@ -397,13 +452,21 @@ public sealed class LanSessionHost : IAsyncDisposable
         Peer? peer = null;
         bool slotReserved = false;
         bool registered = false;
+        bool resumeClaimed = false;
         try
         {
             using (client)
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(serverToken))
             {
-                var stream = client.GetStream();
                 linked.CancelAfter(TimeSpan.FromSeconds(10));
+                using var tlsStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false);
+                await tlsStream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                {
+                    ServerCertificate = _certificate ?? throw new InvalidOperationException("TLS-сертификат хоста не создан."),
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                }, linked.Token).ConfigureAwait(false);
+                Stream stream = tlsStream;
                 var hello = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                 if (hello == null || !string.Equals(hello.Type, "hello", StringComparison.Ordinal))
                 {
@@ -417,6 +480,55 @@ public sealed class LanSessionHost : IAsyncDisposable
                     return;
                 }
 
+                string? resumeToken = null;
+                if (hello.PlayerId != null || hello.ResumeToken != null)
+                {
+                    var resumeError = "";
+                    lock (_resumeSync)
+                    {
+                        PurgeExpiredResumeEntriesLocked();
+                        if (string.IsNullOrWhiteSpace(hello.PlayerId) ||
+                            hello.PlayerId.Length != 32 || hello.PlayerId.Any(c => !Uri.IsHexDigit(c)) ||
+                            !_resumeCredentials.TryGetValue(hello.PlayerId, out var credential))
+                        {
+                            resumeError = "Срок повторного подключения истёк или хост был перезапущен. Подключись ещё раз как новый участник.";
+                        }
+                        else if (!IsValidResumeToken(hello.ResumeToken, credential.TokenHash))
+                        {
+                            resumeError = "Ключ повторного подключения недействителен.";
+                        }
+                        else if (_peers.ContainsKey(hello.PlayerId) || !_resumeConnecting.Add(hello.PlayerId))
+                        {
+                            resumeError = "Этот участник уже подключён. Закрой предыдущее подключение и повтори попытку.";
+                        }
+                        else
+                        {
+                            playerId = hello.PlayerId;
+                            resumeToken = hello.ResumeToken!.Trim().ToUpperInvariant();
+                            resumeClaimed = true;
+                        }
+                    }
+
+                    if (resumeError.Length > 0)
+                    {
+                        await TrySendErrorAsync(stream, resumeError, linked.Token).ConfigureAwait(false);
+                        return;
+                    }
+                }
+                else
+                {
+                    bool resumeCapacityAvailable;
+                    lock (_resumeSync)
+                        resumeCapacityAvailable = EnsureResumeCapacityLocked();
+                    if (!resumeCapacityAvailable)
+                    {
+                        await TrySendErrorAsync(stream,
+                            "Слишком много недавно отключившихся участников. Попробуй подключиться позже.",
+                            linked.Token).ConfigureAwait(false);
+                        return;
+                    }
+                }
+
                 if (!_playerSlots.Wait(0))
                 {
                     await TrySendErrorAsync(stream, "В сессии уже максимальное число игроков (12).", linked.Token).ConfigureAwait(false);
@@ -425,11 +537,21 @@ public sealed class LanSessionHost : IAsyncDisposable
                 slotReserved = true;
 
                 var displayName = CleanDisplayName(hello.DisplayName);
-                playerId = Guid.NewGuid().ToString("N");
+                if (playerId == null)
+                {
+                    playerId = Guid.NewGuid().ToString("N");
+                    resumeToken = CreateResumeToken();
+                }
                 peer = new Peer(playerId, displayName, client, stream);
                 if (!_peers.TryAdd(playerId, peer))
                     return;
                 registered = true;
+                lock (_resumeSync)
+                {
+                    _resumeConnecting.Remove(playerId);
+                    _resumeCredentials[playerId] = new ResumeCredential(
+                        HashResumeToken(resumeToken!), DateTimeOffset.MaxValue);
+                }
                 linked.CancelAfter(Timeout.InfiniteTimeSpan);
 
                 PlayerSessionSnapshot? currentSnapshot;
@@ -446,6 +568,7 @@ public sealed class LanSessionHost : IAsyncDisposable
                     Snapshot = currentSnapshot,
                     Character = _playerCharacterSnapshots.TryGetValue(playerId, out var assignedCharacter)
                         ? assignedCharacter : null,
+                    ResumeToken = resumeToken,
                     Players = GetPlayers()
                 }, linked.Token).ConfigureAwait(false);
                 if (!string.IsNullOrWhiteSpace(currentSnapshot?.Map?.BackgroundImageId) &&
@@ -456,6 +579,7 @@ public sealed class LanSessionHost : IAsyncDisposable
 
                 while (!linked.IsCancellationRequested && client.Connected)
                 {
+                    linked.CancelAfter(TimeSpan.FromSeconds(PeerIdleTimeoutSeconds));
                     var message = await LanProtocol.ReadAsync(stream, linked.Token).ConfigureAwait(false);
                     if (message == null) break;
                     await HandleClientMessageAsync(peer, message, linked.Token).ConfigureAwait(false);
@@ -463,25 +587,51 @@ public sealed class LanSessionHost : IAsyncDisposable
             }
         }
         catch (OperationCanceledException) { }
-        catch (IOException) { }
-        catch (SocketException) { }
+        catch (AuthenticationException ex)
+        {
+            Console.Error.WriteLine("LAN host TLS authentication failed: " + ex);
+        }
+        catch (IOException ex)
+        {
+            Console.Error.WriteLine("LAN host transport closed: " + ex.Message);
+        }
+        catch (SocketException ex)
+        {
+            Console.Error.WriteLine("LAN host socket failed: " + ex.Message);
+        }
         catch (ObjectDisposedException) { }
-        catch (JsonException) { }
+        catch (JsonException ex)
+        {
+            Console.Error.WriteLine("LAN host received invalid JSON: " + ex.Message);
+        }
         finally
         {
             if (registered && playerId != null)
             {
-                _peers.TryRemove(playerId, out _);
-                _characterAssignments.TryRemove(playerId, out _);
-                _playerCharacterSnapshots.TryRemove(playerId, out _);
+                lock (_resumeSync)
+                {
+                    _peers.TryRemove(playerId, out _);
+                    _resumeConnecting.Remove(playerId);
+                    if (_resumeCredentials.TryGetValue(playerId, out var credential))
+                        _resumeCredentials[playerId] = credential with
+                        {
+                            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(ResumeWindowMinutes)
+                        };
+                }
+                // Keep the character assignment and its last private snapshot for a short reconnect window.
                 _mapBackgroundSent.TryRemove(playerId, out _);
                 peer?.Dispose();
                 _playerSlots.Release();
                 NotifyPlayersChanged();
             }
-            else if (slotReserved)
+            else
             {
-                _playerSlots.Release();
+                if (resumeClaimed && playerId != null)
+                {
+                    lock (_resumeSync) _resumeConnecting.Remove(playerId);
+                }
+                if (slotReserved)
+                    _playerSlots.Release();
             }
             _connectionGate.Release();
         }
@@ -616,6 +766,61 @@ public sealed class LanSessionHost : IAsyncDisposable
         }
     }
 
+    private bool EnsureResumeCapacityLocked()
+    {
+        PurgeExpiredResumeEntriesLocked();
+        if (_resumeCredentials.Count < MaxResumeCredentials)
+            return true;
+
+        // Evict the soonest-expiring offline entry. Active and in-progress reconnects are never evicted.
+        var candidate = _resumeCredentials
+            .Where(pair => !_peers.ContainsKey(pair.Key) && !_resumeConnecting.Contains(pair.Key))
+            .OrderBy(pair => pair.Value.ExpiresAt)
+            .FirstOrDefault();
+
+        if (candidate.Key == null || !_resumeCredentials.TryRemove(candidate.Key, out _))
+            return false;
+
+        _characterAssignments.TryRemove(candidate.Key, out _);
+        _playerCharacterSnapshots.TryRemove(candidate.Key, out _);
+        _mapBackgroundSent.TryRemove(candidate.Key, out _);
+        return _resumeCredentials.Count < MaxResumeCredentials;
+    }
+
+    private void PurgeExpiredResumeEntriesLocked()
+    {
+        var now = DateTimeOffset.UtcNow;
+        foreach (var pair in _resumeCredentials)
+        {
+            if (pair.Value.ExpiresAt > now || _peers.ContainsKey(pair.Key) || _resumeConnecting.Contains(pair.Key))
+                continue;
+
+            if (_resumeCredentials.TryRemove(pair.Key, out _))
+            {
+                _characterAssignments.TryRemove(pair.Key, out _);
+                _playerCharacterSnapshots.TryRemove(pair.Key, out _);
+                _mapBackgroundSent.TryRemove(pair.Key, out _);
+            }
+        }
+    }
+
+    private static string CreateResumeToken()
+        => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+
+    private static byte[] HashResumeToken(string token)
+        => SHA256.HashData(Encoding.UTF8.GetBytes(token));
+
+    private static bool IsValidResumeToken(string? provided, byte[] expectedHash)
+    {
+        if (string.IsNullOrWhiteSpace(provided))
+            return false;
+        var token = provided.Trim().ToUpperInvariant();
+        if (token.Length != 64 || token.Any(c => !Uri.IsHexDigit(c)))
+            return false;
+        var actualHash = HashResumeToken(token);
+        return CryptographicOperations.FixedTimeEquals(actualHash, expectedHash);
+    }
+
     private bool IsValidPairingCode(string? provided)
     {
         if (string.IsNullOrEmpty(provided) || string.IsNullOrEmpty(_pairingCode))
@@ -711,7 +916,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         }
     }
 
-    private static async Task TrySendErrorAsync(NetworkStream stream, string error, CancellationToken cancellationToken)
+    private static async Task TrySendErrorAsync(Stream stream, string error, CancellationToken cancellationToken)
     {
         try { await LanProtocol.WriteAsync(stream, new LanWireMessage { Type = "error", Error = error }, cancellationToken).ConfigureAwait(false); }
         catch { }
@@ -727,7 +932,7 @@ public sealed class LanSessionHost : IAsyncDisposable
     private sealed class Peer : IDisposable
     {
         private readonly SemaphoreSlim _sendLock = new(1, 1);
-        public Peer(string id, string displayName, TcpClient client, NetworkStream stream)
+        public Peer(string id, string displayName, TcpClient client, Stream stream)
         {
             Id = id;
             DisplayName = displayName;
@@ -739,7 +944,7 @@ public sealed class LanSessionHost : IAsyncDisposable
         public string DisplayName { get; }
         public DateTimeOffset JoinedAt { get; }
         public TcpClient Client { get; }
-        public NetworkStream Stream { get; }
+        public Stream Stream { get; }
 
         public async Task SendAsync(LanWireMessage message, CancellationToken cancellationToken = default)
         {
@@ -762,9 +967,14 @@ public sealed class LanSessionClient : IAsyncDisposable
 {
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private TcpClient? _client;
-    private NetworkStream? _stream;
+    private Stream? _stream;
     private CancellationTokenSource? _receiveCancellation;
     private Task? _receiveTask;
+    private Task? _heartbeatTask;
+    private int _connectionState;
+    private long _lastPongUtcTicks;
+    private const int HeartbeatIntervalSeconds = 20;
+    private const int HeartbeatTimeoutSeconds = 70;
 
     public event Action<LanWireMessage>? MessageReceived;
     public event Action<string>? Disconnected;
@@ -772,55 +982,125 @@ public sealed class LanSessionClient : IAsyncDisposable
     public string? SessionId { get; private set; }
     public string? PlayerId { get; private set; }
     public string? DisplayName { get; private set; }
-    public bool IsConnected => _client?.Connected == true;
+    public string? ResumeToken { get; private set; }
+    public DateTimeOffset LastPongAtUtc => new(Interlocked.Read(ref _lastPongUtcTicks), TimeSpan.Zero);
+    public bool IsConnected => Volatile.Read(ref _connectionState) == 1;
+
+    public static string NormalizeCertificateFingerprint(string fingerprint)
+    {
+        var compact = new string((fingerprint ?? "")
+            .Where(c => !char.IsWhiteSpace(c) && c != ':' && c != '-')
+            .ToArray());
+        if (compact.Length != 64 || compact.Any(c => !Uri.IsHexDigit(c)))
+            throw new ArgumentException("SHA-256 отпечаток должен содержать ровно 64 шестнадцатеричных символа.", nameof(fingerprint));
+        return compact.ToUpperInvariant();
+    }
 
     public async Task<LanWireMessage> ConnectAsync(
         string host,
         int port,
         string pairingCode,
         string displayName,
+        string expectedCertificateFingerprint,
+        string? resumePlayerId = null,
+        string? resumeToken = null,
         CancellationToken cancellationToken = default)
     {
-        if (IsConnected) throw new InvalidOperationException("Клиент уже подключён.");
+        if (_client != null) throw new InvalidOperationException("Клиент уже подключён.");
         if (string.IsNullOrWhiteSpace(host)) throw new ArgumentException("Укажи IP-адрес компьютера мастера.", nameof(host));
         if (port < 1024 || port > 65535) throw new ArgumentOutOfRangeException(nameof(port));
         if (string.IsNullOrWhiteSpace(pairingCode)) throw new ArgumentException("Нужен код подключения.", nameof(pairingCode));
 
+        var expectedFingerprint = Convert.FromHexString(NormalizeCertificateFingerprint(expectedCertificateFingerprint));
         var client = new TcpClient { NoDelay = true };
-        await client.ConnectAsync(host.Trim(), port, cancellationToken).ConfigureAwait(false);
-        var stream = client.GetStream();
-        await LanProtocol.WriteAsync(stream, new LanWireMessage
+        SslStream? tlsStream = null;
+        try
         {
-            Type = "hello",
-            JoinCode = pairingCode.Trim().ToUpperInvariant(),
-            DisplayName = displayName
-        }, cancellationToken).ConfigureAwait(false);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await client.ConnectAsync(host.Trim(), port, timeout.Token).ConfigureAwait(false);
+            var certificatePinRejected = false;
+            tlsStream = new SslStream(client.GetStream(), leaveInnerStreamOpen: false,
+                (_, certificate, _, _) =>
+                {
+                    if (certificate == null)
+                    {
+                        certificatePinRejected = true;
+                        return false;
+                    }
+                    var actualFingerprint = SHA256.HashData(certificate.GetRawCertData());
+                    var matches = CryptographicOperations.FixedTimeEquals(actualFingerprint, expectedFingerprint);
+                    certificatePinRejected = !matches;
+                    return matches;
+                });
 
-        var response = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
-        if (response == null)
-        {
-            client.Dispose();
-            throw new IOException("Сервер закрыл подключение до ответа.");
-        }
-        if (response.Type == "error")
-        {
-            client.Dispose();
-            throw new InvalidOperationException(response.Error ?? "Не удалось подключиться к сессии.");
-        }
-        if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
-        {
-            client.Dispose();
-            throw new IOException("Сервер прислал некорректный ответ.");
-        }
+            try
+            {
+                await tlsStream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
+                {
+                    TargetHost = host.Trim(),
+                    EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
+                    CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                }, timeout.Token).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (certificatePinRejected &&
+                (ex is AuthenticationException || ex is IOException))
+            {
+                throw new AuthenticationException(
+                    "Отпечаток сертификата мастера не совпадает. Сверь SHA-256 отпечаток с мастером.", ex);
+            }
 
-        _client = client;
-        _stream = stream;
-        SessionId = response.SessionId;
-        PlayerId = response.PlayerId;
-        DisplayName = response.DisplayName;
-        _receiveCancellation = new CancellationTokenSource();
-        _receiveTask = ReceiveLoopAsync(_receiveCancellation.Token);
-        return response;
+            // Код приглашения передаётся только после успешной проверки TLS-сертификата.
+            await LanProtocol.WriteAsync(tlsStream, new LanWireMessage
+            {
+                Type = "hello",
+                JoinCode = pairingCode.Trim().ToUpperInvariant(),
+                DisplayName = displayName,
+                PlayerId = resumePlayerId,
+                ResumeToken = resumeToken
+            }, timeout.Token).ConfigureAwait(false);
+
+            var response = await LanProtocol.ReadAsync(
+                tlsStream, timeout.Token, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
+            if (response == null)
+                throw new IOException("Сервер закрыл подключение до ответа.");
+            if (response.Type == "error")
+            {
+                try { await tlsStream.ShutdownAsync().ConfigureAwait(false); } catch { }
+                throw new InvalidOperationException(response.Error ?? "Не удалось подключиться к сессии.");
+            }
+            if (response.Type != "welcome" || string.IsNullOrWhiteSpace(response.PlayerId))
+                throw new IOException("Сервер прислал некорректный ответ.");
+
+            if (string.IsNullOrWhiteSpace(response.ResumeToken))
+                throw new InvalidDataException("Сервер не выдал ключ повторного подключения.");
+
+            _client = client;
+            _stream = tlsStream;
+            tlsStream = null; // ownership moves to the client instance
+            SessionId = response.SessionId;
+            PlayerId = response.PlayerId;
+            DisplayName = response.DisplayName;
+            ResumeToken = response.ResumeToken;
+            Interlocked.Exchange(ref _connectionState, 1);
+            Interlocked.Exchange(ref _lastPongUtcTicks, DateTime.UtcNow.Ticks);
+            _receiveCancellation = new CancellationTokenSource();
+            _receiveTask = ReceiveLoopAsync(_receiveCancellation.Token);
+            _heartbeatTask = HeartbeatLoopAsync(_receiveCancellation.Token);
+            return response;
+        }
+        catch (AuthenticationException ex)
+        {
+            throw new AuthenticationException(
+                "Не совпал SHA-256 отпечаток сертификата мастера. Проверь его у мастера и повтори подключение.", ex);
+        }
+        finally
+        {
+            if (tlsStream != null)
+                await tlsStream.DisposeAsync().ConfigureAwait(false);
+            if (_client == null)
+                client.Dispose();
+        }
     }
 
     public Task SendChatAsync(string text, string channel = "general", string? recipientPlayerId = null,
@@ -855,16 +1135,27 @@ public sealed class LanSessionClient : IAsyncDisposable
     public async Task DisconnectAsync()
     {
         var cancel = _receiveCancellation;
+        var stream = _stream;
+        var client = _client;
+        var receiveTask = _receiveTask;
+        var heartbeatTask = _heartbeatTask;
         _receiveCancellation = null;
-        try { cancel?.Cancel(); } catch { }
-        try { _client?.Close(); } catch { }
-        _client = null;
         _stream = null;
-        if (_receiveTask != null)
+        _client = null;
+        _receiveTask = null;
+        _heartbeatTask = null;
+        Interlocked.Exchange(ref _connectionState, 0);
+        try { cancel?.Cancel(); } catch { }
+        try { client?.Close(); } catch { }
+        if (receiveTask != null)
         {
-            try { await _receiveTask.ConfigureAwait(false); } catch { }
-            _receiveTask = null;
+            try { await receiveTask.ConfigureAwait(false); } catch { }
         }
+        if (heartbeatTask != null)
+        {
+            try { await heartbeatTask.ConfigureAwait(false); } catch { }
+        }
+        try { (stream as IDisposable)?.Dispose(); } catch { }
         cancel?.Dispose();
     }
 
@@ -875,7 +1166,15 @@ public sealed class LanSessionClient : IAsyncDisposable
             throw new InvalidOperationException("Клиент не подключён.");
 
         await _sendLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try { await LanProtocol.WriteAsync(stream, message, cancellationToken).ConfigureAwait(false); }
+        try
+        {
+            await LanProtocol.WriteAsync(stream, message, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            try { _client?.Close(); } catch { }
+            throw;
+        }
         finally { _sendLock.Release(); }
     }
 
@@ -890,15 +1189,48 @@ public sealed class LanSessionClient : IAsyncDisposable
             {
                 var message = await LanProtocol.ReadAsync(stream, cancellationToken, LanSessionHost.MaxServerMessageBytes).ConfigureAwait(false);
                 if (message == null) break;
+                if (string.Equals(message.Type, "pong", StringComparison.Ordinal))
+                {
+                    Interlocked.Exchange(ref _lastPongUtcTicks, DateTime.UtcNow.Ticks);
+                    continue;
+                }
                 try { MessageReceived?.Invoke(message); } catch { }
             }
         }
         catch (OperationCanceledException) { reason = "Подключение закрыто."; }
-        catch (IOException) { }
-        catch (SocketException) { }
+        catch (IOException) { reason = "Соединение с мастером прервано."; }
+        catch (SocketException) { reason = "Сетевая связь с мастером потеряна."; }
         finally
         {
+            Interlocked.Exchange(ref _connectionState, 0);
             try { Disconnected?.Invoke(reason); } catch { }
+        }
+    }
+
+    private async Task HeartbeatLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(HeartbeatIntervalSeconds), cancellationToken)
+                    .ConfigureAwait(false);
+
+                var lastPongTicks = Interlocked.Read(ref _lastPongUtcTicks);
+                if (lastPongTicks == 0 ||
+                    DateTime.UtcNow.Ticks - lastPongTicks > TimeSpan.FromSeconds(HeartbeatTimeoutSeconds).Ticks)
+                {
+                    try { _client?.Close(); } catch { }
+                    return;
+                }
+
+                await PingAsync(cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch
+        {
+            try { _client?.Close(); } catch { }
         }
     }
 
