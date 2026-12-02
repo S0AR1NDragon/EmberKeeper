@@ -489,7 +489,16 @@ public sealed class PlayerMainWindow : Window
             if (ReferenceEquals(_disconnectedHandler, disconnectedHandler))
                 _disconnectedHandler = null;
             await client.DisposeAsync();
-            _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
+            if (ex.Message.Contains("Срок повторного подключения истёк", StringComparison.OrdinalIgnoreCase))
+            {
+                _resumePlayerId = null;
+                _resumeToken = null;
+                _connectStatus.Text = ex.Message + " Нажми «Подключиться» ещё раз.";
+            }
+            else
+            {
+                _connectStatus.Text = "Не удалось подключиться: " + ex.Message;
+            }
         }
     }
 
