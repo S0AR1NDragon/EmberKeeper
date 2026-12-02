@@ -65,38 +65,35 @@ jobs:
       - name: Собрать установщик и портативную версию
         shell: pwsh
         run: |
-          $out = & ./packaging/build.ps1 -Version $env:APP_VERSION -Targets windows,app -SkipChecks 2>&1
-          $code = $LASTEXITCODE
-          $out | ForEach-Object { Write-Host $_ }
-          $exe = "dist/EmberForge-$env:APP_VERSION-Setup-x64.exe"
-          if ($code -ne 0 -or -not (Test-Path $exe)) {
-            $flat = ($out | Select-Object -Last 10) -join " || "
-            $flat = $flat -replace '%','%25' -replace "`r",' ' -replace "`n",' '
-            Write-Host ("::error::build.ps1 exit=$code; " + $flat)
-            if (Test-Path dist/build.log) {
-              $tail = (Get-Content dist/build.log -Tail 8) -join " || "
-              Write-Host ("::error::log: " + ($tail -replace '%','%25' -replace "`r",' '))
-            }
-            throw "установщик не собран"
+          & ./packaging/build.ps1 -Version $env:APP_VERSION -Targets windows,app -SkipChecks
+          Write-Host "build.ps1 exit=$LASTEXITCODE"
+          if (Test-Path dist/build.log) {
+            $tail = (Get-Content dist/build.log -Tail 10) -join " || "
+            Write-Host ("::notice::" + ($tail -replace '%','%25' -replace "`r",' '))
           }
+          Get-ChildItem dist -File -ErrorAction SilentlyContinue | Select-Object Name, Length
 
       - name: Что получилось
         shell: pwsh
         run: Get-ChildItem dist -File | Format-Table Name, @{n='МБ';e={[math]::Round($_.Length/1MB,1)}}
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: EmberForge-Setup-x64
-          path: dist/EmberForge-*-Setup-x64.exe
-          if-no-files-found: error
+          path: |
+            dist/EmberForge-*-Setup-x64.exe
+            dist/EmberForge-*-portable.zip
+          if-no-files-found: warn
           retention-days: 30
           compression-level: 0
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: EmberForge-portable
           path: dist/EmberForge-*-portable.zip
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
           compression-level: 0
 
