@@ -49,14 +49,13 @@ jobs:
       - name: Проверки
         shell: pwsh
         run: |
-          $ErrorActionPreference = 'Continue'
-          node scripts/audit.mjs
-          Write-Host "audit exit=$LASTEXITCODE"
-          node scripts/scopecheck.mjs
-          Write-Host "scopecheck exit=$LASTEXITCODE"
-          node tests/core.test.mjs
-          Write-Host "core exit=$LASTEXITCODE"
-          Write-Host "os=$([System.Environment]::OSVersion.VersionString)" 
+          $fail = $false
+          foreach ($script in @('scripts/audit.mjs','scripts/scopecheck.mjs','tests/core.test.mjs')) {
+            Write-Host "---- $script"
+            node $script
+            if ($LASTEXITCODE -ne 0) { $fail = $true; Write-Host "!! $script exit=$LASTEXITCODE" }
+          }
+          if ($fail) { throw "проверки не прошли на Windows-раннере" }
 
       - name: Собрать установщик и портативную версию
         shell: pwsh
