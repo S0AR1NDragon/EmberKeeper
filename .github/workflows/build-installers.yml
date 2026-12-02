@@ -90,11 +90,22 @@ jobs:
           java-version: '21'
 
       - name: Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: 'true'
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Проверить Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls -d "$ANDROID_HOME" 2>/dev/null || echo "нет ANDROID_HOME"
+          which sdkmanager || true
+          sdkmanager --version || true
 
       - name: Оболочка Capacitor
         run: bash packaging/android/make-shell.sh
@@ -143,13 +154,21 @@ jobs:
           npm run dist:win
 
       - name: Найти артефакты
+        if: always()
         shell: pwsh
-        run: Get-ChildItem ../../dist/electron -Recurse -Include *.exe | Select-Object FullName, Length
+        run: |
+          if (Test-Path ../../dist/electron) {
+            Get-ChildItem ../../dist/electron -Recurse -Include *.exe | Select-Object FullName, Length
+          } else {
+            Write-Host "каталог ../../dist/electron отсутствует"
+            Get-ChildItem ../.. -Directory | Select-Object Name
+          }
 
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: EmberForge-Electron
-          path: dist/electron/*.exe
+          path: dist/electron/**/*.exe
           if-no-files-found: error
           retention-days: 30
           compression-level: 0
