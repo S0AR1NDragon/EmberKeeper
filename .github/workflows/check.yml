@@ -12,32 +12,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Найти каталог приложения
-        id: app
-        run: |
-          if [ -f emberforge/index.html ]; then echo "dir=emberforge" >> "$GITHUB_OUTPUT";
-          else echo "dir=." >> "$GITHUB_OUTPUT"; fi
-
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
-          cache: npm
-          cache-dependency-path: ${{ steps.app.outputs.dir }}/package-lock.json
-
       - name: Установить тестовые зависимости
-        working-directory: ${{ steps.app.outputs.dir }}
         run: npm install --no-save acorn acorn-walk jsdom fake-indexeddb
 
       - name: Аудит импортов и стилей
-        working-directory: ${{ steps.app.outputs.dir }}
         run: node scripts/audit.mjs
 
       - name: Неразрешённые идентификаторы
-        working-directory: ${{ steps.app.outputs.dir }}
         run: node scripts/scopecheck.mjs
 
       - name: Тесты логики, взаимодействий и LAN
-        working-directory: ${{ steps.app.outputs.dir }}
         run: |
           node tests/core.test.mjs
           node tests/interaction.test.mjs
@@ -45,5 +32,4 @@ jobs:
           node tests/edge.test.mjs
 
       - name: Смоук всех разделов
-        working-directory: ${{ steps.app.outputs.dir }}
         run: node scripts/smoke.mjs
