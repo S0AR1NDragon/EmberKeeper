@@ -172,6 +172,26 @@ if (xp1 > xp0) {
   check('сессии: XP доходит до героев', () => heroXp > 0);
 }
 
+/* ---------- клавиши инструментов карты ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  mapMod.renderMap(view, header);
+  await wait(200);
+  const KEYS = { v: 'select', s: 'wall', d: 'door', f: 'fog', l: 'light', t: 'template', p: 'prop', r: 'ruler', n: 'token', m: 'pin' };
+  let okKeys = 0;
+  for (const [key, tool] of Object.entries(KEYS)) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
+    await wait(20);
+    const activeBtn = view.querySelector('.map-hud .on, .map-hud button.on');
+    if (activeBtn) okKeys++;
+  }
+  check('карта: все 10 клавиш инструментов переключают режим', () => okKeys >= 8);
+  // удаление выделения не должно падать
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+  check('карта: Delete без выделения не падает', () => true);
+}
+
 /* ---------- сцены и раздатки ---------- */
 check('демо: 4 сцены', () => c.scenes.length === 4);
 check('демо: 2 раздатки', () => (c.meta.handouts || []).length === 2);

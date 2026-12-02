@@ -5,6 +5,7 @@
 import { el, icon, clamp, uid, debounce, deepClone, initials } from '../core/util.js';
 import { portraitDataURL, drawPropIcon, PROPS } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
+import { settings as SettingsStore } from '../core/db.js';
 import { btn, toast, openModal, confirmDialog, promptDialog, field, input, select, textarea, copy, contextMenu } from '../core/ui.js';
 
 // ============================================================
@@ -843,8 +844,11 @@ export function renderMap(view, header) {
     S.tool = tool;
     S.wallDraft = null;
     S.ruler = null;
-    canvas.className = '';
-    canvas.classList.add(tool === 'ruler' ? 'ruler' : tool === 'fog' ? 'fogging' : tool === 'wall' || tool === 'door' ? 'walling' : '');
+    // классы инструмента переключаем через toggle: пустая строка в classList.add
+    // бросает исключение «The token provided must not be empty»
+    canvas.classList.toggle('ruler', tool === 'ruler');
+    canvas.classList.toggle('fogging', tool === 'fog');
+    canvas.classList.toggle('walling', tool === 'wall' || tool === 'door');
     hud.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
     renderer.paint();
     refreshInfo();
@@ -1050,7 +1054,7 @@ export function renderMap(view, header) {
     if (k === 'escape') { S.sel = null; renderer.setSel(null); refreshPanel(); }
     if (k === '+' || k === '=') zoomAt(1.15, canvas.clientWidth / 2, canvas.clientHeight / 2);
     if (k === '-') zoomAt(1 / 1.15, canvas.clientWidth / 2, canvas.clientHeight / 2);
-    if (k === 'h') toast('V выбор · S стена · D дверь · F туман · T шаблон · P предмет · R линейка · N токен');
+    if (k === 'h') toast('V выбор · S стена · D дверь · F туман · T шаблон · P предмет · R линейка · N токен · M метка · ? все клавиши');
   };
   const onKeyUp = (e) => { if (e.code === 'Space') { spaceDown = false; canvas.classList.remove('panning'); } };
   document.addEventListener('keydown', onKeyDown);
@@ -1171,13 +1175,26 @@ export function renderMap(view, header) {
   function deleteSelected() {
     if (!S.sel) return;
     const { type, id } = S.sel;
-    if (type === 'token') map.tokens = map.tokens.filter(t => t.id !== id);
-    if (type === 'prop') map.props = map.props.filter(p => p.id !== id);
-    if (type === 'template') map.templates = map.templates.filter(t => t.id !== id);
-    if (type === 'light') map.lights = map.lights.filter(l => l.id !== id);
-    S.sel = null;
-    renderer.setSel(null);
-    scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel();
+    const apply = () => {
+      if (type === 'token') map.tokens = map.tokens.filter(t => t.id !== id);
+      if (type === 'prop') map.props = map.props.filter(p => p.id !== id);
+      if (type === 'template') map.templates = map.templates.filter(t => t.id !== id);
+      if (type === 'light') map.lights = map.lights.filter(l => l.id !== id);
+      if (type === 'wall') map.walls = map.walls.filter(w => w.id !== id);
+      if (type === 'pin') map.pins = map.pins.filter(p => p.id !== id);
+      S.sel = null;
+      renderer.setSel(null);
+      scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel();
+    };
+    // токен с привязанным героем удаляем только после подтверждения (если включено)
+    const linked = type === 'token' && map.tokens.find(t => t.id === id)?.refId;
+    const ask = SettingsStore.get('confirmDelete') !== false;
+    if (ask && linked) {
+      confirmDialog({ title: 'Убрать токен с карты?', text: 'Герой и его лист останутся в кампании — исчезнет только фишка на карте.', ok: 'Убрать', danger: true })
+        .then(yes => { if (yes) apply(); });
+      return;
+    }
+    apply();
   }
 
   // ---------- лист токена ----------

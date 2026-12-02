@@ -241,6 +241,19 @@ for (const [file, { src }] of exportsMap) {
 }
 if (a11y.length) notes.push(`· доступность: ${a11y.length} кнопок без подписи (не критично)`);
 
+// ---------- 10. ловушки DOM: пустые классы и т.п. ----------
+for (const [file, { src }] of exportsMap) {
+  const lines = src.split('\n');
+  lines.forEach((line, i) => {
+    if (/classList\.(add|remove|toggle)\([^)]*\?\s*'[^']*'\s*:\s*''/.test(line)) {
+      problems.push(`✗ ${rel(file)}:${i + 1}: classList с возможной пустой строкой (бросает исключение)`);
+    }
+    if (/classList\.add\(\s*''\s*\)/.test(line)) {
+      problems.push(`✗ ${rel(file)}:${i + 1}: classList.add('')`);
+    }
+  });
+}
+
 // ---------- вывод ----------
 console.log(`модулей: ${jsFiles.length}`);
 console.log(`связей: ${resolved.size}`);

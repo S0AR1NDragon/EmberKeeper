@@ -31,7 +31,9 @@ export const applySettings = (s) => {
   const reduce = !!s.honorMotion || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
   if (reduce) root.dataset.reduce = '1'; else delete root.dataset.reduce;
 
-  window.dispatchEvent(new CustomEvent('emberforge:settings', { detail: s }));
+  // CustomEvent берём из window: в тестах и во фреймах это другой realm
+  const Ev = window.CustomEvent || CustomEvent;
+  window.dispatchEvent(new Ev('emberforge:settings', { detail: s }));
 };
 
 const THEMES = [
