@@ -73,8 +73,6 @@ globalThis.fetch = (i, o) => {
   return nf(u.startsWith('http') ? u : 'http://127.0.0.1:8137/' + u.replace(/^\.?\//, ''), o);
 };
 
-const T0 = Date.now();
-const stage = (m) => console.log(`[этап +${((Date.now() - T0) / 1000).toFixed(1)}с] ${m}`);
 const errors = [];
 const oe = console.error;
 console.error = (...a) => errors.push(a.map((x) => (x?.stack) || String(x)).join(' ').slice(0, 500));
@@ -243,15 +241,12 @@ if (xp1 > xp0) {
 }
 
 /* ---------- карта: перетаскивание токенов мышью ---------- */
-stage('перетаскивание: начало');
 {
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
   const mapInst = mapMod.renderMap(view, header);
-  stage('перетаскивание: renderMap');
   await wait(200);
   const canvas = view.querySelector('map-canvas, canvas');
-  stage('перетаскивание: канвас ' + (canvas ? 'есть' : 'НЕТ'));
   const st = await import(url('js/core/store.js'));
   // свой токен в центре карты: не зависим от демо-данных и не упираемся в край при клампе
   const tok = st.newToken({ name: 'Миара-тест', type: 'player', x: Math.floor(m.cols / 2) - 4, y: Math.floor(m.rows / 2) - 4, cells: 1 });
@@ -274,12 +269,10 @@ stage('перетаскивание: начало');
   const [x1, y1] = scr(tok.x + tok.cells / 2, tok.y + tok.cells / 2);
   const [x2, y2] = scr(tok.x + tok.cells / 2 + 2, tok.y + tok.cells / 2 + 2);
   errors.length = 0;
-  stage(`перетаскивание: старт из [${x1.toFixed(0)},${y1.toFixed(0)}] в [${x2.toFixed(0)},${y2.toFixed(0)}], кэш канваса ${canvas.clientWidth}x${canvas.clientHeight}`);
   fire('pointerdown', x1, y1);
   fire('pointermove', x2, y2);
   fire('pointerup', x2, y2);
   await wait(80);
-  stage(`перетаскивание: токен ${start.x},${start.y} → ${tok.x},${tok.y}, ошибок ${errors.length}`);
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
   m.tokens = m.tokens.filter((t) => t !== tok);
