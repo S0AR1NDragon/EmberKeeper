@@ -86,7 +86,7 @@ function buildRail() {
       ),
       el('div', { class: 'row', style: { alignItems: 'center', gap: '6px', marginTop: '2px' } },
         el('div', { class: 'ver grow' }, 'v' + (window.__emberVersion || '—') + ' · офлайн'),
-        el('button', { class: 'btn sm ghost icon', title: 'Проверить обновление', 'data-update-btn': '1', onclick: () => window.__openUpdater ? window.__openUpdater(null, { force: true }) : null }, icon('refresh')),
+        el('button', { class: 'btn sm ghost icon', title: 'Проверить обновление', 'data-update-btn': '1', onclick: checkUpdatesNow }, icon('refresh')),
       ),
     ),
   );
@@ -457,6 +457,18 @@ function armBootWatchdog() {
 }
 armBootWatchdog();
 
+// кнопка «проверить обновление»: модуль окна грузим по требованию
+async function checkUpdatesNow() {
+  try {
+    if (!window.__openUpdater) {
+      const ui = await import('./features/updater-ui.js');
+      window.__openUpdater = ui.openUpdaterFor;
+    }
+    window.__openUpdater(null, { force: true });
+  } catch (e) {
+    console.warn('окно обновления', e);
+  }
+}
 
 async function bootApp() {
   const t0 = performance.now();
