@@ -5,7 +5,7 @@
 import { el, icon, clamp, uid } from './core/util.js';
 import { dimDiagnostics, reportDim } from './core/dim.js';
 import { settings as SettingsStore, db } from './core/db.js';
-import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge } from './core/ui.js';
+import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge, closeMenus } from './core/ui.js';
 import {
   App, bus, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate,
   newLight, createCampaign, loadRegistry, flushAll,
@@ -413,7 +413,7 @@ document.addEventListener('keydown', (e) => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(tag) || document.activeElement?.isContentEditable;
 
   if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); return; }
-  if (e.key === 'Escape') { closeRail(); return; }
+  if (e.key === 'Escape') { closeMenus(); closeRail(); return; }
   if (typing) return;
 
   if (e.key === '?') { e.preventDefault(); openHotkeys(); return; }

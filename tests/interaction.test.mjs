@@ -334,6 +334,29 @@ if (xp1 > xp0) {
   check('стол: в панели нет текста «nullnull»', () => !/nullnull/.test(txt) && !/\bnull\b/.test(txt));
 }
 
+/* ---------- карта: Esc не глохнет от чужих перехватчиков ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(150);
+  const hint = view.querySelector('.map-hintbar');
+  // имитируем «зависший» capture-перехватчик (модалка/меню, которую закрыли не через close)
+  const hijack = (e) => { if (e.key === 'Escape') e.stopImmediatePropagation(); };
+  window.document.addEventListener('keydown', hijack, true);
+  const roomBtn = [...view.querySelectorAll('.map-ribbon button')].find((b) => /Комната/.test(b.textContent));
+  check('карта: кнопка «Комната» на месте', () => !!roomBtn);
+  if (roomBtn) {
+    roomBtn.click();
+    await wait(40);
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(40);
+    check('карта: Esc выходит из комнаты даже при чужом перехватчике', () => /Выбор/.test(hint.textContent));
+  }
+  window.document.removeEventListener('keydown', hijack, true);
+  mapInst?.destroy?.();
+}
+
 /* ---------- защита от двойного клика ---------- */
 {
   const ui = await import(url('js/core/ui.js'));

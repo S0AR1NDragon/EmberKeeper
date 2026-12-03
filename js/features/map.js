@@ -1091,6 +1091,8 @@ export function renderMap(view, header) {
 
   // пробел — панорама
   const onKeyDown = (e) => {
+    // capture-фаза: при открытой модалке клавиши принадлежат ей, карту не трогаем
+    if (e.key !== 'Escape' && (document.getElementById('layer-modals')?.childElementCount || 0)) return;
     if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { spaceDown = true; canvas.classList.add('panning'); }
     if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
     const k = e.key.toLowerCase();
@@ -1110,15 +1112,10 @@ export function renderMap(view, header) {
     if (k === 'h') toast('V выбор · S стена · D дверь · F туман · L свет · T шаблон · P предмет · R линейка · N токен · M метка · G сетка');
   };
   const onKeyUp = (e) => { if (e.code === 'Space') { spaceDown = false; canvas.classList.remove('panning'); } };
-  // Один экран карты вешает обработчики на document. Если предыдущий экземпляр
-  // не успел убраться (повторный рендер, переход), его keydown гасит Esc уже
-  // у нового экземпляра — поэтому чужие обработчики карты снимаем сразу.
-  window.__emberMapKeys?.forEach(({ down, up }) => {
-    document.removeEventListener('keydown', down);
-    document.removeEventListener('keyup', up);
-  });
-  window.__emberMapKeys = [{ down: onKeyDown, up: onKeyUp }];
-  document.addEventListener('keydown', onKeyDown);
+  // capture-фаза: карта получает Esc раньше модалок и меню. Если те оставили
+  // «зависший» перехватчик (stopImmediatePropagation), Esc на карте не глохнет.
+  // При открытой модалке клавиши ей и принадлежат — см. проверку в onKeyDown.
+  document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('keyup', onKeyUp);
 
   // ---------- попадания ----------
@@ -1959,9 +1956,8 @@ export function renderMap(view, header) {
 
   return {
     destroy() {
-      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp);
-      if (window.__emberMapKeys?.some((e) => e.down === onKeyDown)) window.__emberMapKeys = null;
       window.removeEventListener('resize', onResize);
       offMap(); offInitiative();
       renderer.destroy();

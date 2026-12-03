@@ -163,7 +163,12 @@ export function openDrawer({ title = '', sub = '', body = null, foot = null, sid
   };
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', onKey, true);
-  return { close, body: bodyEl, box, head, setTitle(t) { const n = head.querySelector('.ttl'); if (n) n.textContent = t; } };
+  // иначе каждый открытый/закрытый ящик оставлял висеть перехватчик Esc
+  return {
+    close() { document.removeEventListener('keydown', onKey, true); close(); },
+    body: bodyEl, box, head,
+    setTitle(t) { const n = head.querySelector('.ttl'); if (n) n.textContent = t; },
+  };
 }
 
 // ---------------- контекстное меню ----------------
@@ -190,12 +195,9 @@ export function contextMenu(x, y, items) {
     if (!menu.contains(e.target)) closeMenus();
   };
   setTimeout(() => document.addEventListener('pointerdown', dismiss), 0);
-  document.addEventListener('keydown', escClose, true);
-  function escClose(e) { if (e.key === 'Escape') closeMenus(); }
-  menu.__cleanup = () => {
-    document.removeEventListener('pointerdown', dismiss);
-    document.removeEventListener('keydown', escClose, true);
-  };
+  // Esc закрывает меню через closeTopMenu (см. main.js) — здесь capture-перехватчик
+  // висел до выбора пункта и глушил Esc у карты
+  menu.__cleanup = () => document.removeEventListener('pointerdown', dismiss);
   return menu;
 }
 
