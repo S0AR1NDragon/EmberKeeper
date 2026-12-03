@@ -424,6 +424,36 @@ document.addEventListener('keydown', (e) => {
 
 // ---------------- запуск ----------------
 
+// Если старт затянулся, окно не должно оставаться тёмной заставкой без выхода.
+// Через 8 секунд показываем кнопки, через 20 — объясняем причину.
+function armBootWatchdog() {
+  const help = document.getElementById('boot-help');
+  const sub = document.getElementById('boot-sub');
+  const errLine = document.getElementById('boot-err');
+  const started = Date.now();
+  window.__bootStage = 'сборка оболочки';
+  const showHelp = (msg) => {
+    if (!document.getElementById('boot')) return;
+    if (sub) sub.textContent = 'что-то пошло не так';
+    if (errLine && msg) errLine.textContent = msg;
+    if (help) help.hidden = false;
+  };
+  setTimeout(() => { if (document.getElementById('boot') && !document.body.dataset.booted) showHelp(); }, 8000);
+  setTimeout(() => {
+    if (!document.getElementById('boot') || document.body.dataset.booted) return;
+    showHelp(`Этап: ${window.__bootStage || 'неизвестно'} · прошло ${Math.round((Date.now() - started) / 1000)} с`);
+  }, 20000);
+  window.addEventListener('error', (e) => {
+    if (!document.getElementById('boot')) return;
+    showHelp('Ошибка: ' + (e.message || e.error?.message || 'неизвестная') + ' — ' + (e.filename || '').split('/').pop());
+  });
+  window.addEventListener('unhandledrejection', (e) => {
+    if (!document.getElementById('boot')) return;
+    showHelp('Сбой загрузки: ' + (e.reason?.message || String(e.reason)));
+  });
+}
+armBootWatchdog();
+
 async function bootApp() {
   const t0 = performance.now();
   // тема
@@ -432,10 +462,12 @@ async function bootApp() {
   const bodyFont = SettingsStore.get('bodyFont');
   if (bodyFont) document.documentElement.dataset.body = bodyFont;
   // остальные настройки (плотность, масштабы, движение) — из того же applySettings
+  window.__bootStage = 'импорт настроек';
   const { applySettings } = await import('./features/settings.js');
   try { applySettings(SettingsStore.load()); } catch (e) { console.warn('settings', e); }
 
   try {
+    window.__bootStage = 'открытие хранилища';
     await App.init();
     if (!App.c) throw new Error('кампания не загрузилась');
     // демо-кампания при первом запуске
@@ -448,6 +480,7 @@ async function bootApp() {
     }
   } catch (e) {
     console.error('boot failed', e);
+    document.body.dataset.booted = '1';
     view.replaceChildren(emptyState({
       icon: 'flame', title: 'Не удалось запустить',
       text: 'Браузер мог заблокировать IndexedDB (приватный режим?). Попробуйте обычное окно или откройте через localhost.',
@@ -457,6 +490,7 @@ async function bootApp() {
     return;
   }
 
+  window.__bootStage = 'построение меню';
   buildRail();
   buildMobileBar();
 
@@ -478,7 +512,9 @@ async function bootApp() {
     navigator.serviceWorker.register('sw.js').catch(() => {});
   }
 
+  window.__bootStage = 'открытие раздела';
   Router.start();
+  document.body.dataset.booted = '1';
   const dt = Math.round(performance.now() - t0);
   // скрываем заставку
   setTimeout(() => {

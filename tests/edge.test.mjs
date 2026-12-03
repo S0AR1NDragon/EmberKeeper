@@ -213,6 +213,21 @@ if (fatal.length) {
   console.log('\nconsole.error:');
   for (const e of fatal.slice(0, 6)) console.log('  · ' + e.split('\n')[0]);
 }
+/* ---------- окно не должно остаться тёмной ловушкой ---------- */
+{
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  await ta('заставка: есть аварийный блок', async () => /id="boot-help"/.test(html));
+  await ta('заставка: есть выход без данных', async () => /Продолжить без данных/.test(html));
+  const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  await ta('заставка: работает сторож загрузки', async () => /armBootWatchdog/.test(main) && /__bootStage/.test(main));
+  await ta('заставка: загрузка помечается завершённой', async () => /dataset\.booted/.test(main));
+
+  const el = fs.readFileSync(path.join(ROOT, 'packaging/electron/main.cjs'), 'utf8');
+  await ta('Electron: сбой загрузки показывается текстом', async () => /did-fail-load/.test(el) && /render-process-gone/.test(el));
+  await ta('Electron: есть «Открыть в браузере»', async () => /Открыть в браузере/.test(el));
+  await ta('Electron: никаких запросов на localhost через прокси', async () => !/http:\/\/localhost/.test(el));
+}
+
 console.log(`\n${fail ? '✗' : '✓'} ${pass} прошло, ${fail} провалилось`);
 dom.window.close();
 process.exit(fail ? 1 : 0);

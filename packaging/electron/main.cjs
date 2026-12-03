@@ -11,6 +11,23 @@ const fs = require('node:fs');
 const net = require('node:net');
 const http = require('node:http');
 
+// Запросы строго на 127.0.0.1 и в обход системного прокси/VPN: иначе
+// «localhost» может уйти в прокси и повиснуть (та же беда, что в лаунчере).
+const loopback = { host: '127.0.0.1', family: 4, agent: false };
+function httpGetJson(url, timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (v) => { if (!done) { done = true; resolve(v); } };
+    const req = http.get(url, loopback, (res) => {
+      let body = '';
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => { try { finish(JSON.parse(body)); } catch { finish(null); } });
+    });
+    req.setTimeout(timeoutMs, () => { req.destroy(); finish(null); });
+    req.on('error', () => finish(null));
+  });
+}
+
 const ROOT = path.join(__dirname, '..');           // каталог с server.mjs
 let serverProc = null;
 let win = null;
@@ -46,7 +63,7 @@ function startServer(port) {
     let log = '';
     serverProc.stdout.on('data', (d) => {
       log += d.toString();
-      if (!settled && log.includes('"ready":true')) { settled = true; resolve(`http://localhost:${port}/`); }
+      if (!settled && log.includes('"ready":true')) { settled = true; resolve(`http://127.0.0.1:${port}/`); }
     });
     serverProc.stderr.on('data', (d) => { log += d.toString(); });
     serverProc.on('exit', (code) => {
@@ -54,10 +71,10 @@ function startServer(port) {
     });
     setTimeout(() => {
       if (settled) return;
-      // на случай, если stdout не поймали — проверяем HTTP напрямую
-      http.get(`http://localhost:${port}/api/info`, (res) => {
-        if (res.statusCode === 200 && !settled) { settled = true; resolve(`http://localhost:${port}/`); }
-      }).on('error', () => {});
+      // на случай, если stdout не поймали — проверяем HTTP напрямую, без прокси
+      httpGetJson(`http://127.0.0.1:${port}/api/info`).then((info) => {
+        if (!settled && info) { settled = true; resolve(`http://127.0.0.1:${port}/`); }
+      });
     }, 1500);
     setTimeout(() => {
       if (!settled) { settled = true; reject(new Error(`сервер не поднялся за 15 с.\n${log.slice(0, 500)}`)); }
@@ -88,6 +105,34 @@ function createWindow() {
 
   win.once('ready-to-show', () => win.show());
 
+  // окно никогда не должно остаться тёмным: любая ошибка страницы видна в нём
+  const showFailure = (text) => {
+    if (!win || win.isDestroyed()) return;
+    const html = `<!doctype html><meta charset="utf-8"><style>
+      body{margin:0;height:100vh;display:grid;place-items:center;background:#0e0b09;color:#f3e8d6;
+           font:14px/1.55 'Segoe UI',system-ui,sans-serif}
+      .b{max-width:560px;padding:26px;border:1px solid #33291f;border-radius:14px;background:#191410}
+      h1{margin:0 0 10px;font-size:19px;color:#f0c27b} pre{white-space:pre-wrap;color:#cbb9a2;font-size:12px;
+      max-height:260px;overflow:auto;background:#14100d;padding:10px;border-radius:8px}
+      button{margin-top:14px;background:#cf8a3e;color:#2a1808;border:0;border-radius:9px;padding:9px 16px;font:700 13px sans-serif;cursor:pointer}
+      p{margin:6px 0;color:#cbb9a2}</style>
+      <div class="b"><h1>EmberKeeper не смог открыть интерфейс</h1>
+      <p>Приложение запустилось, но страница не загрузилась. Ниже — причина.</p>
+      <pre>${String(text).replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[c]))}</pre>
+      <p>Если ошибка повторяется, нажмите «Открыть в браузере» в меню «EmberKeeper».</p>
+      <button onclick="location.reload()">Перезагрузить</button></div>`;
+    win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+  };
+
+  win.webContents.on('did-fail-load', (_e, code, desc, url) => {
+    // -3 = ERR_ABORTED, обычно навигация внутри приложения, это не сбой
+    if (code === -3) return;
+    showFailure(`Не удалось загрузить ${url || baseUrl}\n${desc} (код ${code})`);
+  });
+  win.webContents.on('render-process-gone', (_e, details) => {
+    showFailure(`Окно приложения было закрыто системой: ${details.reason}.\nПопробуйте открыть программу снова.`);
+  });
+
   // внешние ссылки — в системный браузер, не в приложении
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url) && !url.startsWith(baseUrl)) { shell.openExternal(url); return { action: 'deny' }; }
@@ -113,6 +158,7 @@ function buildMenu(playersUrl) {
       label: 'EmberKeeper',
       submenu: [
         { label: 'Открыть экран игроков', click: () => playersUrl && shell.openExternal(playersUrl) },
+        { label: 'Открыть в браузере', click: () => baseUrl && shell.openExternal(baseUrl) },
         { type: 'separator' },
         { role: 'reload', label: 'Обновить' },
         { role: 'toggleDevTools', label: 'Инструменты разработчика' },
@@ -165,19 +211,9 @@ else {
       // узнаём адрес экрана игроков для меню
       let playersUrl = null;
       try {
-        playersUrl = await new Promise((resolve) => {
-          http.get(`${baseUrl}api/info`, (res) => {
-            let body = '';
-            res.on('data', (c) => { body += c; });
-            res.on('end', () => {
-              try {
-                const info = JSON.parse(body);
-                const ip = info.ips?.[0]?.address;
-                resolve(ip ? `http://${ip}:${port}/player.html` : null);
-              } catch { resolve(null); }
-            });
-          }).on('error', () => resolve(null));
-        });
+        const info = await httpGetJson(`${baseUrl}api/info`);
+        const ip = info?.ips?.[0]?.address;
+        playersUrl = ip ? `http://${ip}:${port}/player.html` : null;
       } catch { }
 
       createWindow();

@@ -89,7 +89,17 @@
     <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true"><path d="M32 6c8 9 18 18 18 30a18 18 0 1 1-36 0C14 24 24 15 32 6z" fill="url(#g1)"/><path d="M32 26c3.4 4 7 7.6 7 12.4A7 7 0 1 1 25 38.4C25 33.6 28.6 30 32 26z" fill="#0e0b09" opacity=".8"/><defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd79b"/><stop offset="1" stop-color="#b5432f"/></linearGradient></svg>
   </div>
   <div class="boot-title">EmberKeeper</div>
-  <div class="boot-sub">разжигаю угли…</div>
+  <div class="boot-sub" id="boot-sub">разжигаю угли…</div>
+  <!-- аварийный выход: если что-то пошло не так, окно не должно оставаться тёмной ловушкой -->
+  <div id="boot-help" class="boot-help" hidden>
+    <p>Загрузка идёт слишком долго. Это бывает при первом запуске или если браузер
+       заблокировал локальное хранилище.</p>
+    <div class="row">
+      <button class="btn primary" onclick="location.reload()">Перезагрузить</button>
+      <button class="btn" onclick="document.getElementById('boot').remove();document.getElementById('shell').hidden=false;">Продолжить без данных</button>
+    </div>
+    <p class="tiny"><span id="boot-err"></span></p>
+  </div>
 </div>
 
 <div id="shell" class="shell" hidden>

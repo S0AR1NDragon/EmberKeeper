@@ -114,7 +114,7 @@
 * { box-sizing: border-box; }
 html, /* своя картинка-подложка: затемняем её, чтобы текст оставался читаемым */
 body::before {
-  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-image: var(--bg-art); background-size: cover; background-position: center;
   opacity: .18; filter: saturate(.8);
 }
@@ -179,12 +179,20 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .boot-mark { animation: ember-pulse 2.2s ease-in-out infinite; filter: drop-shadow(0 0 30px rgba(210,84,47,.5)); }
 .boot-title { font-family: var(--font-display); font-size: 34px; letter-spacing: .04em; }
 .boot-sub { color: var(--muted); font-size: 12.5px; letter-spacing: .08em; text-transform: uppercase; }
+.boot-help {
+  max-width: 440px; margin-top: 16px; padding: 14px 16px; border-radius: 12px;
+  background: var(--panel); border: 1px solid var(--line); color: var(--ink-2);
+  font-size: 12.5px; line-height: 1.5; text-align: left; box-shadow: var(--shadow-sm);
+}
+.boot-help p { margin: 0 0 10px; }
+.boot-help .row { display: flex; gap: 8px; flex-wrap: wrap; }
+.boot-help .tiny { margin: 8px 0 0; color: var(--faint); font-size: 10.5px; word-break: break-word; }
 @keyframes ember-pulse { 0%,100% { transform: scale(1); opacity: .92; } 50% { transform: scale(1.06); opacity: 1; } }
 
 /* ---------------- каркас ---------------- */
 
 .shell {
-  position: relative; z-index: 1;
+  position: relative; z-index: 1; pointer-events: auto;
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
   height: 100vh; height: 100dvh;
@@ -278,6 +286,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .view { flex: 1; min-height: 0; overflow: auto; position: relative; }
 .view.no-scroll { overflow: hidden; }
 .view > .page { animation: page-in .28s cubic-bezier(.2,.8,.25,1); }
+/* если анимации отключены на уровне ОС/движка, элемент не должен остаться прозрачным */
+@media (prefers-reduced-motion: reduce) { .view > .page { animation: none; opacity: 1; transform: none; } }
 @keyframes page-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .001s !important; transition-duration: .001s !important; }
@@ -685,6 +695,8 @@ html[data-reduce="1"] *, html[data-reduce="1"] *::before, html[data-reduce="1"] 
   transition-duration: .001ms !important;
   scroll-behavior: auto !important;
 }
+/* короткая анимация не должна «застрять» в прозрачном начальном кадре */
+html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !important; }
 
 /* кнопка занята асинхронной работой */
 .btn.busy { opacity: .6; pointer-events: none; }
