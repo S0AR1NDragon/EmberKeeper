@@ -1,12 +1,12 @@
 // ============================================================
-// EmberForge · service worker
+// EmberKeeper · service worker
 // Приложение должно открываться в подвале без интернета.
 //  · shell (html/css/js/svg/шрифты) — cache-first после установки
 //  · картинки карт — stale-while-revalidate
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'ef-v1.0.5';
+const VERSION = 'emberkeeper-v1.10.0';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -77,7 +77,7 @@ self.addEventListener('install', (e) => {
     }));
     // оболочка неполная — помечаем: в fetch офлайн-фолбэк на index.html
     // всё равно отработает, а при первом же онлайне кэш доберётся
-    if (failed) console.warn(`EmberForge SW: ${failed} файлов не скачались — оболочка неполная`);
+    if (failed) console.warn(`EmberKeeper SW: ${failed} файлов не скачались — оболочка неполная`);
     await self.skipWaiting();
   })());
 });
@@ -154,7 +154,7 @@ self.addEventListener('fetch', (event) => {
       } catch {
         const hit = await cache.match(url.pathname.endsWith('player.html') ? './player.html' : key);
         if (hit) return hit;
-        return new Response('<!doctype html><meta charset="utf-8"><body style="background:#0b0806;color:#e9c894;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">🔥</div><h1>EmberForge</h1><p>Нет сети, а оболочка ещё не сохранена.<br>Подключитесь один раз — дальше всё работает офлайн.</p></div></body>', { headers: { 'content-type': 'text/html; charset=utf-8' }, status: 200 });
+        return new Response('<!doctype html><meta charset="utf-8"><body style="background:#0b0806;color:#e9c894;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">🔥</div><h1>EmberKeeper</h1><p>Нет сети, а оболочка ещё не сохранена.<br>Подключитесь один раз — дальше всё работает офлайн.</p></div></body>', { headers: { 'content-type': 'text/html; charset=utf-8' }, status: 200 });
       }
     })());
     return;

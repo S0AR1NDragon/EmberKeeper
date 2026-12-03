@@ -1,6 +1,6 @@
 {
-  "appId": "app.emberforge.dm",
-  "appName": "EmberForge",
+  "appId": "app.emberkeeper.dm",
+  "appName": "EmberKeeper",
   "webDir": "www",
   "bundledWebRuntime": false,
   "android": {

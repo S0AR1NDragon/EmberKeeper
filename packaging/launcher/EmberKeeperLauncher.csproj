@@ -4,8 +4,9 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>EmberForgeSetup</AssemblyName>
-    <RootNamespace>EmberForgeSetup</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <AssemblyName>EmberKeeper</AssemblyName>
+    <RootNamespace>EmberKeeper</RootNamespace>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
@@ -14,11 +15,11 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <DebugType>none</DebugType>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <NoWarn>CA1416</NoWarn>
     <Version>1.0.0</Version>
+    <NoWarn>CA1416;WFO1000</NoWarn>
   </PropertyGroup>
 
   <ItemGroup>
-    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" Condition="Exists('payload.zip')" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
 </Project>

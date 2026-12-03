@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · хранилище приложения и состояние
+// EmberKeeper · хранилище приложения и состояние
 // Кампании: campaigns/{id}/...  Библиотека: data/index.json
 // ============================================================
 
@@ -239,7 +239,7 @@ export class Campaign {
     const data = {};
     for (const k of keys) data[k.slice(pre.length)] = await db.get(k);
     return {
-      app: 'emberforge',
+      app: 'emberkeeper',
       version: 1,
       exported: nowISO(),
       campaign: this.meta.name,
@@ -249,7 +249,7 @@ export class Campaign {
   }
 
   async importAll(bundle) {
-    if (!bundle || bundle.app !== 'emberforge' || !bundle.data) throw new Error('Это не файл кампании EmberForge');
+    if (!bundle || bundle.app !== 'emberkeeper' || !bundle.data) throw new Error('Это не файл кампании EmberKeeper');
     const pre = `campaign:${this.id}:`;
     for (const [k, v] of Object.entries(bundle.data)) {
       await db.set(pre + k, v);

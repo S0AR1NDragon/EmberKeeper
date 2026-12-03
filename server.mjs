@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// EmberForge · LAN-сервер для живого стола
+// EmberKeeper · LAN-сервер для живого стола
 //   node server.mjs            → http://<lan-ip>:8080
 //   node server.mjs --port 9000
 // Без зависимостей: статика + WebSocket-трансляция состояния.
@@ -26,7 +26,7 @@ const ARGV = process.argv.slice(2);
 const flag = (name) => ARGV.includes(name);
 const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
 const QUIET = flag('--quiet');          // без баннера: вывод читает приложение
-const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberForge Player» для телефонов
+const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberKeeper Player» для телефонов
 const MAX_PLAYERS = LIMITS.players;
 const BODY_CAP = LIMITS.bodyBytes;
 
@@ -187,7 +187,7 @@ server.on('error', (err) => {
   // порт занят — это самая частая причина «сервер не запустился»
   if (err && err.code === 'EADDRINUSE') {
     if (QUIET) console.log(JSON.stringify({ ready: false, error: 'port-busy', port: PORT }));
-    console.error(`порт ${PORT} уже занят другим процессом. Закройте старый EmberForge или укажите другой порт: node server.mjs --port 8090`);
+    console.error(`порт ${PORT} уже занят другим процессом. Закройте старый EmberKeeper или укажите другой порт: node server.mjs --port 8090`);
     process.exit(2);
   }
   if (err && err.code === 'EACCES') {
@@ -224,14 +224,14 @@ server.listen(PORT, '0.0.0.0', () => {
     return;
   }
   console.log('');
-  console.log('  \x1b[1m\x1b[33m🔥 EmberForge · живой стол\x1b[0m');
+  console.log('  \x1b[1m\x1b[33m🔥 EmberKeeper · живой стол\x1b[0m');
   console.log('');
   console.log('  \x1b[1mКод приглашения:\x1b[0m \x1b[33m' + INVITE + '\x1b[0m');
   console.log('  \x1b[1mЛокально:\x1b[0m  http://localhost:' + PORT);
   for (const ip of ips) console.log('  \x1b[1mПо сети:\x1b[0m   http://' + ip.address + ':' + PORT + '/player.html');
   console.log('');
   console.log('  \x1b[90mМастер: «Стол» → «LAN» → введите адрес и код.');
-  console.log('  Игроки открывают /app (или приложение EmberForge Player) и вводят код.');
+  console.log('  Игроки открывают /app (или приложение EmberKeeper Player) и вводят код.');
   console.log('  Ctrl+C — остановить.\x1b[0m');
   console.log('');
   if (OPEN_PLAYER) {

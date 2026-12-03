@@ -1,8 +1,8 @@
 {
-  "name": "emberforge-android",
+  "name": "emberkeeper-android",
   "version": "1.0.0",
   "private": true,
-  "description": "EmberForge для Android (Capacitor)",
+  "description": "EmberKeeper для Android (Capacitor)",
   "scripts": {
     "sync": "cap sync android",
     "build": "cd android && ./gradlew assembleDebug"

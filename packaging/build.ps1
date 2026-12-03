@@ -1,15 +1,15 @@
-# Сборка установщиков EmberForge.
+# Сборка установщиков EmberKeeper.
 #
 #   pwsh -File packaging/build.ps1                 # всё, что возможно на этой ОС
 #   pwsh -File packaging/build.ps1 -Targets windows
 #   pwsh -File packaging/build.ps1 -Version 1.2.0
 #
 # Что получается в dist/:
-#   EmberForge-<v>-Setup-x64.exe   — установщик Windows (лаунчер + WebView2,
+#   EmberKeeper-<v>-Setup-x64.exe   — установщик Windows (лаунчер + WebView2,
 #                                    откат на браузер, ярлыки, деинсталлятор)
-#   EmberForge-<v>-portable.zip    — портативная версия (без установки)
-#   EmberForge-<v>-Setup-*.exe     — NSIS-установщик Electron (если собирался)
-#   EmberForge-<v>-*.AppImage      — Linux (если собирался)
+#   EmberKeeper-<v>-portable.zip    — портативная версия (без установки)
+#   EmberKeeper-<v>-Setup-*.exe     — NSIS-установщик Electron (если собирался)
+#   EmberKeeper-<v>-*.AppImage      — Linux (если собирался)
 #
 # Требуется: dotnet 8 SDK для Windows-цели, Node.js 18+ для Electron.
 
@@ -75,7 +75,7 @@ try {
     $readme = Join-Path $root "packaging/portable-README.txt"
     if (Test-Path $readme) { Copy-Item $readme (Join-Path $payloadStage "КАК ЗАПУСТИТЬ.txt") -Force }
 
-    $portable = Join-Path $dist "EmberForge-$Version-portable.zip"
+    $portable = Join-Path $dist "EmberKeeper-$Version-portable.zip"
     if (Test-Path $portable) { Remove-Item $portable -Force }
     Compress-Archive -Path (Join-Path $payloadStage "*") -DestinationPath $portable -CompressionLevel Optimal
     Ok ("portable.zip: {0:N1} МБ" -f ((Get-Item $portable).Length / 1MB))
@@ -91,7 +91,7 @@ try {
         $winStage = Join-Path $payloadStage/../win-stage"
         if (Test-Path $winStage) { Remove-Item $winStage -Recurse -Force }
 
-        & dotnet publish (Join-Path $launcherDir "EmberForgeLauncher.csproj") -c Release -r win-x64 `
+        & dotnet publish (Join-Path $launcherDir "EmberKeeperLauncher.csproj") -c Release -r win-x64 `
             --self-contained true -p:Version=$Version -p:DebugType=none -o $winStage
         if ($LASTEXITCODE -ne 0) { throw "сборка лаунчера не удалась" }
 
@@ -109,13 +109,13 @@ try {
 
         $setupOut = Join-Path $dist "setup"
         if (Test-Path $setupOut) { Remove-Item $setupOut -Recurse -Force }
-        & dotnet publish (Join-Path $setupDir "EmberForgeSetup.csproj") -c Release -r win-x64 `
+        & dotnet publish (Join-Path $setupDir "EmberKeeperSetup.csproj") -c Release -r win-x64 `
             --self-contained true -p:Version=$Version -p:DebugType=none -o $setupOut
         if ($LASTEXITCODE -ne 0) { throw "сборка установщика не удалась" }
 
-        $setupExe = Join-Path $setupOut "EmberForgeSetup.exe"
+        $setupExe = Join-Path $setupOut "EmberKeeperSetup.exe"
         if (-not (Test-Path $setupExe)) { throw "установщик не появился" }
-        $final = Join-Path $dist "EmberForge-$Version-Setup-x64.exe"
+        $final = Join-Path $dist "EmberKeeper-$Version-Setup-x64.exe"
         Move-Item $setupExe $final -Force
         Ok ("Setup-x64.exe: {0:N1} МБ" -f ((Get-Item $final).Length / 1MB))
 
@@ -154,7 +154,7 @@ catch {
     $line = $_.InvocationInfo.ScriptLineNumber
     Log ("ОШИБКА на строке " + $line + ": " + $err)
     FlushLog
-    throw ("Сборка EmberForge остановлена: " + $err)
+    throw ("Сборка EmberKeeper остановлена: " + $err)
 }
 finally {
     FlushLog

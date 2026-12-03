@@ -1,5 +1,5 @@
 /* ============================================================
-   EmberForge — дизайн-система
+   EmberKeeper — дизайн-система
    Палитра «уголь и янтарь», тёплые тени, крупная типографика.
    ============================================================ */
 
@@ -43,6 +43,7 @@
   --radius-sm: 11px;
   --radius-xs: 8px;
   --rail: 248px;
+  --bg-art: none;          /* своя подложка из настроек */
   --font-body: 'Nunito', 'Segoe UI', system-ui, sans-serif;
   --font-display: 'Playfair', Georgia, serif;
   --font-ui: 'Quicksand', 'Nunito', system-ui, sans-serif;
@@ -111,7 +112,16 @@
 /* ---------------- база ---------------- */
 
 * { box-sizing: border-box; }
-html, body { height: 100%; }
+html, /* своя картинка-подложка: затемняем её, чтобы текст оставался читаемым */
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  background-image: var(--bg-art); background-size: cover; background-position: center;
+  opacity: .18; filter: saturate(.8);
+}
+html[data-bg-art="1"] body { background-color: var(--bg); }
+html[data-bg-art="1"] #shell { position: relative; z-index: 1; }
+
+body { height: 100%; }
 html { -webkit-text-size-adjust: 100%; }
 body {
   margin: 0;

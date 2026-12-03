@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · «Стол»: экран игроков, живая синхронизация
+// EmberKeeper · «Стол»: экран игроков, живая синхронизация
 // (BroadcastChannel + LAN WebSocket, если сервер запущен)
 // ============================================================
 
@@ -9,13 +9,13 @@ import { btn, toast, toastOk, badge, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, keyOf } from './map.js';
 
-const STAGE_KEY = 'emberforge.stage';
+const STAGE_KEY = 'emberkeeper.stage';
 
 export function liveBus() {
   if (!window.__emberLive) {
     const listeners = new Map();
     window.__emberLive = {
-      bc: 'BroadcastChannel' in window ? new BroadcastChannel('emberforge.live') : null,
+      bc: 'BroadcastChannel' in window ? new BroadcastChannel('emberkeeper.live') : null,
       ws: null, code: '', host: false,
       last: null,
       send(msg) {
@@ -364,7 +364,7 @@ export function renderTable(view, header) {
     const width = Math.min(screen.availWidth, 1600);
     const height = Math.min(screen.availHeight, 900);
     const left = (screen.availWidth - width) / 2;
-    const w = window.open(location.href.split('#')[0] + '#/player', 'emberforge-player',
+    const w = window.open(location.href.split('#')[0] + '#/player', 'emberkeeper-player',
       `popup=yes,width=${width},height=${height},left=${left},top=40`);
     if (w) toastOk('Экран игроков открыт отдельным окном');
     else toast('Браузер заблокировал окно — откройте «#/player» вручную', { type: 'warn' });

@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · Electron-обёртка (десктоп Windows/Linux/macOS)
+// EmberKeeper · Electron-обёртка (десктоп Windows/Linux/macOS)
 // Запускает штатный server.mjs на свободном порту и показывает
 // его в окне. Внешних зависимостей, кроме electron, нет.
 // ============================================================
@@ -37,7 +37,7 @@ function startServer(port) {
   return new Promise((resolve, reject) => {
     const serverJs = path.join(ROOT, 'server.mjs');
     if (!fs.existsSync(serverJs)) return reject(new Error('server.mjs не найден рядом с приложением'));
-    serverProc = spawn(process.env.EMBERFORGE_NODE || 'node', [serverJs, '--port', String(port), '--quiet'], {
+    serverProc = spawn(process.env.EMBERKEEPER_NODE || 'node', [serverJs, '--port', String(port), '--quiet'], {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -74,7 +74,7 @@ function createWindow() {
     minWidth: 960,
     minHeight: 620,
     backgroundColor: '#0b0806',
-    title: 'EmberForge',
+    title: 'EmberKeeper',
     icon: path.join(ROOT, 'assets', 'img', 'logo-512.png'),
     show: false,
     autoHideMenuBar: true,
@@ -110,7 +110,7 @@ function createWindow() {
 function buildMenu(playersUrl) {
   const template = [
     {
-      label: 'EmberForge',
+      label: 'EmberKeeper',
       submenu: [
         { label: 'Открыть экран игроков', click: () => playersUrl && shell.openExternal(playersUrl) },
         { type: 'separator' },
@@ -137,8 +137,8 @@ function buildMenu(playersUrl) {
           label: 'О приложении',
           click: () => dialog.showMessageBox(win, {
             type: 'info',
-            title: 'EmberForge',
-            message: `EmberForge ${app.getVersion()}`,
+            title: 'EmberKeeper',
+            message: `EmberKeeper ${app.getVersion()}`,
             detail: 'Компаньон мастера D&D 5e. Работает офлайн: данные кампаний хранятся локально.\n\nLAN-стол и экран игроков доступны, пока приложение запущено.',
             buttons: ['Понятно'],
           }),
@@ -182,9 +182,9 @@ else {
 
       createWindow();
       buildMenu(playersUrl);
-      if (playersUrl) win.setTitle(`EmberForge — игроки: ${playersUrl}`);
+      if (playersUrl) win.setTitle(`EmberKeeper — игроки: ${playersUrl}`);
     } catch (err) {
-      dialog.showErrorBox('EmberForge не запустился',
+      dialog.showErrorBox('EmberKeeper не запустился',
         `${err.message}\n\nУбедитесь, что установлен Node.js 18+ (nodejs.org), либо запустите index.html в браузере.`);
       app.quit();
     }

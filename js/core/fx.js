@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · фабрика аватарок и иконок предметов (без внешних ассетов)
+// EmberKeeper · фабрика аватарок и иконок предметов (без внешних ассетов)
 // ============================================================
 
 import { svg } from './util.js';
@@ -28,51 +28,109 @@ const rnd = (seed, i) => {
 const pick = (arr, seed, i) => arr[Math.floor(rnd(seed, i) * arr.length) % arr.length];
 
 /**
- * Портрет-«эмблема»: цветной фон + силуэт головы с индивидуальными чертами.
- * Возвращает data-URL (SVG).
+ * Портрет персонажа — рисованная геральдическая эмблема, а не «лицо из шариков»:
+ * щит с градиентом, металлическая окантовка, лавровые ветви и символ класса
+ * (меч, посох, лук, лира, череп…). Узнаваемо, аккуратно и без внешних файлов.
  */
-export function portraitDataURL(name, { kind = 'human' } = {}) {
-  const seed = hash(name || 'безымянный');
-  const [bg1, bg2] = PALETTES[seed % PALETTES.length];
-  const skin = pick(SKIN, seed, 1);
-  const hair = pick(HAIR, seed, 2);
-  const eye = pick(EYE, seed, 3);
-  const isOrc = /орк|orc|гоблин|goblin|тролль/i.test(name || '');
-  const isDwarf = /дварф|гном|dwarf/i.test(name || '');
-  const isElf = /эльф|elf|фея/i.test(name || '');
-  const horns = /\bдемон|тифл|исчад|дракон|демон/i.test(name || '') || seed % 9 === 0;
-  const ears = isElf ? 'elf' : isOrc ? 'orc' : 'human';
-  const beard = isDwarf || (!isElf && seed % 4 === 0);
-  const w = 160, h = 160;
 
-  const earPath = (side) => {
-    const s = side === 'l' ? -1 : 1;
-    if (ears === 'elf') return `<path d="M ${80 + s * 26} 62 q ${s * 20} -12 ${s * 24} 6 q ${s * 2} 14 ${s * -20} 22 z" fill="${skin}"/>`;
-    if (ears === 'orc') return `<path d="M ${80 + s * 24} 58 l ${s * 20} -12 l ${s * -4} 22 z" fill="${skin}"/>`;
-    return `<ellipse cx="${80 + s * 27}" cy="76" rx="7" ry="10" fill="${skin}"/>`;
-  };
+// классы и их символы: подпись ищется в имени/роде/классе персонажа
+const CLASSES = [
+  { id: 'warrior', re: /воин|боец|паладин|варвар|борец|рыцар|fighter|paladin|barbarian|warrior|knight/i, label: 'Воин', colors: ['#3a2418', '#8c4a2a'], metal: '#f0c27b' },
+  { id: 'rogue', re: /плут|вор|мошен|ассасин|разбойник|rogue|thief|assassin/i, label: 'Плут', colors: ['#1c2230', '#3d4d66'], metal: '#cfd8e6' },
+  { id: 'mage', re: /маг|волшеб|чарод|колдун|ведьм|бард|wizard|sorcer|warlock|mage/i, label: 'Маг', colors: ['#241c38', '#4a3a78'], metal: '#d9c2ff' },
+  { id: 'cleric', re: /жрец|клер|паладин|монах|друид|cleric|monk|druid|priest/i, label: 'Жрец', colors: ['#2a2412', '#6b5a24'], metal: '#ffe9a8' },
+  { id: 'ranger', re: /следопыт|рейнджер|охотник|ranger|hunter/i, label: 'Следопыт', colors: ['#1b2a1c', '#3f6b3a'], metal: '#bfe0a8' },
+  { id: 'bard', re: /бард|певец|сказит|bard|minstrel/i, label: 'Бард', colors: ['#331f2c', '#7a3f66'], metal: '#f5c9df' },
+  { id: 'monster', re: /дракон|демон|тифл|исчад|тролль|орк|гоблин|лич|вампир|demon|dragon|orc|goblin|litch|vampire/i, label: 'Чудовище', colors: ['#2a1414', '#6b2020'], metal: '#e8a08c' },
+];
+const FALLBACK = [
+  ['#2a2119', '#57432c'], ['#1d2626', '#33585a'], ['#241d2e', '#4a3a5e'],
+  ['#2b2318', '#5c4a24'], ['#2a1c1c', '#5e3030'], ['#1c2230', '#3b4c68'],
+];
+
+/** стабильный хеш строки: по нему выбираются цвета эмблемы */
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < String(s || '').length; i++) { h ^= String(s).charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+const GLYPHS = {
+  // меч остриём вниз
+  warrior: (m) => `<g stroke="${m}" stroke-width="5.5" stroke-linecap="round" fill="none">
+      <path d="M80 40v56"/><path d="M63 54h34"/><path d="M80 96v14"/><path d="M70 110h20"/></g>`,
+  // два кинжала крест-накрест
+  rogue: (m) => `<g stroke="${m}" stroke-width="4.6" stroke-linecap="round" fill="none">
+      <path d="M58 44l28 60M102 44L74 104"/><path d="M52 52l10-8M108 52l-10-8"/></g>`,
+  // магический посох со звездой
+  mage: (m) => `<g stroke="${m}" stroke-width="4.6" fill="none" stroke-linecap="round">
+      <path d="M80 46v66"/><path d="M80 40l5 9 10 2-7 7 2 10-10-5-10 5 2-10-7-7 10-2z" fill="${m}" stroke-width="2.4"/></g>`,
+  // молот/солнце веры
+  cleric: (m) => `<g stroke="${m}" stroke-width="4.6" stroke-linecap="round" fill="none">
+      <circle cx="80" cy="66" r="15"/><path d="M80 40v-6M80 98v6M54 66h-6M112 66h6M62 48l-4-4M102 48l4-4M62 84l-4 4M102 84l4 4"/></g>`,
+  // лук со стрелой
+  ranger: (m) => `<g stroke="${m}" stroke-width="4.6" fill="none" stroke-linecap="round">
+      <path d="M98 42c-26 14-26 34 0 52"/><path d="M98 42l-38 26 38 26"/><path d="M56 68h52"/><path d="M104 62l6 6-6 6"/></g>`,
+  // лира
+  bard: (m) => `<g stroke="${m}" stroke-width="4.4" fill="none" stroke-linecap="round">
+      <path d="M64 44v34a16 16 0 0 0 32 0V44"/><path d="M64 44h32"/><path d="M72 52v30M80 52v34M88 52v30"/><path d="M80 100v8"/></g>`,
+  // череп чудовища
+  monster: (m) => `<g stroke="${m}" stroke-width="4.4" fill="none" stroke-linecap="round">
+      <path d="M80 38c-13 0-22 9-22 21v10l-5 8 6 4v10h10l3 6 8-4 8 4 3-6h10V70l-5-4 5-8v-10c0-12-9-21-22-21z"/>
+      <circle cx="71" cy="62" r="2.6" fill="${m}"/><circle cx="89" cy="62" r="2.6" fill="${m}"/></g>`,
+  // герб: щит с мечом и полумесяцем
+  hero: (m) => `<g stroke="${m}" stroke-width="4.6" fill="none" stroke-linecap="round">
+      <path d="M56 46h48v30c0 22-16 32-24 38-8-6-24-16-24-38z"/><path d="M80 56v44"/><path d="M70 66h20"/><circle cx="80" cy="94" r="4" fill="${m}"/></g>`,
+};
+
+// «строгий» стиль: та же эмблема, но приглушённая и без цветных градиентов
+const isCompact = () => {
+  try { return document.documentElement.dataset.icons === 'compact'; } catch { return false; }
+};
+
+export function portraitDataURL(name, { kind = 'human', cls = '' } = {}) {
+  const text = `${name || ''} ${cls || ''} ${kind || ''}`;
+  const seed = hashStr(text || 'безымянный');
+  const klass = CLASSES.find((k) => k.re.test(text));
+  const [bg1, bg2] = klass ? klass.colors : FALLBACK[seed % FALLBACK.length];
+  const metal = klass ? klass.metal : ['#f0c27b', '#cfd8e6', '#bfe0a8', '#d9c2ff'][seed % 4];
+  const glyph = GLYPHS[klass ? klass.id : 'hero'];
+  const compact = isCompact();
+  const bgA = compact ? '#1a1714' : bg1, bgB = compact ? '#241f19' : bg2;
+  const ink = compact ? '#cbb9a2' : metal;
+  const w = 160, h = 160;
+  const id = 'e' + (seed % 100000);
+  const shield = 'M80 26c14 6 24 7 30 7v40c0 26-14 42-30 51-16-9-30-25-30-51V33c6 0 16-1 30-7z';
 
   const svgStr = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="${bg1}"/><stop offset="1" stop-color="${bg2}"/>
+    <linearGradient id="a${id}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="${bgA}"/><stop offset="1" stop-color="${bgB}"/>
     </linearGradient>
-    <radialGradient id="gl" cx=".5" cy=".35" r=".8">
-      <stop offset="0" stop-color="#ffffff" stop-opacity=".28"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    <linearGradient id="m${id}" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff8ec" stop-opacity=".95"/>
+      <stop offset=".45" stop-color="${ink}" stop-opacity=".9"/>
+      <stop offset="1" stop-color="${ink}" stop-opacity=".55"/>
+    </linearGradient>
+    <radialGradient id="g${id}" cx=".5" cy=".32" r=".8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".22"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
   </defs>
-  <rect width="${w}" height="${h}" fill="url(#bg)"/>
-  <rect width="${w}" height="${h}" fill="url(#gl)"/>
-  <g opacity=".16" fill="#fff"><circle cx="28" cy="24" r="2"/><circle cx="138" cy="40" r="1.4"/><circle cx="118" cy="18" r="1"/><circle cx="40" cy="140" r="1.6"/></g>
-  ${horns ? `<path d="M56 46 q -14 -26 -2 -34 q 8 12 4 26 z" fill="#e9dcc3"/><path d="M104 46 q 14 -26 2 -34 q -8 12 -4 26 z" fill="#e9dcc3"/>` : ''}
-  ${earPath('l')}${earPath('r')}
-  <path d="M80 118 q -30 2 -34 38 h 68 q -4 -36 -34 -38 z" fill="#2b211a"/>
-  <ellipse cx="80" cy="74" rx="27" ry="32" fill="${skin}"/>
-  <path d="M53 62 q 4 -26 27 -26 q 25 0 28 26 q -8 -12 -28 -12 q -19 0 -27 12 z" fill="${hair}"/>
-  ${beard ? `<path d="M58 92 q 6 24 22 24 q 16 0 22 -24 q -10 8 -22 8 q -12 0 -22 -8 z" fill="${hair}" opacity=".92"/>` : ''}
-  <ellipse cx="68" cy="73" rx="4.6" ry="3" fill="#fff"/><ellipse cx="92" cy="73" rx="4.6" ry="3" fill="#fff"/>
-  <circle cx="69" cy="73.4" r="2.1" fill="${eye}"/><circle cx="93" cy="73.4" r="2.1" fill="${eye}"/>
-  <path d="M73 86 q 7 6 14 0" stroke="#8a5a4a" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+  <rect width="${w}" height="${h}" fill="url(#a${id})"/>
+  <rect width="${w}" height="${h}" fill="url(#g${id})"/>
+  <g opacity=".13" stroke="#fff" stroke-width="1.1" fill="none">
+    <circle cx="80" cy="80" r="62"/><circle cx="80" cy="80" r="52"/>
+  </g>
+  <g opacity=".16" fill="#fff">
+    <circle cx="26" cy="24" r="1.8"/><circle cx="136" cy="36" r="1.2"/>
+    <circle cx="120" cy="16" r="1"/><circle cx="38" cy="140" r="1.4"/><circle cx="126" cy="132" r="1.1"/>
+  </g>
+  <path d="${shield}" fill="rgba(0,0,0,.22)" transform="translate(2.5,3)"/>
+  <path d="${shield}" fill="url(#a${id})" stroke="url(#m${id})" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="${shield}" fill="none" stroke="url(#m${id})" stroke-width="1.1" opacity=".7" transform="translate(0,0) scale(.93,.93) translate(6,6)"/>
+  <g opacity=".9">${glyph(ink)}</g>
+  <path d="M44 118c-10 6-16 14-18 22" stroke="url(#m${id})" stroke-width="2.2" fill="none" stroke-linecap="round" opacity=".55"/>
+  <path d="M116 118c10 6 16 14 18 22" stroke="url(#m${id})" stroke-width="2.2" fill="none" stroke-linecap="round" opacity=".55"/>
   </svg>`;
   return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
 }

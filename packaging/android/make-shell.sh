@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ============================================================
-# EmberForge · оболочка Capacitor для Android
+# EmberKeeper · оболочка Capacitor для Android
 # Собирает www/ из корня приложения и готовит shell/ — проект,
 # в котором CI запускает `npx cap add android && gradlew assembleDebug`.
 # ============================================================
@@ -30,10 +30,10 @@ fi
 
 cat > "$SHELL_DIR/package.json" <<'JSON'
 {
-  "name": "emberforge-android",
+  "name": "emberkeeper-android",
   "version": "1.0.0",
   "private": true,
-  "description": "EmberForge для Android (Capacitor)",
+  "description": "EmberKeeper для Android (Capacitor)",
   "scripts": {
     "sync": "cap sync android",
     "build": "cd android && ./gradlew assembleDebug"
@@ -52,8 +52,8 @@ JSON
 
 cat > "$SHELL_DIR/capacitor.config.json" <<'JSON'
 {
-  "appId": "app.emberforge.dm",
-  "appName": "EmberForge",
+  "appId": "app.emberkeeper.dm",
+  "appName": "EmberKeeper",
   "webDir": "www",
   "bundledWebRuntime": false,
   "android": {

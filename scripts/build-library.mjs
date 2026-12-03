@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// EmberForge · сборка библиотеки из открытых JSON dnd.su
+// EmberKeeper · сборка библиотеки из открытых JSON dnd.su
 //   node scripts/build-library.mjs [--src ../data] [--out data/library.json]
 //
 // Формат данных:

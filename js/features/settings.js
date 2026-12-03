@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · настройки: темы, шрифты, раскладка, кампании,
+// EmberKeeper · настройки: темы, шрифты, раскладка, кампании,
 // экспорт/импорт, сервисные действия
 // ============================================================
 
@@ -17,6 +17,20 @@ export const applySettings = (s) => {
   if (s.accent) root.style.setProperty('--accent', s.accent);
   if (s.radius != null) root.style.setProperty('--radius', s.radius + 'px');
   if (s.bodyFont) root.dataset.body = s.bodyFont;
+  if (s.emblemStyle === 'compact') root.dataset.icons = 'compact'; else delete root.dataset.icons;
+
+  // кастомизация оболочки: ширина рейки, свои цвета, подложка
+  const railW = Number(s.railWidth) || 248;
+  root.style.setProperty('--rail', Math.max(180, Math.min(340, railW)) + 'px');
+  if (s.bgColor) root.style.setProperty('--bg', s.bgColor); else root.style.removeProperty('--bg');
+  if (s.panelColor) root.style.setProperty('--panel', s.panelColor); else root.style.removeProperty('--panel');
+  if (s.bgImage) {
+    root.style.setProperty('--bg-art', `url("${String(s.bgImage).replace(/"/g, '')}")`);
+    root.dataset.bgArt = '1';
+  } else {
+    root.style.removeProperty('--bg-art');
+    delete root.dataset.bgArt;
+  }
 
   // плотность: cozy | compact — переключает вертикальные отступы
   if (s.density === 'compact') root.dataset.density = 'compact'; else delete root.dataset.density;
@@ -33,7 +47,7 @@ export const applySettings = (s) => {
 
   // CustomEvent берём из window: в тестах и во фреймах это другой realm
   const Ev = window.CustomEvent || CustomEvent;
-  window.dispatchEvent(new Ev('emberforge:settings', { detail: s }));
+  window.dispatchEvent(new Ev('emberkeeper:settings', { detail: s }));
 };
 
 const THEMES = [
@@ -106,8 +120,34 @@ export function renderSettings(view, header) {
             field('Масштаб экрана игроков', el('input', { type: 'range', min: 80, max: 140, step: 5, class: 'input', value: String(Math.round((settings.tableScale || 1) * 100)), oninput: (e) => { settings.tableScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
+            field('Ширина меню, px', el('input', { type: 'range', min: 200, max: 320, step: 4, class: 'input', value: String(settings.railWidth || 248), oninput: (e) => { settings.railWidth = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
+            field('Свой фон интерфейса', el('input', { type: 'color', class: 'input', value: settings.bgColor || '#0e0b09', style: { height: '36px' }, onchange: (e) => { settings.bgColor = e.target.value; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'grid cols-2' },
+            field('Свои панели', el('input', { type: 'color', class: 'input', value: settings.panelColor || '#191410', style: { height: '36px' }, onchange: (e) => { settings.panelColor = e.target.value; saveSettings(settings); applySettings(settings); } })),
             field('Движение', segmented([{ id: 'auto', label: 'Как в системе' }, { id: 'reduce', label: 'Меньше анимаций' }], { value: settings.honorMotion ? 'reduce' : 'auto', onPick: (v) => { settings.honorMotion = v === 'reduce'; saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'grid cols-2' },
+            field('Подложка из галереи карт', (() => {
+            // варианты берём из тех же карт, что и в галерее локации
+            const MAP_BG = ['forest', 'dungeon', 'cave', 'field', 'house', 'basement'].flatMap((b) => [`assets/battlemaps/${b}-1.jpg`, `assets/battlemaps/${b}-2.jpg`]);
+            return select([{ value: '', label: 'Без подложки' }, ...MAP_BG.map((v) => ({ value: v, label: v.split('/').pop().replace('.jpg', '') }))], {
+              value: settings.bgImage && String(settings.bgImage).startsWith('assets/') ? settings.bgImage : '',
+              onchange: (e) => { settings.bgImage = e.target.value; saveSettings(settings); applySettings(settings); },
+            });
+          })()),
+            field('Подложка — своя картинка', el('input', { type: 'file', accept: 'image/*', class: 'input', style: { padding: '5px' }, onchange: async (e) => {
+              const file = e.target.files?.[0]; if (!file) return;
+              const { imageToDataURL } = await import('../core/util.js');
+              const data = await imageToDataURL(file, 1600, 0.8);
+              settings.bgImage = data; saveSettings(settings); applySettings(settings); toastOk('Подложка применена');
+            } })),
+            field('Убрать подложку', btn('Прозрачный фон', { icon: 'x', onClick: () => { settings.bgImage = ''; saveSettings(settings); applySettings(settings); } })),
+          ),
+          field('Вернуть цвета темы', btn('Сбросить свои цвета', { icon: 'refresh', onClick: () => { delete settings.accent; delete settings.bgColor; delete settings.panelColor; settings.bgImage = ''; saveSettings(settings); applySettings(settings); } })),
+          el('div', { class: 'grid cols-3' },
             field('Удаление', segmented([{ id: 'ask', label: 'Спрашивать' }, { id: 'fast', label: 'Сразу' }], { value: settings.confirmDelete === false ? 'fast' : 'ask', onPick: (v) => { settings.confirmDelete = v !== 'fast'; saveSettings(settings); applySettings(settings); } })),
+            field('Стиль иконок', segmented([{ id: 'compact', label: 'Строгий' }, { id: 'rich', label: 'Рисованный' }], { value: settings.emblemStyle === 'compact' ? 'compact' : 'rich', onPick: (v) => { settings.emblemStyle = v; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'tiny muted' }, 'У каждого игрока своя тема — она хранится локально.'),
         ),
@@ -157,7 +197,7 @@ export function renderSettings(view, header) {
           el('div', { class: 'row', style: { gap: '14px', alignItems: 'center' } },
             el('img', { src: 'assets/img/logo.svg', style: { width: '54px', height: '54px' }, onerror: (e) => e.target.remove() }),
             el('div', {},
-              el('div', { style: { fontFamily: 'var(--font-display)', fontSize: '22px' } }, 'EmberForge'),
+              el('div', { style: { fontFamily: 'var(--font-display)', fontSize: '22px' } }, 'EmberKeeper'),
               el('div', { class: 'tiny muted' }, 'Версия 1.0 · офлайн-инструмент мастера D&D 5e (2014 / 2024)'),
             ),
           ),
@@ -257,7 +297,7 @@ export function renderSettings(view, header) {
 
   async function exportAll() {
     const reg = App.registry || { list: [] };
-    const out = { app: 'emberforge', kind: 'archive', version: 1, exported: new Date().toISOString(), campaigns: [] };
+    const out = { app: 'emberkeeper', kind: 'archive', version: 1, exported: new Date().toISOString(), campaigns: [] };
     for (const entry of reg.list || []) {
       try {
         const campaign = new (await import('../core/store.js')).Campaign(entry.id);
@@ -265,7 +305,7 @@ export function renderSettings(view, header) {
         out.campaigns.push(await campaign.exportAll());
       } catch {}
     }
-    download(`emberforge-archive-${todayISO()}.json`, JSON.stringify(out, null, 2));
+    download(`emberkeeper-archive-${todayISO()}.json`, JSON.stringify(out, null, 2));
     toastOk('Архив выгружен');
   }
 
@@ -315,7 +355,7 @@ export function renderSettings(view, header) {
 
   function showChangelog() {
     openModal({
-      title: 'Что нового', sub: 'EmberForge 1.0', size: 'sm',
+      title: 'Что нового', sub: 'EmberKeeper 1.0', size: 'sm',
       body: el('div', { class: 'prose' },
         el('p', { class: 'prose-p' }, el('b', {}, 'Библиотека без интернета: '), 'заклинания, предметы, черты, классы, виды, предыстории и 3 270 статблоков 2014 и 2024 — одним поиском.'),
         el('p', { class: 'prose-p' }, el('b', {}, 'Живой стол: '), 'карта с туманом и светом, инициатива, партия и раздатка на втором экране или по LAN.'),

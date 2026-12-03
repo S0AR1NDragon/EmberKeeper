@@ -1,6 +1,6 @@
 {
-  "name": "EmberForge — герой",
-  "short_name": "EmberForge",
+  "name": "EmberKeeper — герой",
+  "short_name": "EmberKeeper",
   "description": "Лист героя D&D 5e, кости, библиотека и живой стол с мастером",
   "start_url": "./app.html",
   "scope": "./",

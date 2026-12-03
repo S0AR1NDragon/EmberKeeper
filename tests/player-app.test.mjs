@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
-const LIBS = process.env.EMBERFORGE_TEST_DEPS
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 
 if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {

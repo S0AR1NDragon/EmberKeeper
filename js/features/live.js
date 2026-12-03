@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · LAN-сессия: браузерные игроки подключаются по WebSocket
+// EmberKeeper · LAN-сессия: браузерные игроки подключаются по WebSocket
 // к локальному серверу server.mjs, который пересылает состояние
 // ============================================================
 
@@ -8,7 +8,7 @@ import { btn, toast, toastOk, toastWarn, openModal, field, input, copy } from '.
 import { App, bus } from '../core/store.js';
 
 
-const LAN_KEY = 'emberforge.lan';
+const LAN_KEY = 'emberkeeper.lan';
 
 /** Снапшот кампании для сервера: сервер сам решит, что видно игрокам. */
 export function campaignSnapshot() {
@@ -282,7 +282,7 @@ function openLanDialog() {
       el('div', { class: 'kicker' }, '3. Раздайте игрокам'),
       el('div', { class: 'tiny muted' }, 'Игроки открывают player.html с планшета или телефона и вводят код. Экран обновляется автоматически: карта, туман, инициатива, раздатка.'),
       el('div', { class: 'row tight' },
-        btn('Открыть «окно игрока»', { icon: 'screen', size: 'sm', onClick: () => { m.close(); window.open(location.href.split('#')[0] + '#/player', 'emberforge-player', 'popup=yes,width=1280,height=800'); } }),
+        btn('Открыть «окно игрока»', { icon: 'screen', size: 'sm', onClick: () => { m.close(); window.open(location.href.split('#')[0] + '#/player', 'emberkeeper-player', 'popup=yes,width=1280,height=800'); } }),
         btn('Проверить соединение', { size: 'sm', onClick: () => { if (window.__emberLive?.ws?.readyState === 1) toastOk('Соединение активно'); else toastWarn('Нет соединения — проверьте сервер'); } }),
         btn('Листы игроков', { icon: 'users', size: 'sm', onClick: () => openPlayerSheets() }),
         btn('Раздатка игрокам', { icon: 'scroll', size: 'sm', onClick: () => pushHandout() }),

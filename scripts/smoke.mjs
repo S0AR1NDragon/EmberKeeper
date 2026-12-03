@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// Дымовой прогон EmberForge без браузера.
+// Дымовой прогон EmberKeeper без браузера.
 //   node scripts/smoke.mjs
 // DOM — jsdom, IndexedDB — fake-indexeddb. Модули приложения
 // импортируются прямо в Node, поэтому проверяется настоящий
@@ -16,7 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const require = createRequire(import.meta.url);
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // зависимости смоука не входят в проект: ищем их в /tmp/lint или в локальном node_modules
-const LIBS = process.env.EMBERFORGE_TEST_DEPS
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 const { JSDOM } = require(`${LIBS}/jsdom`);
 const { indexedDB, IDBKeyRange } = require(`${LIBS}/fake-indexeddb`);
@@ -110,15 +110,15 @@ const routerMod = await import(url('js/core/router.js'));
 // main.js сам вызывает boot() — подождём
 for (let i = 0; i < 80; i++) {
   await wait(100);
-  if (window.EmberForge && App?.c) break;
+  if (window.EmberKeeper && App?.c) break;
 }
 
 const results = [];
 const fail = (m) => results.push({ ok: false, m });
 const pass = (m) => results.push({ ok: true, m });
 
-if (!window.EmberForge) fail('window.EmberForge не появился');
-else pass('boot: window.EmberForge определён');
+if (!window.EmberKeeper) fail('window.EmberKeeper не появился');
+else pass('boot: window.EmberKeeper определён');
 
 if (!App?.c) fail('активная кампания не загрузилась (нет App.c)');
 else pass(`демо-кампания: «${App.c.meta.name}», карт ${App.c.maps.length}, героев ${App.c.heroes.length}, НПС ${App.c.npcs.length}`);

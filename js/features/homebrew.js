@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · хоумбрю-бестиарий и свои версии монстров
+// EmberKeeper · хоумбрю-бестиарий и свои версии монстров
 // ============================================================
 
 import { el, icon, clamp, uid, deepClone, download, chooseFile } from '../core/util.js';
@@ -172,8 +172,8 @@ export function renderBestiary(view, header) {
 
   async function exportMine() {
     if (!(c.homebrew || []).length) return toastWarn('Своих монстров пока нет');
-    download(`emberforge-bestiary-${new Date().toISOString().slice(0, 10)}.json`,
-      JSON.stringify({ app: 'emberforge', kind: 'bestiary', version: 1, monsters: c.homebrew }, null, 2), 'application/json');
+    download(`emberkeeper-bestiary-${new Date().toISOString().slice(0, 10)}.json`,
+      JSON.stringify({ app: 'emberkeeper', kind: 'bestiary', version: 1, monsters: c.homebrew }, null, 2), 'application/json');
   }
 
   async function importMine() {

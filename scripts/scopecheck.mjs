@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// Проверка неразрешённых идентификаторов в ES-модулях EmberForge.
+// Проверка неразрешённых идентификаторов в ES-модулях EmberKeeper.
 //   NODE_PATH=/tmp/lint/node_modules node scripts/scopecheck.mjs
 // В отличие от `node --check`, ловит обращения к имени, которого
 // нет в области видимости (частая беда после чистки импортов).
@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url);
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 // acorn и acorn-walk не входят в проект: /tmp/lint для локального прогона,
 // локальный node_modules — когда установлены (CI ставит их как devDependencies)
-const LIBS = process.env.EMBERFORGE_TEST_DEPS
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/acorn') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 const acorn = require(`${LIBS}/acorn`);
 const walk = require(`${LIBS}/acorn-walk`);

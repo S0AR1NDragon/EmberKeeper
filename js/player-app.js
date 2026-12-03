@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · приложение игрока (телефон/планшет)
+// EmberKeeper · приложение игрока (телефон/планшет)
 //
 // Своё приложение, а не зеркало стола: лист героя с правками,
 // броски, синхронизация с мастером, его раздатки и просьбы
@@ -36,11 +36,11 @@ const S = {
 };
 
 const KEY = {
-  join: 'emberforge.player.join',       // {host, code, heroId}
-  sheet: 'emberforge.player.sheet',     // полный лист локально
-  pending: 'emberforge.player.pending', // неотправленные правки
-  heroId: 'emberforge.player.heroId',   // выбранный герой кампании
-  chat: 'emberforge.player.chat',       // история чата (последние 100)
+  join: 'emberkeeper.player.join',       // {host, code, heroId}
+  sheet: 'emberkeeper.player.sheet',     // полный лист локально
+  pending: 'emberkeeper.player.pending', // неотправленные правки
+  heroId: 'emberkeeper.player.heroId',   // выбранный герой кампании
+  chat: 'emberkeeper.player.chat',       // история чата (последние 100)
 };
 
 /* ================= утилиты ================= */
@@ -130,7 +130,7 @@ function adoptHero(hero) {
   S.me = { abilities: {}, saves: [], skills: {}, slots: [], attacks: [], spells: [], equipment: [], conditions: [], ...hero };
   S.heroName = S.me.name;
   localStorage.setItem(KEY.heroId, S.me.id);
-  localStorage.setItem('emberforge.player.name', S.me.name || S.heroName || '');
+  localStorage.setItem('emberkeeper.player.name', S.me.name || S.heroName || '');
   document.getElementById('pa-who').hidden = true;
   persist();
   // досылаем привязку, чтобы сервер раздал нам полный лист
@@ -148,7 +148,7 @@ function wsUrl() {
   const proto = secure ? 'wss' : 'ws';
   const params = new URLSearchParams({ role: 'player', code: S.code });
   if (S.me?.id) params.set('hero', S.me.id);
-  const name = S.me?.name || localStorage.getItem('emberforge.player.name') || '';
+  const name = S.me?.name || localStorage.getItem('emberkeeper.player.name') || '';
   if (name) params.set('name', name);
   return `${proto}://${host}/ws?${params}`;
 }
@@ -403,7 +403,7 @@ function renderActive() {
   document.querySelectorAll('.pa-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   const title = document.getElementById('pa-title');
   const titles = { sheet: S.me?.name || 'Мой герой', dice: 'Кости', table: 'Стол', lib: 'Библиотека', chat: 'Чат' };
-  if (title) title.textContent = titles[tab] || 'EmberForge';
+  if (title) title.textContent = titles[tab] || 'EmberKeeper';
 
   if (tab === 'sheet') return renderSheet(main);
   if (tab === 'dice') return renderDice(main);

@@ -1,4 +1,4 @@
-# 🔥 EmberForge
+# 🔥 EmberKeeper
 
 **Компаньон мастера для D&D 5e.** Карты с туманом войны, инициатива, бестиарий на 3273 монстра,
 связи персонажей, генераторы, живой стол на несколько устройств — и всё это работает **офлайн**,
@@ -11,14 +11,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberForge 1.0.5](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberforge-v1.0.5).
+Готовые сборки — в [релизе EmberKeeper 1.0.5](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.0.5).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberForge-1.0.5-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.5/EmberForge-1.0.5-Setup-x64.exe) · 139 МБ | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberForge-1.0.5-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.5/EmberForge-1.0.5-portable.zip) · 8,8 МБ | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberForge-1.0.5-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.5/EmberForge-1.0.5-debug.apk) · 15 МБ | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberForge-1.0.5-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberforge-v1.0.5/EmberForge-1.0.5-Electron-Setup-x64.exe) · 89 МБ | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.0.5-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-Setup-x64.exe) · 139 МБ | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.0.5-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-portable.zip) · 8,8 МБ | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.0.5-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-debug.apk) · 15 МБ | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.0.5-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-Electron-Setup-x64.exe) · 89 МБ | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
@@ -143,7 +143,7 @@ tests/                core (логика) · interaction (бой, карта) ·
 ```
 
 ### Хранилище
-IndexedDB `emberforge`: объект-хранилище `kv` (ключи вида `campaign:{id}:meta|maps|heroes|…`)
+IndexedDB `emberkeeper`: объект-хранилище `kv` (ключи вида `campaign:{id}:meta|maps|heroes|…`)
 и `blobs` для портретов и картинок. Реестр кампаний — `campaigns: { list, active }`.
 Экспорт — один JSON на кампанию или на все кампании целиком.
 
@@ -182,7 +182,7 @@ MIT — код. Данные библиотеки остаются под лиц
 
 ```bash
 # в CI: Actions → build installers → Run workflow
-#   артефакты: EmberForge-Setup-x64, EmberForge-Android-APK, EmberForge-Electron
+#   артефакты: EmberKeeper-Setup-x64, EmberKeeper-Android-APK, EmberKeeper-Electron
 
 # локально на Windows:
 pwsh -File packaging/build.ps1 -Version 1.0.0

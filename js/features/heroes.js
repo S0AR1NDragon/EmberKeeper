@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · листы героев: характеристики, навыки, заклинания,
+// EmberKeeper · листы героев: характеристики, навыки, заклинания,
 // снаряжение, импорт JSON и Long Story Short, уровень и отдых
 // ============================================================
 
@@ -630,7 +630,7 @@ export function renderHeroes(view, header) {
   }
 
   function exportHero(h) {
-    const data = JSON.stringify({ app: 'emberforge', kind: 'hero', version: 1, hero: h }, null, 2);
+    const data = JSON.stringify({ app: 'emberkeeper', kind: 'hero', version: 1, hero: h }, null, 2);
     const a = el('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: `${h.name.replace(/\s+/g, '-').toLowerCase()}.emberhero.json` });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -638,7 +638,7 @@ export function renderHeroes(view, header) {
   }
 
   function exportParty() {
-    const data = JSON.stringify({ app: 'emberforge', kind: 'party', version: 1, heroes: c.heroes }, null, 2);
+    const data = JSON.stringify({ app: 'emberkeeper', kind: 'party', version: 1, heroes: c.heroes }, null, 2);
     const a = el('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: 'party.emberheroes.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
@@ -651,7 +651,7 @@ export function renderHeroes(view, header) {
         el('div', { class: 'modes' },
           el('button', { class: 'mode-card', onclick: () => { m.close(); importFromFile(); } },
             el('div', { class: 't' }, 'Из файла'),
-            el('div', { class: 'd' }, 'JSON EmberForge, D&D Beyond или обычный JSON')),
+            el('div', { class: 'd' }, 'JSON EmberKeeper, D&D Beyond или обычный JSON')),
           el('button', { class: 'mode-card', onclick: () => { m.close(); importLSS(); } },
             el('div', { class: 't' }, 'Long Story Short'),
             el('div', { class: 'd' }, 'Экспорт приложения Long Story Short')),

@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · живой стол: мастер ↔ сервер ↔ приложение игрока
+// EmberKeeper · живой стол: мастер ↔ сервер ↔ приложение игрока
 //   node tests/table.test.mjs
 //
 // Поднимает настоящий server.mjs и подключается к нему двумя
@@ -156,7 +156,7 @@ await new Promise((r) => setTimeout(r, 150));
 /* ---------- тесты ---------- */
 
 await test('сервер представился и выдал код приглашения', () => {
-  assert.equal(info.app, 'emberforge');
+  assert.equal(info.app, 'emberkeeper');
   assert.match(INVITE, /^[0-9A-F]{6}$/);
   assert.equal(info.max, 12);
 });
@@ -313,7 +313,7 @@ await test('приложение игрока и его файлы отдают�
     assert.equal(res.status, 200, p);
   }
   const html = await (await fetch(`http://127.0.0.1:${PORT}/app`)).text();
-  assert.match(html, /EmberForge/);
+  assert.match(html, /EmberKeeper/);
   assert.match(html, /pa-tabs|js\/player-app\.js/);
 });
 

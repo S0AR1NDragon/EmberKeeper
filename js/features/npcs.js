@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · НПС: карточки, портреты, голос, музыка, секреты
+// EmberKeeper · НПС: карточки, портреты, голос, музыка, секреты
 // ============================================================
 
 import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone, imageToDataURL } from '../core/util.js';
@@ -139,11 +139,11 @@ export function renderNpcs(view, header) {
   }
 
   function downloadNpc(n) {
-    download(`${n.name}.npc.json`, JSON.stringify({ app: 'emberforge', kind: 'npc', npc: n, relations: c.relations.links.filter(l => l.a === n.id || l.b === n.id) }, null, 2));
+    download(`${n.name}.npc.json`, JSON.stringify({ app: 'emberkeeper', kind: 'npc', npc: n, relations: c.relations.links.filter(l => l.a === n.id || l.b === n.id) }, null, 2));
   }
 
   function exportNpcs() {
-    download('npcs.json', JSON.stringify({ app: 'emberforge', kind: 'npcs', npcs: c.npcs, relations: c.relations }, null, 2));
+    download('npcs.json', JSON.stringify({ app: 'emberkeeper', kind: 'npcs', npcs: c.npcs, relations: c.relations }, null, 2));
   }
 
   // ---------- карточка НПС (дровер) ----------

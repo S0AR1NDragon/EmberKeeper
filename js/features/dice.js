@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · кубики: парсер, движок, лоток, история
+// EmberKeeper · кубики: парсер, движок, лоток, история
 // Поддержка: 3d6, 2d8+1d4+3, d20, 4d6kh3, 2d20kl1, adv/dis, -2
 // ============================================================
 
@@ -276,7 +276,7 @@ function click(freq = 720) {
     o.start(t); o.stop(t + 0.13);
   } catch {}
 }
-function awaitSound() { try { return !localStorage.getItem('emberforge.sound.off'); } catch { return true; } }
+function awaitSound() { try { return !localStorage.getItem('emberkeeper.sound.off'); } catch { return true; } }
 
 // ---------------- быстрые броски без окна ----------------
 

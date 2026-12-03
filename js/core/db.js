@@ -1,11 +1,49 @@
 // ============================================================
-// EmberForge · хранилище (IndexedDB + localStorage-настройки)
+// EmberKeeper · хранилище (IndexedDB + localStorage-настройки)
 // ============================================================
 
-const DB_NAME = 'emberforge';
+// база и настройки раньше назывались «emberforge» — при первом запуске
+// после возврата имени переносим их, чтобы кампании и герои не пропали
+const DB_NAME = 'emberkeeper';
+const DB_NAME_OLD = 'emberforge';
 const DB_VERSION = 1;
 
 let dbPromise = null;
+
+// перенос данных из старой базы «emberforge»: копируем все записи в новую,
+// если новая ещё пустая и старая существует
+async function migrateOldDB() {
+  if (typeof indexedDB.databases === 'function') {
+    try {
+      const list = await indexedDB.databases();
+      if (!list.some((d) => d.name === DB_NAME_OLD)) return;
+    } catch { return; }
+  } else {
+    return; // без списка баз не рискуем открывать лишнее
+  }
+  await new Promise((resolve) => {
+    const req = indexedDB.open(DB_NAME_OLD);
+    req.onerror = () => resolve();
+    req.onsuccess = () => {
+      const old = req.result;
+      if (!old.objectStoreNames.contains('kv')) { old.close(); resolve(); return; }
+      const t = old.transaction('kv', 'readonly');
+      const store = t.objectStore('kv');
+      const keysReq = store.getAllKeys();
+      const valsReq = store.getAll();
+      t.oncomplete = async () => {
+        old.close();
+        try {
+          await tx('kv', 'readwrite', (s) => {
+            keysReq.result.forEach((k, i) => s.put(valsReq.result[i], k));
+          });
+        } catch {}
+        resolve();
+      };
+      t.onerror = () => { old.close(); resolve(); };
+    };
+  });
+}
 
 function openDB() {
   if (dbPromise) return dbPromise;
@@ -23,6 +61,7 @@ function openDB() {
       // другая вкладка обновила схему — отпускаем соединение, чтобы не блокировать
       db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; };
       resolve(db);
+      migrateOldDB().catch(() => {});
     };
     req.onerror = () => { dbPromise = null; reject(req.error); };
     req.onblocked = () => console.warn('IndexedDB: обновление заблокировано другой вкладкой');
@@ -108,7 +147,16 @@ export const db = {
 };
 
 // ---------- настройки (синхронные, localStorage) ----------
-const LS_KEY = 'emberforge.settings';
+const LS_KEY = 'emberkeeper.settings';
+const LS_KEY_OLD = 'emberforge.settings';
+function migrateOldSettings() {
+  try {
+    if (localStorage.getItem(LS_KEY) == null && localStorage.getItem(LS_KEY_OLD) != null) {
+      localStorage.setItem(LS_KEY, localStorage.getItem(LS_KEY_OLD));
+    }
+  } catch {}
+}
+migrateOldSettings();
 
 export const settings = {
   defaults: {
@@ -139,7 +187,7 @@ export const settings = {
     const d = this.load();
     d[k] = v;
     try { localStorage.setItem(LS_KEY, JSON.stringify(d)); } catch {}
-    window.dispatchEvent(new CustomEvent('emberforge:settings', { detail: { key: k, value: v } }));
+    window.dispatchEvent(new CustomEvent('emberkeeper:settings', { detail: { key: k, value: v } }));
   },
   patch(obj) { Object.entries(obj).forEach(([k, v]) => this.set(k, v)); },
 };

@@ -13,7 +13,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
-const LIBS = process.env.EMBERFORGE_TEST_DEPS
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 
 if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {
@@ -190,6 +190,42 @@ if (xp1 > xp0) {
   // удаление выделения не должно падать
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
   check('карта: Delete без выделения не падает', () => true);
+}
+
+/* ---------- карта: наглядное управление ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  mapMod.renderMap(view, header);
+  await wait(200);
+  const ribbon = view.querySelector('.map-ribbon');
+  check('карта: лента управления видна', () => !!ribbon && ribbon.querySelectorAll('button').length >= 4);
+  const findGrid = () => [...ribbon.querySelectorAll('button')].find((b) => /Сетка/.test(b.textContent));
+  let gridBtn = findGrid();
+  check('карта: кнопка сетки есть', () => !!gridBtn);
+  if (gridBtn) {
+    const before = gridBtn.classList.contains('on');
+    gridBtn.click();
+    await wait(40);
+    gridBtn = findGrid(); // лента перерисована — берём свежую кнопку
+    check('карта: сетка переключается кнопкой', () => gridBtn.classList.contains('on') !== before);
+    gridBtn.click(); // вернуть
+    await wait(30);
+  }
+  const hint = view.querySelector('.map-hintbar');
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
+  await wait(40);
+  check('карта: подсказка объясняет инструмент', () => !!hint && /Стена/.test(hint.textContent) && /стен/i.test(hint.textContent));
+  const roomBtn = [...ribbon.querySelectorAll('button')].find((b) => /Комната/.test(b.textContent));
+  check('карта: есть быстрая комната', () => !!roomBtn);
+  if (roomBtn) {
+    roomBtn.click();
+    await wait(30);
+    check('карта: комната включает режим рисования', () => /Комната/.test(hint.textContent));
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(30);
+    check('карта: Esc выходит из рисования комнаты', () => /Выбор/.test(hint.textContent));
+  }
 }
 
 /* ---------- защита от двойного клика ---------- */

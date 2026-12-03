@@ -1,30 +1,30 @@
 name: build installers
 
-# Собирает установщики EmberForge и складывает их в артефакты workflow:
-#   EmberForge-Setup-x64        — EmberForge-1.0.0-Setup-x64.exe (лаунчер + WebView2)
-#   EmberForge-portable         — портативный zip (работает без установки)
-#   EmberForge-Android-APK      — arm64 + универсальный APK (Capacitor)
-#   EmberForge-Electron         — NSIS-установщик Electron (альтернатива)
+# Собирает установщики EmberKeeper и складывает их в артефакты workflow:
+#   EmberKeeper-Setup-x64        — EmberKeeper-1.0.0-Setup-x64.exe (лаунчер + WebView2)
+#   EmberKeeper-portable         — портативный zip (работает без установки)
+#   EmberKeeper-Android-APK      — arm64 + универсальный APK (Capacitor)
+#   EmberKeeper-Electron         — NSIS-установщик Electron (альтернатива)
 #
 # Готовые файлы также попадают в релиз при пуше тега v*.
 
 on:
   push:
     branches: ['**']
-    tags: ['v*', 'emberforge-v*']
+    tags: ['v*', 'emberkeeper-v*']
   pull_request:
   workflow_dispatch:
     inputs:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.0.5'
+        default: '1.10.0'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.0.5' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.10.0' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -72,9 +72,9 @@ jobs:
         shell: pwsh
         run: |
           # публикуем в отдельную папку (single-file exe без соседних dll не запускается)
-          dotnet publish packaging/launcher/EmberForgeLauncher.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/launcher-probe --nologo
+          dotnet publish packaging/launcher/EmberKeeperLauncher.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/launcher-probe --nologo
           if ($LASTEXITCODE -ne 0) { throw "лаунчер не компилируется" }
-          if (-not (Test-Path 'dist/launcher-probe/EmberForge.exe')) { throw "нет EmberForge.exe" }
+          if (-not (Test-Path 'dist/launcher-probe/EmberKeeper.exe')) { throw "нет EmberKeeper.exe" }
 
           # раскладываем приложение и node.exe — как это сделает установщик
           foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','package.json','css','js','assets','data')) {
@@ -82,22 +82,22 @@ jobs:
           }
           Copy-Item (Get-Command node).Source dist/launcher-probe/node.exe -Force
 
-          $p = Start-Process -FilePath 'dist/launcher-probe/EmberForge.exe' -ArgumentList '--console' -PassThru -NoNewWindow -RedirectStandardOutput 'dist/launcher-out.txt' -RedirectStandardError 'dist/launcher-err.txt'
+          $p = Start-Process -FilePath 'dist/launcher-probe/EmberKeeper.exe' -ArgumentList '--console' -PassThru -NoNewWindow -RedirectStandardOutput 'dist/launcher-out.txt' -RedirectStandardError 'dist/launcher-err.txt'
           $ok = $false
           for ($i = 0; $i -lt 60; $i++) {
             Start-Sleep -Milliseconds 500
             foreach ($port in 8080..8084) {
               try {
                 $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/info" -UseBasicParsing -TimeoutSec 1
-                if ($r.StatusCode -eq 200 -and $r.Content -match 'emberforge') { $ok = $true; Write-Host "порт ${port}: $($r.Content)" }
+                if ($r.StatusCode -eq 200 -and $r.Content -match 'emberkeeper') { $ok = $true; Write-Host "порт ${port}: $($r.Content)" }
               } catch { }
             }
             if ($ok) { break }
           }
           Write-Host '=== stdout:'; Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue
           Write-Host '=== stderr:'; Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue
-          Write-Host '=== журнал:'; Get-Content "$env:TEMP/emberforge-launch.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
-          Write-Host '=== сервер:'; Get-Content "$env:TEMP/emberforge-server.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          Write-Host '=== журнал:'; Get-Content "$env:TEMP/emberkeeper-launch.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          Write-Host '=== сервер:'; Get-Content "$env:TEMP/emberkeeper-server.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
           try { Stop-Process -Id $p.Id -Force } catch {}
           Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "лаунчер не поднял сервер (подробности выше)" }
@@ -118,16 +118,16 @@ jobs:
             Copy-Item $item dist/stage/ -Recurse -Force
           }
           Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
-          Compress-Archive -Path dist/stage/* -DestinationPath "dist/EmberForge-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
+          Compress-Archive -Path dist/stage/* -DestinationPath "dist/EmberKeeper-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
           Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Собрать лаунчер (WinForms + WebView2)
         shell: pwsh
         run: |
-          dotnet publish packaging/launcher/EmberForgeLauncher.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/win-stage
+          dotnet publish packaging/launcher/EmberKeeperLauncher.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/win-stage
           if ($LASTEXITCODE -ne 0) { throw "лаунчер не собрался" }
-          Get-ChildItem dist/win-stage -Filter EmberForge.exe | Select-Object Name, Length
-          if (-not (Test-Path dist/win-stage/EmberForge.exe)) { throw "нет EmberForge.exe после публикации" }
+          Get-ChildItem dist/win-stage -Filter EmberKeeper.exe | Select-Object Name, Length
+          if (-not (Test-Path dist/win-stage/EmberKeeper.exe)) { throw "нет EmberKeeper.exe после публикации" }
 
       - name: Собрать установщик (payload + C# setup)
         shell: pwsh
@@ -172,9 +172,9 @@ jobs:
           if ($missing.Count -gt 0) { throw ("в сборке нет: " + ($missing -join ', ')) }
           Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
           Get-Item packaging/windows/payload.zip | Select-Object Name, Length
-          dotnet publish packaging/windows/EmberForgeSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
+          dotnet publish packaging/windows/EmberKeeperSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
           if ($LASTEXITCODE -ne 0) { throw "установщик не собрался" }
-          Move-Item dist/setup/EmberForgeSetup.exe "dist/EmberForge-$env:APP_VERSION-Setup-x64.exe" -Force
+          Move-Item dist/setup/EmberKeeperSetup.exe "dist/EmberKeeper-$env:APP_VERSION-Setup-x64.exe" -Force
           Get-ChildItem dist -File | Select-Object Name, Length
 
       - name: Что получилось
@@ -184,10 +184,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EmberForge-Setup-x64
+          name: EmberKeeper-Setup-x64
           path: |
-            dist/EmberForge-*-Setup-x64.exe
-            dist/EmberForge-*-portable.zip
+            dist/EmberKeeper-*-Setup-x64.exe
+            dist/EmberKeeper-*-portable.zip
           if-no-files-found: warn
           retention-days: 30
           compression-level: 0
@@ -195,8 +195,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EmberForge-portable
-          path: dist/EmberForge-*-portable.zip
+          name: EmberKeeper-portable
+          path: dist/EmberKeeper-*-portable.zip
           if-no-files-found: warn
           retention-days: 30
           compression-level: 0
@@ -271,12 +271,12 @@ jobs:
         run: |
           mkdir -p dist
           cp packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk \
-             "dist/EmberForge-${APP_VERSION}-debug.apk"
+             "dist/EmberKeeper-${APP_VERSION}-debug.apk"
           ls -lh dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: EmberForge-Android-APK
+          name: EmberKeeper-Android-APK
           path: dist/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -316,7 +316,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: EmberForge-Electron
+          name: EmberKeeper-Electron
           path: dist/electron/**/*.exe
           if-no-files-found: error
           retention-days: 30
@@ -326,7 +326,7 @@ jobs:
   release:
     name: Прикрепить к релизу
     # релиз собираем при теге v*, а также вручную
-    if: startsWith(github.ref, 'refs/tags/emberforge-v') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/emberkeeper-v') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [windows-setup, android-apk, electron]
     runs-on: ubuntu-latest
     steps:
@@ -339,18 +339,18 @@ jobs:
 
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/emberforge-v') && github.ref_name || format('emberforge-v{0}', env.APP_VERSION) }}
-          name: EmberForge ${{ env.APP_VERSION }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/emberkeeper-v') && github.ref_name || format('emberkeeper-v{0}', env.APP_VERSION) }}
+          name: EmberKeeper ${{ env.APP_VERSION }}
           draft: false
           body: |
-            ## EmberForge ${{ env.APP_VERSION }} — установщики
+            ## EmberKeeper ${{ env.APP_VERSION }} — установщики
 
             | Файл | Что это |
             |---|---|
-            | `EmberForge-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
-            | `EmberForge-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
-            | `EmberForge-*-debug.apk` | Android: приложение **игрока** — лист героя, кости, библиотека, живой стол и чат с мастером. Установить APK (разрешить установку из этого источника). |
-            | `EmberForge-*-Electron-Setup-x64.exe` | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
+            | `EmberKeeper-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
+            | `EmberKeeper-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
+            | `EmberKeeper-*-debug.apk` | Android: приложение **игрока** — лист героя, кости, библиотека, живой стол и чат с мастером. Установить APK (разрешить установку из этого источника). |
+            | `EmberKeeper-*-Electron-Setup-x64.exe` | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
 
             **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
             Нажмите «Подробнее» → «Выполнить всё равно».
@@ -361,9 +361,9 @@ jobs:
             приглашения и выберите своего героя.
           overwrite_files: true
           files: |
-            artifacts/EmberForge-Setup-x64/*.exe
-            artifacts/EmberForge-portable/*.zip
-            artifacts/EmberForge-Android-APK/*.apk
-            artifacts/EmberForge-Electron/*.exe
+            artifacts/EmberKeeper-Setup-x64/*.exe
+            artifacts/EmberKeeper-portable/*.zip
+            artifacts/EmberKeeper-Android-APK/*.apk
+            artifacts/EmberKeeper-Electron/*.exe
           generate_release_notes: false
           fail_on_unmatched_files: false

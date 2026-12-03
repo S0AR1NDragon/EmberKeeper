@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ============================================================
-// Статическая проверка связности модулей EmberForge.
+// Статическая проверка связности модулей EmberKeeper.
 //   node scripts/audit.mjs
 // Ловит: импорт несуществующего имени, битые пути, дубли
 // экспортов, обращения к несуществующим id в index.html,
@@ -172,7 +172,7 @@ for (const [file, { src }] of exportsMap) {
   }
 }
 
-// ---------- 6. window.EmberForge / __emberModel контракт ----------
+// ---------- 6. window.EmberKeeper / __emberModel контракт ----------
 const main = exportsMap.get(path.join(ROOT, 'js/main.js'))?.src || '';
 const modelKeys = [...main.matchAll(/__emberModel\s*=\s*\{([\s\S]*?)\n\};/g)]
   .flatMap(m => [...m[1].matchAll(/([A-Za-z_$][\w$]*)\s*[,:]/g)].map(x => x[1]));
@@ -183,8 +183,8 @@ for (const [file, { src }] of exportsMap) {
       problems.push(`✗ ${rel(file)}: __emberModel.${m[1]} не определён в main.js`);
     }
   }
-  for (const m of src.matchAll(/EmberForge\.([A-Za-z_$][\w$]*)/g)) {
-    if (!new RegExp(`\\b${m[1]}\\b`).test(main)) notes.push(`· ${rel(file)}: EmberForge.${m[1]} — нет в main.js (проверьте)`);
+  for (const m of src.matchAll(/EmberKeeper\.([A-Za-z_$][\w$]*)/g)) {
+    if (!new RegExp(`\\b${m[1]}\\b`).test(main)) notes.push(`· ${rel(file)}: EmberKeeper.${m[1]} — нет в main.js (проверьте)`);
   }
 }
 

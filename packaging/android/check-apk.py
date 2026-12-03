@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Проверка содержимого APK для EmberForge.
+Проверка содержимого APK для EmberKeeper.
 
   python3 packaging/android/check-apk.py path/to/app-debug.apk
 

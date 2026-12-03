@@ -24,11 +24,11 @@ const stop = () => { try { server.kill('SIGKILL'); } catch {} };
 try {
   await wait(900);
   const info = await fetch(`http://127.0.0.1:${PORT}/api/info`).then((r) => r.json());
-  ok('сервер отвечает на /api/info', info.app === 'emberforge');
+  ok('сервер отвечает на /api/info', info.app === 'emberkeeper');
   ok('код приглашения — 6 символов', typeof info.invite === 'string' && info.invite.length === 6);
 
   const indexHtml = await fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.text());
-  ok('статика отдаёт index.html', indexHtml.includes('EmberForge'));
+  ok('статика отдаёт index.html', indexHtml.includes('EmberKeeper'));
 
   const traversal = await fetch(`http://127.0.0.1:${PORT}/%2e%2e%2f%2e%2e%2fetc%2fpasswd`);
   ok('обход каталога закрыт', traversal.status === 403 || traversal.status === 404);

@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const require = createRequire(import.meta.url);
-const LIBS = process.env.EMBERFORGE_TEST_DEPS
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
 
 if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {
@@ -85,7 +85,7 @@ t('пустая кампания: exportAll возвращает объект', 
 
 await ta('экспорт пустой кампании не падает', async () => {
   const b = await empty.exportAll();
-  return b.app === 'emberforge' && typeof b.data === 'object';
+  return b.app === 'emberkeeper' && typeof b.data === 'object';
 });
 
 /* ---------- строки и экранирование ---------- */
@@ -203,7 +203,7 @@ await ta('импорт мусора отклоняется с понятной �
 
 await ta('импорт битого JSON-объекта не портит кампанию', async () => {
   const c4 = new Campaign('edge-bad2');
-  try { await c4.importAll({ app: 'emberforge', version: 1, data: { meta: null } }); } catch {}
+  try { await c4.importAll({ app: 'emberkeeper', version: 1, data: { meta: null } }); } catch {}
   return Array.isArray(c4.maps) && Array.isArray(c4.heroes);
 });
 

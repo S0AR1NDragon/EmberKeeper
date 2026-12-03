@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · тесты чистой логики
+// EmberKeeper · тесты чистой логики
 //   node tests/core.test.mjs
 // Без браузера: только функции, которые не трогают DOM
 // (кроме тех, что законно живут в Node через заглушки).
@@ -372,5 +372,36 @@ await test('manifest.json — валидный JSON с иконками', () => 
 });
 
 // ------------------------------------------------------------
+await test('тема: своя ширина меню, цвет и подложка применяются', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  assert.match(src, /railWidth/, 'нет настройки ширины меню');
+  assert.match(src, /bgImage/, 'нет настройки подложки');
+  assert.match(src, /--bg-art/, 'подложка не попадает в CSS-переменную');
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.match(css, /--bg-art:\s*none/, 'нет переменной подложки в CSS');
+});
+
+await test('портреты: эмблема с символом класса вместо «лица из шариков»', async () => {
+  const { portraitDataURL } = await import(path.join(ROOT, 'js/core/fx.js'));
+  const svg = decodeURIComponent(portraitDataURL('Каэль Тень').split(',')[1]);
+  assert.match(svg, /<path d="M80 26c14/, 'нет щита-основы');
+  assert.match(svg, /<g stroke=/, 'нет символа класса');
+  assert.ok(!/ellipse cx="68" cy="73"/.test(svg), 'остались глазные «шарики» старого портрета');
+  // разные имена — разные цвета
+  const a = portraitDataURL('Гром');
+  const b = portraitDataURL('Лира');
+  assert.notEqual(a, b, 'портреты не отличаются');
+});
+
+await test('переименование: приложение снова EmberKeeper, старое имя только в миграции', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /<title>EmberKeeper/, 'заголовок не EmberKeeper');
+  assert.match(html, /EmberKeeper — рабочий стол мастера/);
+  const db = fs.readFileSync(path.join(ROOT, 'js/core/db.js'), 'utf8');
+  assert.match(db, /DB_NAME_OLD = 'emberforge'/, 'нет миграции со старого имени базы');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.name, 'emberkeeper');
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

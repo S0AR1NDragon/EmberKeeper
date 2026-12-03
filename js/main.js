@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · точка входа: рейка, шапка, палитра команд, роутер
+// EmberKeeper · точка входа: рейка, шапка, палитра команд, роутер
 // ============================================================
 
 import { el, icon, clamp, uid } from './core/util.js';
@@ -58,7 +58,7 @@ function buildRail() {
     el('div', { class: 'rail-brand', onclick: () => Router.go('home'), style: { cursor: 'pointer' } },
       el('img', { src: 'assets/img/logo.svg', alt: '', onerror: (e) => e.target.replaceWith(el('span', { style: { fontSize: '24px' } }, '🔥')) }),
       el('div', {},
-        el('div', { class: 'name' }, 'EmberForge'),
+        el('div', { class: 'name' }, 'EmberKeeper'),
         el('div', { class: 'sub' }, 'стол мастера'),
       ),
     ),
@@ -439,12 +439,12 @@ async function bootApp() {
     await App.init();
     if (!App.c) throw new Error('кампания не загрузилась');
     // демо-кампания при первом запуске
-    if (!App.registry.list.some(x => x.id === 'demo') && !localStorage.getItem('emberforge.welcomed')) {
+    if (!App.registry.list.some(x => x.id === 'demo') && !localStorage.getItem('emberkeeper.welcomed')) {
       const { seedDemo } = await import('./features/demo.js');
       await seedDemo();
       await App.loadCampaign('demo');
       await loadRegistry2();
-      localStorage.setItem('emberforge.welcomed', '1');
+      localStorage.setItem('emberkeeper.welcomed', '1');
     }
   } catch (e) {
     console.error('boot failed', e);
@@ -485,10 +485,10 @@ async function bootApp() {
     boot?.classList.add('done');
     setTimeout(() => boot?.remove(), 450);
   }, Math.max(0, 260 - dt));
-  console.log(`%cEmberForge готов за ${dt} мс`, 'color:#f0c27b;font-weight:bold');
+  console.log(`%cEmberKeeper готов за ${dt} мс`, 'color:#f0c27b;font-weight:bold');
 }
 
 bootApp();
 
 // экспорт для отладки
-window.EmberForge = { App, Router, bus, openPalette };
+window.EmberKeeper = { App, Router, bus, openPalette };

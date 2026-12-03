@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · экран игрока: отдельная вкладка/устройство.
+// EmberKeeper · экран игрока: отдельная вкладка/устройство.
 // Слушает BroadcastChannel/localStorage (и WebSocket в LAN-режиме)
 // и показывает карту, инициативу, партию, сцены и раздатка.
 // ============================================================
@@ -9,7 +9,7 @@ import { portraitDataURL } from '../core/fx.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, computeVisibility } from './map.js';
 
-const STAGE_KEY = 'emberforge.stage';
+const STAGE_KEY = 'emberkeeper.stage';
 
 export function renderPlayer(view, header) {
   // страница игрока полностью самостоятельная — без рейки
@@ -37,7 +37,7 @@ export function renderPlayer(view, header) {
   view.replaceChildren(stage, overlay, badgeEl);
 
   // ---------- подключение ----------
-  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('emberforge.live') : null;
+  const bc = 'BroadcastChannel' in window ? new BroadcastChannel('emberkeeper.live') : null;
   const wsUrl = new URLSearchParams(location.search).get('ws');
 
   function onMessage(msg) {
@@ -252,7 +252,7 @@ export function renderPlayer(view, header) {
       if (!state.connected) {
         stage.replaceChildren(el('div', { class: 'pv-welcome' },
           el('div', { class: 'mark' }, '🔥'),
-          el('h1', {}, 'EmberForge · экран игрока'),
+          el('h1', {}, 'EmberKeeper · экран игрока'),
           el('p', {}, 'Этот экран показывает то, что мастер выводит на «Стол». Откройте «Стол» на устройстве мастера и выберите режим.'),
           el('div', { class: 'tiny muted' }, 'Соединение: BroadcastChannel внутри браузера или WebSocket по LAN.'),
         ));

@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · установщик для Windows (x64)
+// EmberKeeper · установщик для Windows (x64)
 // Один exe: распаковывает встроенный payload.zip в папку пользователя,
 // создаёт ярлыки, регистрирует деинсталлятор в «Программы и компоненты».
 // Без внешних зависимостей: чистый .NET + Win32.
@@ -10,14 +10,14 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-namespace EmberForgeSetup;
+namespace EmberKeeperSetup;
 
 internal static class Program
 {
-    private const string AppName = "EmberForge";
+    private const string AppName = "EmberKeeper";
     private const string Version = "1.0.0";
-    private const string Publisher = "EmberForge";
-    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EmberForge";
+    private const string Publisher = "EmberKeeper";
+    private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EmberKeeper";
 
     // ---- Win32 ----
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -55,7 +55,7 @@ internal static class Program
         {
             Log("ошибка: " + ex);
             if (!_silent)
-                Say("Не удалось установить EmberForge:\n\n" + ex.Message, MB_OK | MB_ICONERROR);
+                Say("Не удалось установить EmberKeeper:\n\n" + ex.Message, MB_OK | MB_ICONERROR);
             return 1;
         }
     }
@@ -67,7 +67,7 @@ internal static class Program
         if (!_silent)
         {
             var answer = Say(
-                "EmberForge — компаньон мастера D&D 5e.\n\n" +
+                "EmberKeeper — компаньон мастера D&D 5e.\n\n" +
                 $"Установить в папку:\n{dir}\n\n" +
                 "Приложение займёт около 40 МБ. Данные кампаний хранятся " +
                 "в браузере и при обновлении не удаляются.",
@@ -83,17 +83,17 @@ internal static class Program
         Log($"распаковка в {dir}");
         ZipFile.ExtractToDirectory(payload, dir, overwriteFiles: true);
 
-        var exe = Path.Combine(dir, "EmberForge.exe");
+        var exe = Path.Combine(dir, "EmberKeeper.exe");
         if (!File.Exists(exe))
-            throw new InvalidOperationException("после распаковки нет EmberForge.exe");
+            throw new InvalidOperationException("после распаковки нет EmberKeeper.exe");
 
         var startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
 
-        TryLink(Path.Combine(desktop, "EmberForge.lnk"), exe, dir);
-        TryLink(Path.Combine(startMenu, "EmberForge.lnk"), exe, dir);
-        TryLink(Path.Combine(startMenu, "Удалить EmberForge.lnk"),
-            Path.Combine(dir, "EmberForgeSetup.exe"), dir, "/uninstall");
+        TryLink(Path.Combine(desktop, "EmberKeeper.lnk"), exe, dir);
+        TryLink(Path.Combine(startMenu, "EmberKeeper.lnk"), exe, dir);
+        TryLink(Path.Combine(startMenu, "Удалить EmberKeeper.lnk"),
+            Path.Combine(dir, "EmberKeeperSetup.exe"), dir, "/uninstall");
 
         WriteRegistry(dir, exe);
         InstallPlayer(dir, startMenu);
@@ -101,7 +101,7 @@ internal static class Program
         Log("установка завершена");
         if (!_silent)
         {
-            Say("EmberForge установлен.\n\n" +
+            Say("EmberKeeper установлен.\n\n" +
                 "Запустится локальный сервер и откроется браузер: " +
                 "в нём живёт карта, инициатива и библиотека.\n\n" +
                 "Для игроков: «Стол» → «LAN» покажет адрес и код приглашения.",
@@ -122,7 +122,7 @@ internal static class Program
         if (!_silent)
         {
             var answer = Say(
-                "Удалить EmberForge?\n\n" +
+                "Удалить EmberKeeper?\n\n" +
                 "Само приложение будет стёрто. Данные кампаний останутся в браузере — " +
                 "их можно удалить в настройках приложения.",
                 MB_YESNO_QUESTION);
@@ -130,11 +130,11 @@ internal static class Program
         }
 
         KillRunning();
-        SafeDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "EmberForge.lnk"));
+        SafeDelete(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "EmberKeeper.lnk"));
         var startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
-        SafeDelete(Path.Combine(startMenu, "EmberForge.lnk"));
-        SafeDelete(Path.Combine(startMenu, "Удалить EmberForge.lnk"));
-        SafeDelete(Path.Combine(startMenu, "EmberForge Player.lnk"));
+        SafeDelete(Path.Combine(startMenu, "EmberKeeper.lnk"));
+        SafeDelete(Path.Combine(startMenu, "Удалить EmberKeeper.lnk"));
+        SafeDelete(Path.Combine(startMenu, "EmberKeeper Player.lnk"));
 
         try { Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(UninstallKey, false); }
         catch (Exception ex) { Log("реестр: " + ex.Message); }
@@ -144,7 +144,7 @@ internal static class Program
         try
         {
             var self = Environment.ProcessPath ?? throw new InvalidOperationException("нет пути к себе");
-            var tmp = Path.Combine(Path.GetTempPath(), "EmberForgeSetup-uninstall.exe");
+            var tmp = Path.Combine(Path.GetTempPath(), "EmberKeeperSetup-uninstall.exe");
             File.Copy(self, tmp, true);
             Process.Start(new ProcessStartInfo(tmp, $"/silent /nolaunch /dir=\"{dir}\"")
             {
@@ -159,7 +159,7 @@ internal static class Program
             TryDeleteDir(dir);
         }
 
-        if (!_silent) Say("EmberForge удалён.", MB_OK | MB_ICONINFORMATION);
+        if (!_silent) Say("EmberKeeper удалён.", MB_OK | MB_ICONINFORMATION);
     }
 
     /* ---------------- ярлыки и реестр ---------------- */
@@ -194,8 +194,8 @@ internal static class Program
             key.SetValue("Publisher", Publisher);
             key.SetValue("InstallLocation", dir);
             key.SetValue("DisplayIcon", exe);
-            key.SetValue("UninstallString", $"\"{Path.Combine(dir, "EmberForgeSetup.exe")}\" /uninstall");
-            key.SetValue("QuietUninstallString", $"\"{Path.Combine(dir, "EmberForgeSetup.exe")}\" /silent /uninstall");
+            key.SetValue("UninstallString", $"\"{Path.Combine(dir, "EmberKeeperSetup.exe")}\" /uninstall");
+            key.SetValue("QuietUninstallString", $"\"{Path.Combine(dir, "EmberKeeperSetup.exe")}\" /silent /uninstall");
             key.SetValue("NoModify", 1, Microsoft.Win32.RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, Microsoft.Win32.RegistryValueKind.DWord);
             var size = DirSize(dir) / 1024;
@@ -216,7 +216,7 @@ internal static class Program
             // LAN-раздача для игроков: server.mjs уже внутри payload
             var server = Path.Combine(dir, "server.mjs");
             if (!File.Exists(server)) return;
-            var lnk = Path.Combine(startMenu, "EmberForge Player.lnk");
+            var lnk = Path.Combine(startMenu, "EmberKeeper Player.lnk");
             TryLink(lnk, "cmd.exe", dir, "/c node server.mjs --open-player");
         }
         catch (Exception ex) { Log("player: " + ex.Message); }
@@ -225,7 +225,7 @@ internal static class Program
     /* ---------------- утилиты ---------------- */
 
     private static string DefaultDir() =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "EmberForge");
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "EmberKeeper");
 
     private static void ShimCreateDir(string dir)
     {
@@ -255,7 +255,7 @@ internal static class Program
 
     private static void KillRunning()
     {
-        foreach (var name in new[] { "EmberForge", "node" })
+        foreach (var name in new[] { "EmberKeeper", "node" })
         {
             try
             {
@@ -263,7 +263,7 @@ internal static class Program
                 {
                     try
                     {
-                        if (p.MainModule?.FileName?.Contains("EmberForge", StringComparison.OrdinalIgnoreCase) == true)
+                        if (p.MainModule?.FileName?.Contains("EmberKeeper", StringComparison.OrdinalIgnoreCase) == true)
                             p.Kill(true);
                     }
                     catch { /* нет прав на модуль — пропускаем */ }
@@ -287,7 +287,7 @@ internal static class Program
     {
         try
         {
-            var path = Path.Combine(Path.GetTempPath(), "EmberForgeSetup.log");
+            var path = Path.Combine(Path.GetTempPath(), "EmberKeeperSetup.log");
             File.AppendAllText(path, $"{DateTime.Now:u}  {message}{Environment.NewLine}");
         }
         catch { }

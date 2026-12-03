@@ -1,9 +1,9 @@
 {
-  "name": "emberforge-desktop",
-  "productName": "EmberForge",
-  "version": "1.0.5",
-  "description": "EmberForge — компаньон мастера D&D 5e",
-  "author": "EmberForge",
+  "name": "emberkeeper-desktop",
+  "productName": "EmberKeeper",
+  "version": "1.10.0",
+  "description": "EmberKeeper — компаньон мастера D&D 5e",
+  "author": "EmberKeeper",
   "license": "MIT",
   "main": "main.cjs",
   "private": true,
@@ -18,9 +18,9 @@
     "electron-builder": "26.0.12"
   },
   "build": {
-    "appId": "app.emberforge.dm",
-    "productName": "EmberForge",
-    "copyright": "EmberForge",
+    "appId": "app.emberkeeper.dm",
+    "productName": "EmberKeeper",
+    "copyright": "EmberKeeper",
     "directories": {
       "output": "../../dist/electron",
       "buildResources": "build"
@@ -47,7 +47,7 @@
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64"] }],
       "icon": "../../assets/img/logo.ico",
-      "artifactName": "EmberForge-${version}-Electron-Setup-${arch}.${ext}"
+      "artifactName": "EmberKeeper-${version}-Electron-Setup-${arch}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -55,7 +55,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "EmberForge",
+      "shortcutName": "EmberKeeper",
       "installerIcon": "../../assets/img/logo.ico",
       "uninstallerIcon": "../../assets/img/logo.ico",
       "deleteAppDataOnUninstall": false,
@@ -65,13 +65,13 @@
       "target": ["AppImage"],
       "category": "Game",
       "icon": "../../assets/img",
-      "artifactName": "EmberForge-${version}-${arch}.${ext}"
+      "artifactName": "EmberKeeper-${version}-${arch}.${ext}"
     },
     "mac": {
       "target": ["dmg"],
       "category": "public.app-category.games",
       "icon": "../../assets/img",
-      "artifactName": "EmberForge-${version}-${arch}.${ext}"
+      "artifactName": "EmberKeeper-${version}-${arch}.${ext}"
     }
   }
 }

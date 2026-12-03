@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · карта: сетка, туман, свет, стены, токены, шаблоны
+// EmberKeeper · карта: сетка, туман, свет, стены, токены, шаблоны
 // ============================================================
 
 import { el, icon, clamp, uid, debounce, deepClone, initials } from '../core/util.js';
@@ -669,9 +669,26 @@ export function renderMap(view, header) {
   const zoomLabel = el('span', { class: 'zoomval' }, '100%');
   const hud = el('div', { class: 'map-hud' });
   const info = el('div', { class: 'map-info' });
-  wrap.append(info, hud);
+  // панель подсказки: что делает выбранный инструмент и его горячая клавиша
+  const hintBar = el('div', { class: 'map-hintbar' });
+  // лента управления над картой: сетка, привязка, режимы видимости
+  const ribbon = el('div', { class: 'map-ribbon' });
+  wrap.append(info, hud, hintBar);
+  stage.insertBefore(ribbon, wrap);
+  ribbon._refresh = () => ribbon.replaceChildren(
+    el('div', { class: 'rtools' },
+      el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
+      el('button', { class: 'btn sm ghost' + (map.snap ? ' on' : ''), title: 'Привязка к клеткам', onclick: () => { map.snap = !map.snap; scheduleSave(); ribbon._refresh(); toast(map.snap ? 'Привязка включена' : 'Свободное движение'); } }, icon('target'), el('span', {}, 'Привязка')),
+      el('button', { class: 'btn sm ghost' + (map.fogOn ? ' on' : ''), title: 'Туман войны', onclick: () => { map.fogOn = !map.fogOn; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); toast(map.fogOn ? 'Туман войны включён' : 'Туман войны снят — игроки видят всё'); } }, icon(map.fogOn ? 'fog' : 'eye'), el('span', {}, 'Туман')),
+      el('button', { class: 'btn sm ghost', title: 'Быстрая комната: обведите участок — стены и пол появятся сами', onclick: drawRoom }, icon('layers'), el('span', {}, 'Комната')),
+      el('button', { class: 'btn sm ghost' + (map.visionMode ? ' on' : ''), title: 'Зрение по свету', onclick: () => { map.visionMode = !map.visionMode; map.fogOn = true; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); } }, icon('sun'), el('span', {}, 'Зрение по свету')),
+    ),
+    el('div', { class: 'spacer' }),
+  );
 
   // ---------- состояние ----------
+  // черновик «комнаты» объявлен до первого кадра: paint() трогает его в оверлее
+  let roomDraft = null;
   const S = {
     tool: 'select',
     sel: null,       // {type:'token'|'prop'|'template'|'wall'|'light', id}
@@ -749,6 +766,18 @@ export function renderMap(view, header) {
 
   function drawEditorOverlay(ctx, o) {
     const { gridX, gridY, g } = o;
+    if (roomDraft) {
+      const a = roomDraft.a, b = roomDraft.b;
+      const x1 = Math.round(Math.min(a.x, b.x)), x2 = Math.round(Math.max(a.x, b.x));
+      const y1 = Math.round(Math.min(a.y, b.y)), y2 = Math.round(Math.max(a.y, b.y));
+      ctx.save();
+      ctx.fillStyle = 'rgba(240,194,123,.12)';
+      ctx.fillRect(gridX(x1), gridY(y1), (x2 - x1) * g, (y2 - y1) * g);
+      ctx.strokeStyle = '#f0c27b'; ctx.lineWidth = Math.max(2, g * 0.1);
+      ctx.setLineDash([Math.max(4, g * 0.16), Math.max(3, g * 0.1)]);
+      ctx.strokeRect(gridX(x1), gridY(y1), (x2 - x1) * g, (y2 - y1) * g);
+      ctx.restore();
+    }
     // стена в процессе рисования
     if (S.wallDraft) {
       const a = S.wallDraft.a, b = S.wallDraft.b;
@@ -850,6 +879,13 @@ export function renderMap(view, header) {
     canvas.classList.toggle('fogging', tool === 'fog');
     canvas.classList.toggle('walling', tool === 'wall' || tool === 'door');
     hud.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
+    const t = TOOLS.find(x => x.tool === tool);
+    if (t) {
+      hintBar.replaceChildren(
+        el('b', {}, t.label), el('span', { class: 'hk' }, t.key === ' ' ? 'пробел' : t.key),
+        el('span', { class: 'tx' }, t.hint),
+      );
+    } else hintBar.replaceChildren();
     renderer.paint();
     refreshInfo();
   }
@@ -872,6 +908,7 @@ export function renderMap(view, header) {
     }
     if (S.tool === 'ruler') { S.ruler = { a: { x: p.x, y: p.y }, b: { x: p.x, y: p.y } }; renderer.paint(); return; }
     if (S.tool === 'fog') { paintFog(cellPt(p)); S.fogPainting = true; return; }
+    if (S.tool === 'room') { roomDraft = { a: snapPt(p), b: snapPt(p) }; renderer.paint(); return; }
     if (S.tool === 'wall' || S.tool === 'door' || S.tool === 'window') {
       const start = snapPt(p);
       S.wallDraft = { a: start, b: start };
@@ -919,6 +956,7 @@ export function renderMap(view, header) {
     }
     if (S.ruler) { S.ruler.b = { x: p.x, y: p.y }; renderer.paint(); return; }
     if (S.fogPainting) { paintFog(cellPt(p)); return; }
+    if (roomDraft) { roomDraft.b = snapPt(p); renderer.paint(); return; }
     if (S.wallDraft) { S.wallDraft.b = snapPt(p); renderer.paint(); return; }
     if (S.drag?.token) {
       const t = S.drag.token;
@@ -949,6 +987,13 @@ export function renderMap(view, header) {
     if (S.pan) { S.pan = null; canvas.classList.remove('panning'); }
     if (S.ruler) { S.ruler = null; renderer.paint(); }
     if (S.fogPainting) { S.fogPainting = false; saveNow(); }
+    if (roomDraft) {
+      const d = roomDraft; roomDraft = null;
+      finishRoom(d.a, d.b);
+      S.tool = 'select';
+      canvas.classList.remove('walling');
+      setTool('select');
+    }
     if (S.wallDraft) {
       const { a, b } = S.wallDraft;
       S.wallDraft = null;
@@ -1051,10 +1096,16 @@ export function renderMap(view, header) {
     if (mapKeys[k] && !e.ctrlKey && !e.metaKey) setTool(mapKeys[k]);
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); /* undo не реализован */ }
     if (k === 'delete' || k === 'backspace') { deleteSelected(); }
-    if (k === 'escape') { S.sel = null; renderer.setSel(null); refreshPanel(); }
+    if (k === 'escape') {
+      if (roomDraft || S.tool === 'room') {
+        roomDraft = null; canvas.classList.remove('walling'); setTool('select'); return;
+      }
+      S.sel = null; renderer.setSel(null); refreshPanel();
+    }
     if (k === '+' || k === '=') zoomAt(1.15, canvas.clientWidth / 2, canvas.clientHeight / 2);
     if (k === '-') zoomAt(1 / 1.15, canvas.clientWidth / 2, canvas.clientHeight / 2);
-    if (k === 'h') toast('V выбор · S стена · D дверь · F туман · T шаблон · P предмет · R линейка · N токен · M метка · ? все клавиши');
+    if (k === 'g') { map.gridVisible = !map.gridVisible; scheduleSave(); ribbon._refresh(); renderer.paint(); }
+    if (k === 'h') toast('V выбор · S стена · D дверь · F туман · L свет · T шаблон · P предмет · R линейка · N токен · M метка · G сетка');
   };
   const onKeyUp = (e) => { if (e.code === 'Space') { spaceDown = false; canvas.classList.remove('panning'); } };
   document.addEventListener('keydown', onKeyDown);
@@ -1109,6 +1160,36 @@ export function renderMap(view, header) {
     emitPlayerThrottled();
   }
   const emitPlayerThrottled = debounce(() => emitPlayer(), 250);
+
+  // «Нарисовать комнату»: протяните прямоугольник — вокруг появятся стены,
+  // а пол внутри откроется от тумана. Это самый быстрый способ начать карту.
+  function drawRoom() {
+    S.tool = 'room';
+    S.wallDraft = null;
+    roomDraft = null;
+    canvas.classList.add('walling');
+    hud.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', false));
+    hintBar.replaceChildren(
+      el('b', {}, 'Комната'), el('span', { class: 'hk' }, 'тяните'),
+      el('span', { class: 'tx' }, 'Протяните прямоугольник вокруг будущей комнаты: стены построятся по периметру, а пол откроется от тумана. Esc — отмена.'),
+    );
+    toast('Протяните прямоугольник комнаты');
+  }
+  function finishRoom(a, b) {
+    const x1 = Math.round(Math.min(a.x, b.x)), x2 = Math.round(Math.max(a.x, b.x));
+    const y1 = Math.round(Math.min(a.y, b.y)), y2 = Math.round(Math.max(a.y, b.y));
+    if (x2 - x1 < 1 || y2 - y1 < 1) return;
+    const addWall = (ax, ay, bx, by) => map.walls.push(newWall({ x1: ax, y1: ay, x2: bx, y2: by, kind: 'wall' }));
+    addWall(x1, y1, x2, y1); addWall(x2, y1, x2, y2);
+    addWall(x2, y2, x1, y2); addWall(x1, y2, x1, y1);
+    // пол внутри комнаты открыт, снаружи — туман
+    map.fog = map.fog || {};
+    for (let cx = x1; cx < x2; cx++) for (let cy = y1; cy < y2; cy++) { delete map.fog[keyOf(cx, cy)]; map.explored[keyOf(cx, cy)] = true; }
+    map.fogOn = true; map.visionMode = true;
+    scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); refreshInfo();
+    ribbon._refresh();
+    toast('Комната готова: стены, пол и туман настроены');
+  }
 
   function addTokenAt(p) {
     const cell = cellPt(p);
@@ -1318,17 +1399,17 @@ export function renderMap(view, header) {
   }
 
   const TOOLS = [
-    { tool: 'select', icon: 'target', label: 'Выбор', key: 'V' },
-    { tool: 'pan', icon: 'compass', label: 'Панорама', key: ' ' },
-    { tool: 'wall', icon: 'wall', label: 'Стена', key: 'S' },
-    { tool: 'door', icon: 'door', label: 'Дверь', key: 'D' },
-    { tool: 'fog', icon: 'fog', label: 'Туман', key: 'F' },
-    { tool: 'light', icon: 'sun', label: 'Свет', key: 'L' },
-    { tool: 'template', icon: 'target', label: 'Шаблон', key: 'T' },
-    { tool: 'prop', icon: 'chest', label: 'Предмет', key: 'P' },
-    { tool: 'ruler', icon: 'ruler', label: 'Линейка', key: 'R' },
-    { tool: 'token', icon: 'plus', label: 'Токен', key: 'N' },
-    { tool: 'pin', icon: 'note', label: 'Метка', key: 'M' },
+    { tool: 'select', icon: 'target', label: 'Выбор', key: 'V', hint: 'Щёлкните токен и перетащите его. Двойной клик — лист персонажа. Пустое место: тяните, чтобы сдвинуть карту.' },
+    { tool: 'pan', icon: 'compass', label: 'Панорама', key: ' ', hint: 'Тяните карту мышью. В любом инструменте панорама — пробел или Alt+ЛКМ.' },
+    { tool: 'wall', icon: 'wall', label: 'Стена', key: 'S', hint: 'Проведите линию по краю стены — она загородит обзор и движение. Тяните от угла к углу клетки.' },
+    { tool: 'door', icon: 'door', label: 'Дверь', key: 'D', hint: 'Проведите короткую линию на месте двери. Дверь можно открыть: правый клик по ней на карте.' },
+    { tool: 'fog', icon: 'fog', label: 'Туман', key: 'F', hint: 'Зажмите кнопку и водите по клеткам. Переключатель «Открыть/Скрыть» и радиус — в панели справа.' },
+    { tool: 'light', icon: 'sun', label: 'Свет', key: 'L', hint: 'Щёлкните, чтобы поставить источник света. Радиус в футах — в панели справа.' },
+    { tool: 'template', icon: 'target', label: 'Шаблон', key: 'T', hint: 'Щёлкните, чтобы положить шаблон заклинания (круг, конус, линия). Размер — в панели.' },
+    { tool: 'prop', icon: 'chest', label: 'Предмет', key: 'P', hint: 'Выберите предмет в панели справа и щёлкните по карте: сундук, дверь, костёр…' },
+    { tool: 'ruler', icon: 'ruler', label: 'Линейка', key: 'R', hint: 'Тяните от одной точки до другой — покажет расстояние в футах и клетках.' },
+    { tool: 'token', icon: 'plus', label: 'Токен', key: 'N', hint: 'Щёлкните по клетке — появится фишка. Оформление и привязка к герою — в её листе.' },
+    { tool: 'pin', icon: 'note', label: 'Метка', key: 'M', hint: 'Щёлкните, чтобы оставить заметку мастера на карте. Игроки её не видят.' },
   ];
 
   hud.append(
@@ -1377,11 +1458,12 @@ export function renderMap(view, header) {
 
   // ---------- панель ----------
   function refreshPanel() {
+    ribbon._refresh?.();
     const sections = [];
 
     // состояние (быстрые действия)
     sections.push(el('section', {},
-      el('div', { class: 'kicker' }, 'Быстро'),
+      el('div', { class: 'kicker' }, el('span', {}, 'Быстро'), el('button', { class: 'btn sm ghost', title: 'Как пользоваться картой', onclick: mapGuide }, icon('scroll'))),
       el('div', { class: 'grid cols-2', style: { gap: '6px' } },
         btn('Скрыть всё', { icon: 'eye-off', size: 'sm', onClick: () => { map.fog = {}; map.explored = {}; map.fogOn = true; map.visionMode = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Карта скрыта от игроков'); } }),
         btn('Открыть всё', { icon: 'eye', size: 'sm', onClick: () => { map.fogOn = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Туман выключен'); } }),
@@ -1477,6 +1559,24 @@ export function renderMap(view, header) {
 
     panel.replaceChildren(...sections);
     S.handler = () => refreshPanel();
+  }
+
+  // короткая инструкция: что нажимать, чтобы карта работала
+  function mapGuide() {
+    const row = (k, text) => el('div', { class: 'guide-row' }, el('span', { class: 'guide-k' }, k), el('span', {}, text));
+    const mm = openModal({
+      title: 'Как пользоваться картой', sub: 'Пять шагов до первого боя', size: 'md',
+      body: el('div', { class: 'stack-2 guide' },
+        row('1', 'Фон и размер — «Настройки» вверху: выберите карту из галереи (лес, подземелье, пещера…), задайте клетки и футы.'),
+        row('2', 'Стены — инструмент «Стена» (S): проведите по краю стены. Дверь — (D), окно — в настройках стены.'),
+        row('3', 'Комната — кнопка «Комната» на ленте: обведите прямоугольник, стены и пол появятся сами. Самый быстрый старт.'),
+        row('4', 'Туман — лента сверху: «Туман» включает скрытие, «Зрение по свету» пускает обзор от токенов. Кисть и радиус — в панели.'),
+        row('5', 'Токены — (N) ставит фишку, двойной клик открывает лист. Героев перетаскивайте из панели «Токены» раздела «Быстро».'),
+        el('div', { class: 'divider' }),
+        el('div', { class: 'tiny faint' }, 'Пробел или Alt+ЛКМ — панорама · колесо — зум · ПКМ — меню · Delete — удалить · Esc — отменить'),
+      ),
+      foot: [el('button', { class: 'btn primary', onclick: () => mm.close() }, 'Понятно')],
+    });
   }
 
   function propEmoji(id) {
@@ -1814,14 +1914,16 @@ export function renderMap(view, header) {
     renderer.resize();
     fit();
     recomputeVis();
+    setTool(S.tool);
     refreshHud();
     refreshPanel();
     refreshInfo();
+    ribbon._refresh();
   });
 
   const onResize = debounce(() => { renderer.resize(); renderer.paint(); }, 120);
   window.addEventListener('resize', onResize);
-  document.addEventListener('emberforge:settings', () => renderer.paint());
+  document.addEventListener('emberkeeper:settings', () => renderer.paint());
 
   // применяем режим панели
   if (S.showPanel) panel.classList.add('open');

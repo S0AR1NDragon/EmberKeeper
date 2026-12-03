@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · «комната» живого стола (без зависимостей)
+// EmberKeeper · «комната» живого стола (без зависимостей)
 //
 // Один модуль для двух серверов: server.mjs (LAN, машина мастера)
 // и server-player.mjs (облачный хост для телефонов игроков).
@@ -242,7 +242,7 @@ export class Room {
 
   info(extra = {}) {
     return {
-      app: 'emberforge',
+      app: 'emberkeeper',
       mode: 'table',
       version: this.version || '0.0.0',
       invite: this.invite,

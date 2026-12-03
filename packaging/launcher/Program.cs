@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · настольное приложение для Windows
+// EmberKeeper · настольное приложение для Windows
 //
 // Запускает локальный LAN-сервер (node server.mjs) и открывает
 // приложение в окне WebView2. Если WebView2 недоступен — открывает
@@ -22,7 +22,7 @@ using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace EmberForge;
+namespace EmberKeeper;
 
 internal static class Program
 {
@@ -58,7 +58,7 @@ internal static class Program
         {
             ShowFatal(
                 "Не найден Node.js — ни рядом с приложением, ни в системе.\n\n" +
-                "Установщик EmberForge кладёт node.exe рядом с EmberForge.exe. " +
+                "Установщик EmberKeeper кладёт node.exe рядом с EmberKeeper.exe. " +
                 "Если файл пропал (например, удалён антивирусом), переустановите приложение " +
                 "или скачайте Node.js LTS с https://nodejs.org.\n\n" +
                 "Можно и без установки: открыть index.html в Chrome или Edge — " +
@@ -68,7 +68,7 @@ internal static class Program
         }
 
         // уже запущенный экземпляр не должен плодить серверы
-        _single = new Mutex(true, @"Local\EmberForgeLauncher", out var isNew);
+        _single = new Mutex(true, @"Local\EmberKeeperLauncher", out var isNew);
         if (!isNew)
         {
             Info("второй экземпляр: ищу работающий сервер");
@@ -80,8 +80,8 @@ internal static class Program
             if (!_consoleMode)
             {
                 MessageBox.Show(
-                    "EmberForge уже запущен.\n\nЕсли окно не видно — щёлкните значок EmberForge на панели задач.",
-                    "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    "EmberKeeper уже запущен.\n\nЕсли окно не видно — щёлкните значок EmberKeeper на панели задач.",
+                    "EmberKeeper", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             return;
         }
@@ -155,7 +155,7 @@ internal static class Program
     {
         var form = new Form
         {
-            Text = "EmberForge — компаньон мастера D&D 5e" +
+            Text = "EmberKeeper — компаньон мастера D&D 5e" +
                    (playersUrl is null ? "" : "   ·   игроки: " + playersUrl),
             Width = 1440,
             Height = 900,
@@ -265,7 +265,7 @@ internal static class Program
         }
         if (_server is null) { _serverError = "node.exe не запускается."; return false; }
 
-        var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
+        var logPath = Path.Combine(Path.GetTempPath(), "emberkeeper-server.log");
         StreamWriter? log = null;
         try
         {
@@ -358,12 +358,12 @@ internal static class Program
             try
             {
                 var root = info.RootElement;
-                if (!root.TryGetProperty("app", out var app) || app.GetString() != "emberforge") continue;
+                if (!root.TryGetProperty("app", out var app) || app.GetString() != "emberkeeper") continue;
                 // к чужой (старой) версии не подключаемся — иначе покажем устаревший интерфейс
                 var serverVersion = root.TryGetProperty("version", out var v) ? v.GetString() : null;
                 if (!string.IsNullOrEmpty(serverVersion) && serverVersion != Version())
                 {
-                    Info($"порт {p}: работает EmberForge {serverVersion}, у нас {Version()} — пропускаю");
+                    Info($"порт {p}: работает EmberKeeper {serverVersion}, у нас {Version()} — пропускаю");
                     continue;
                 }
                 if (root.TryGetProperty("players", out var arr) && arr.ValueKind == JsonValueKind.Array
@@ -429,14 +429,14 @@ internal static class Program
 
     private static string ServerFailureReport()
     {
-        var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
+        var logPath = Path.Combine(Path.GetTempPath(), "emberkeeper-server.log");
         var tail = string.Join(Environment.NewLine, ServerOutput.TakeLast(12));
         if (tail.Length > 1200) tail = tail[^1200..];
         var blob = string.Join("\n", ServerOutput);
         var hint = "";
         if (blob.Contains("port-busy") || blob.Contains("уже занят"))
-            hint = "Порт занят: закройте старый EmberForge (или его node.exe) и попробуйте снова.\n\n";
-        return "Не удалось запустить локальный сервер EmberForge.\n\n" +
+            hint = "Порт занят: закройте старый EmberKeeper (или его node.exe) и попробуйте снова.\n\n";
+        return "Не удалось запустить локальный сервер EmberKeeper.\n\n" +
                hint +
                (string.IsNullOrWhiteSpace(_serverError) ? "" : _serverError + "\n\n") +
                (tail.Length > 0 ? "Вывод сервера:\n" + tail + "\n\n" : "") +
@@ -444,7 +444,7 @@ internal static class Program
                "Что можно сделать:\n" +
                "• переустановите приложение — вероятно, установка неполная;\n" +
                "• проверьте, что антивирус не удалил node.exe из папки приложения;\n" +
-               "• запустите EmberForge.exe --console в терминале: будет видно причину;\n" +
+               "• запустите EmberKeeper.exe --console в терминале: будет видно причину;\n" +
                "• или откройте index.html в Chrome/Edge — всё, кроме LAN-стола, работает и так.";
     }
 
@@ -547,9 +547,9 @@ internal static class Program
         try
         {
             MessageBox.Show(
-                "EmberForge столкнулся с ошибкой (" + where + "):\n\n" + ex?.Message +
-                "\n\nПодробности: " + Path.Combine(Path.GetTempPath(), "emberforge-launch.log"),
-                "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                "EmberKeeper столкнулся с ошибкой (" + where + "):\n\n" + ex?.Message +
+                "\n\nПодробности: " + Path.Combine(Path.GetTempPath(), "emberkeeper-launch.log"),
+                "EmberKeeper", MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
         catch { }
     }
@@ -562,15 +562,15 @@ internal static class Program
             try { Console.Error.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
             return;
         }
-        MessageBox.Show(text, "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        MessageBox.Show(text, "EmberKeeper", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
-    /// <summary>Подробный журнал запуска: %TEMP%\emberforge-launch.log.</summary>
+    /// <summary>Подробный журнал запуска: %TEMP%\emberkeeper-launch.log.</summary>
     private static void Info(string message)
     {
         try
         {
-            File.AppendAllText(Path.Combine(Path.GetTempPath(), "emberforge-launch.log"),
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "emberkeeper-launch.log"),
                 $"{DateTime.Now:u}  {message}{Environment.NewLine}");
         }
         catch { }

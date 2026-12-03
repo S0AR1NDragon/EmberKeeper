@@ -1,5 +1,5 @@
 // ============================================================
-// EmberForge · граф связей между героями, НПС, местами и фракциями
+// EmberKeeper · граф связей между героями, НПС, местами и фракциями
 // ============================================================
 
 import { el, icon, clamp, uid, debounce } from '../core/util.js';
@@ -309,7 +309,7 @@ export function renderRelations(view, header) {
   }
 
   function exportGraph() {
-    const data = JSON.stringify({ app: 'emberforge', kind: 'relations', ...c.relations }, null, 2);
+    const data = JSON.stringify({ app: 'emberkeeper', kind: 'relations', ...c.relations }, null, 2);
     const a = el('a', { href: URL.createObjectURL(new Blob([data], { type: 'application/json' })), download: 'relations.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
