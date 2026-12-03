@@ -4,21 +4,29 @@
 связи персонажей, генераторы, живой стол на несколько устройств — и всё это работает **офлайн**,
 без установки, без аккаунта и без сервера.
 
-> Переосмысление [EmberKeeper](https://github.com/S0AR1NDragon/EmberKeeper): та же идея —
-> «всё для мастера в одном месте», но в браузере, с нормальной типографикой и без привязки к Windows.
+> Те же «всё для мастера в одном месте» — но в браузере, со своей типографикой,
+> без привязки к Windows и с приложением игрока на телефоне.
 
 ---
 
+## Что нового в 1.10.0
+
+- **Имя вернулось** — снова EmberKeeper. Кампании, герои и настройки из 1.0.x переносятся автоматически.
+- **Красивые портреты** — вместо схематичных «лиц» геральдические эмблемы: щит с металлической окантовкой и символом класса (меч, посох, лук, лира, череп). В настройках есть строгий вариант.
+- **Полная кастомизация** — своя ширина меню, свои цвета фона и панелей, подложка из галереи карт или своя картинка, масштабы, шрифты, скругления, плотность.
+- **Карта стала понятной** — лента управления над холстом (сетка, привязка, туман, зрение по свету), подсказка под курсором на каждый инструмент, кнопка «Комната» (обведите прямоугольник — стены и пол появятся сами) и «Как пользоваться картой».
+- **Новые карты** — 10 фонов перерисованы в живописном стиле: лес, подземный зал с рунным кругом, коридор, кристальная и лавовая пещеры, луг, поле, таверна, заброшенная усадьба.
+
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.0.5](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.0.5).
+Готовые сборки — в [релизе EmberKeeper 1.10.0](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.10.0).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.0.5-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-Setup-x64.exe) · 139 МБ | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.0.5-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-portable.zip) · 8,8 МБ | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.0.5-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-debug.apk) · 15 МБ | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.0.5-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.0.5/EmberKeeper-1.0.5-Electron-Setup-x64.exe) · 89 МБ | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.10.0-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.10.0/EmberKeeper-1.10.0-Setup-x64.exe) · 134 МБ | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.10.0-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.10.0/EmberKeeper-1.10.0-portable.zip) · 9,4 МБ | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.10.0-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.10.0/EmberKeeper-1.10.0-debug.apk) · 15,2 МБ | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.10.0-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.10.0/EmberKeeper-1.10.0-Electron-Setup-x64.exe) · 86 МБ | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
