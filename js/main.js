@@ -529,7 +529,30 @@ async function bootApp() {
 
   // service worker
   if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-    navigator.serviceWorker.register('sw.js').catch(() => {});
+    // После обновления приложения в кэше остаются старые css/js. Когда новый
+    // service worker перехватывает управление, перезагружаем страницу один раз —
+    // иначе «обновил, а ничего не изменилось».
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = sessionStorage.getItem('emberkeeper.swReload') === '1';
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded) return;
+      reloaded = true;
+      sessionStorage.setItem('emberkeeper.swReload', '1');
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js').then((reg) => {
+      // на старте проверяем свежий sw.js и просим новый сразу вступить в силу
+      reg.update?.().catch(() => {});
+      if (reg.waiting) reg.waiting.postMessage('skip-waiting');
+      reg.addEventListener('updatefound', () => {
+        const w = reg.installing;
+        w?.addEventListener('statechange', () => {
+          if (w.state === 'installed' && navigator.serviceWorker.controller) {
+            w.postMessage('skip-waiting');
+          }
+        });
+      });
+    }).catch(() => {});
   }
 
   window.__bootStage = 'открытие раздела';

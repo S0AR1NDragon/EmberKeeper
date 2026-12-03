@@ -497,6 +497,18 @@ await test('обновлятор: берёт прямой адрес устан�
   assert.equal(up.humanSize(info.sizeBytes), '133.5 МБ');
 });
 
+await test('обновление не «залипает»: старый CSS не остаётся после переустановки', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  // разрегистрированный service worker перезагружает страницу при смене версии
+  assert.match(main, /controllerchange/, 'нет перезагрузки после смены service worker');
+  assert.match(main, /skip-waiting/, 'новый service worker не вступает в силу сразу');
+  assert.match(main, /reg\.update/, 'sw.js не проверяется на обновление');
+  // стили и скрипты берутся из сети раньше, чем из кэша
+  const block = sw.slice(sw.indexOf('// скрипты и стили'));
+  assert.match(block, /\(await net\) \|\| hit/, 'CSS/JS отдаются из старого кэша вперёд сети');
+});
+
 await test('сборка: файл sha256 публикуется рядом с установщиком', () => {
   const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/build-installers.yml'), 'utf8');
   assert.match(wf, /Setup-x64\.sha256/, 'sha256-файл не попадает в артефакт или релиз');

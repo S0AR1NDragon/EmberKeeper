@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.1';
+const VERSION = 'emberkeeper-v1.11.2';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -162,7 +162,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // скрипты и стили: cache-first, в фоне обновляем
+  // скрипты и стили: из кэша мгновенно, но с проверкой сети —
+  // иначе после обновления остаётся старый CSS и «фикс не сработал»
   if (/\.(?:js|css|json)$/.test(url.pathname)) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL);
@@ -171,7 +172,7 @@ self.addEventListener('fetch', (event) => {
         if (res.ok) cache.put(req, res.clone());
         return res;
       }).catch(() => null);
-      return hit || (await net) || new Response('', { status: 504 });
+      return (await net) || hit || new Response('', { status: 504 });
     })());
   }
 });
