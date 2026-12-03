@@ -7,7 +7,7 @@
 import { el, clamp } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { App, bus } from '../core/store.js';
-import { createMapRenderer, computeVisibility } from './map.js';
+import { createMapRenderer, seesPoint, keyOf } from './map.js';
 
 const STAGE_KEY = 'emberkeeper.stage';
 
@@ -29,7 +29,10 @@ export function renderPlayer(view, header) {
     mapId: null,
     connected: false,
     lastMessage: null,
+    maps: [],          // карты, присланные мастером (у телефона своей базы нет)
+    activeMapId: null,
   };
+  const mapById = (id) => state.maps.find((m) => m.id === id) || null;
 
   const stage = el('div', { class: 'player-full' });
   const overlay = el('div', { class: 'player-overlay' });
@@ -50,6 +53,15 @@ export function renderPlayer(view, header) {
       if (p.sceneId) state.sceneId = p.sceneId;
       if (p.handoutId) state.handoutId = p.handoutId;
       if (p.mapId) state.mapId = p.mapId;
+      draw();
+    }
+    if (msg?.type === 'campaign') {
+      const p = msg.payload || {};
+      if (Array.isArray(p.maps)) state.maps = p.maps;
+      if (p.activeMapId) state.activeMapId = p.activeMapId;
+      // активная карта мастера — то, что должны видеть игроки
+      if (state.activeMapId) state.mapId = state.activeMapId;
+      bus.emit('live:campaign', p);
       draw();
     }
     if (msg?.type === 'state') { onMessage({ type: 'stage', payload: msg.payload }); }
@@ -112,7 +124,9 @@ export function renderPlayer(view, header) {
   }
 
   function drawMap() {
-    const map = App.c?.map(state.mapId) || App.c?.activeMap;
+    // телефон не хранит кампанию: карта приходит от мастера по сети
+    const map = mapById(state.mapId) || mapById(state.activeMapId) || state.maps[0]
+      || App.c?.map(state.mapId) || App.c?.activeMap;
     if (!map) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Мастер ещё не выбрал карту'));
     const board = el('div', { class: 'pv-board', style: { position: 'absolute', inset: '0' } });
     const canvas = el('canvas');
@@ -125,18 +139,18 @@ export function renderPlayer(view, header) {
       // базовый слой: то, что мастер уже открыл (map.fog)
       const visible = new Map();
       for (const k of Object.keys(map.fog || {})) visible.set(k, true);
-      const feetPerCell = map.feetPerCell || 5;
-      // добавляем всё, что видят или освещают токены игроков
-      const sources = map.tokens.filter(t => !t.hidden && (t.type === 'player' || t.visionFt || t.lightOn));
-      for (const t of sources) {
-        const radiusCells = Math.max(t.visionFt || 0, t.lightOn ? (t.lightFt || 0) : 0) / feetPerCell || 0;
-        if (!radiusCells) continue;
-        const lit = computeVisibility({
-          cols: map.cols, rows: map.rows, walls: map.walls || [],
-          startCells: [{ x: Math.floor(t.x), y: Math.floor(t.y) }],
-          radiusCells,
-        });
-        for (const [k, v] of lit) if (v) visible.set(k, true);
+      // перерисовать, чтобы рендерер пересчитал круги зрения под текущую карту
+      rend.paint();
+      // круги зрения игроков — непрерывные и со стенами (как у мастера);
+      // берём те, что только что посчитал рендерер
+      for (const s of rend.state.sight || []) {
+        const minX = Math.max(0, Math.floor(s.x - s.radius));
+        const maxX = Math.min(map.cols - 1, Math.ceil(s.x + s.radius));
+        const minY = Math.max(0, Math.floor(s.y - s.radius));
+        const maxY = Math.min(map.rows - 1, Math.ceil(s.y + s.radius));
+        for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) {
+          if (seesPoint(s, x + 0.5, y + 0.5)) visible.set(keyOf(x, y), true);
+        }
       }
       rend.state.lastVis = map.fogOn ? visible : null;
       rend.paint();
@@ -152,8 +166,14 @@ export function renderPlayer(view, header) {
     requestAnimationFrame(() => { rend.resize(); fit(); compute(); });
     const ro = new ResizeObserver(() => { rend.resize(); fit(); compute(); });
     ro.observe(board);
+    // мастер двигает токен — карта перерисовывается у игрока сразу (мягко, без мигания)
+    const offCamp = bus.on('live:campaign', () => {
+      const fresh = mapById(map.id);
+      if (fresh && fresh !== map) draw();
+      else compute();
+    });
     const off = bus.on('map:changed', () => compute());
-    destroyMap = () => { ro.disconnect(); off(); rend.destroy(); };
+    destroyMap = () => { ro.disconnect(); off(); offCamp(); rend.destroy(); };
   }
 
   function drawInit() {

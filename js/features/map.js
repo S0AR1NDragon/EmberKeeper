@@ -133,6 +133,172 @@ export function computeVisibility({ cols, rows, walls = [], startCells = [], rad
 }
 
 // ============================================================
+// непрерывное зрение: круг с тенью от стен (не по клеткам)
+// ============================================================
+
+/** Отрезок тесноты для теней: стены + туман ручной кисти второго плана не нужен. */
+export function visionSegments(walls) {
+  const out = [];
+  for (const w of walls || []) {
+    if (!wallBlocksVision(w)) continue;
+    out.push({ a: { x: w.x1, y: w.y1 }, b: { x: w.x2, y: w.y2 } });
+  }
+  return out;
+}
+
+/** Пересечение луча (ox,oy)+(dx,dy)*t с отрезком: возвращает t (0..maxT) или null. */
+function rayHitSegment(ox, oy, dx, dy, seg, maxT) {
+  const sx = seg.b.x - seg.a.x, sy = seg.b.y - seg.a.y;
+  // решаем  ox + dx*t = ax + sx*u
+  const den = dx * sy - dy * sx;
+  if (Math.abs(den) < 1e-9) return null;          // луч параллелен стене
+  const qx = seg.a.x - ox, qy = seg.a.y - oy;
+  const t = (qx * sy - qy * sx) / den;            // вдоль луча
+  const u = (qx * dy - qy * dx) / den;            // вдоль стены
+  // u=0 или u=1 — луч попал точно в конец стены: это тоже препятствие,
+  // иначе круги «протекают» сквозь стыки стен и через короткие стены
+  const eps = 1e-9;
+  if (t <= eps || t > maxT || u < -eps || u > 1 + eps) return null;
+  return t;
+}
+
+/**
+ * Круг зрения, обрезанный стенами. Возвращает полигон в мировых координатах
+ * (клетки), с вершинами через равные углы и дополнительными точками на стыках
+ * стен, чтобы край был точным. Годится и для рисования, и для проверки «видно ли».
+ */
+export function visionPolygon({ ox, oy, radius, walls = [], rays = 240, withCenter = true }) {
+  return visionField({ ox, oy, radius, walls, rays }).pts;
+}
+
+/**
+ * Поле зрения в виде «веера»: для каждого угла известно, докуда видно.
+ * Это и полигон для рисования, и точная проверка «видна ли точка» —
+ * без ошибок pointInPolygon на полигонах с зубцами от стен.
+ */
+export function visionField({ ox, oy, radius, walls = [], rays = 240 }) {
+  const segs = visionSegments(walls);
+  const base = Math.max(24, Math.min(720, Math.round(rays)));
+  // углы: равномерно + на каждую вершину стены (чтобы тени были с чёткими краями)
+  const angles = new Set();
+  for (let i = 0; i < base; i++) angles.add((i / base) * Math.PI * 2);
+  for (const s of segs) {
+    for (const p of [s.a, s.b]) {
+      const a = Math.atan2(p.y - oy, p.x - ox);
+      angles.add(a - 0.0004); angles.add(a); angles.add(a + 0.0004);
+    }
+  }
+  const sorted = [...angles].sort((x, y) => x - y);
+  const dists = [];
+  const pts = [];
+  for (const a of sorted) {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let best = radius;
+    for (const seg of segs) {
+      const d = rayHitSegment(ox, oy, dx, dy, seg, best);
+      if (d != null && d < best) best = d;
+    }
+    dists.push(best);
+    pts.push({ x: ox + dx * best, y: oy + dy * best });
+  }
+  // центр наблюдателя — вершина полигона: без неё проверка «точка внутри»
+  // на удалённых участках ошибается (полигон-«бублик» не содержит середину)
+  const drawPts = pts.length ? [{ x: ox, y: oy }, ...pts] : [{ x: ox, y: oy }];
+  return { pts: drawPts, ox, oy, radius, angles: sorted, dists };
+}
+
+/**
+ * Видна ли точка из наблюдателя: пускаем настоящий луч и смотрим,
+ * не перекрывает ли его стена. Так проверка не ошибается на стыках.
+ */
+export function seesPoint(src, px, py) {
+  const dx = px - src.x, dy = py - src.y;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 1e-9) return true;
+  if (dist > src.radius + 1e-6) return false;
+  const ux = dx / dist, uy = dy / dist;
+  for (const seg of src.segs || []) {
+    const hit = rayHitSegment(src.x, src.y, ux, uy, seg, dist);
+    if (hit != null && hit < dist - 1e-6) return false;
+  }
+  return true;
+}
+
+/** Проверка по «вееру» (оставлена для совместимости, точнее — seesPoint). */
+export function fieldSees(field, px, py) {
+  const dx = px - field.ox, dy = py - field.oy;
+  const d = Math.hypot(dx, dy);
+  if (d < 1e-9) return true;
+  if (d > field.radius) return false;
+  const { angles, dists } = field;
+  let a = Math.atan2(dy, dx);
+  // угол приводим к [angles[0], angles[0]+2π)
+  const base = angles[0];
+  while (a < base) a += Math.PI * 2;
+  while (a > base + Math.PI * 2) a -= Math.PI * 2;
+  // бинарный поиск соседних лучей
+  let lo = 0, hi = angles.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (angles[mid] < a) lo = mid + 1; else hi = mid;
+  }
+  const j = lo % angles.length;
+  const i = (j - 1 + angles.length) % angles.length;
+  const a0 = angles[i], a1 = j === 0 ? angles[angles.length - 1] + Math.PI * 2 : angles[j];
+  const d0 = dists[i], d1 = dists[j];
+  // интерполяция дальности между лучами
+  const span = a1 - a0 || 1;
+  const t = Math.min(1, Math.max(0, (a - a0) / span));
+  const reach = d0 + (d1 - d0) * t;
+  // небольшой допуск: точка может стоять ровно на стене
+  return d <= reach + 1e-6;
+}
+
+/** Точка внутри полигона (для проверки «попал ли токен в поле зрения»). */
+export function pointInPolygon(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i], b = poly[j];
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Насколько токен виден в поле зрения: доля его собственных точек, попавших
+ * в круги. covered = 1 — виден целиком, 0 < covered < 1 — только краешек
+ * (на карте у него вместо имени появляется «?»), 0 — не виден вовсе.
+ */
+export function sightCoverage(t, sight) {
+  if (!sight?.length) return { covered: 1, any: true };
+  const half = Math.max(0.5, (t.cells || 1) / 2);
+  const cx = t.x + half, cy = t.y + half;
+  const r = half * 0.9;
+  const probes = [[0, 0]];
+  for (let i = 0; i < 8; i++) probes.push([Math.cos((i / 8) * Math.PI * 2) * r, Math.sin((i / 8) * Math.PI * 2) * r]);
+  let hit = 0;
+  for (const [dx, dy] of probes) {
+    const px = cx + dx, py = cy + dy;
+    if (sight.some((s) => (s.segs ? seesPoint(s, px, py) : pointInPolygon(px, py, s.poly)))) hit++;
+  }
+  return { covered: hit / probes.length, any: hit > 0 };
+}
+
+/**
+ * Тени от стен в непрерывном режиме: контур из точек, где лучи упёрлись в стену.
+ * Строится по стенам, попадающим в радиус, и замыкается по кругу.
+ */
+export function shadowPolygons({ ox, oy, radius, walls = [], rays = 240 }) {
+  const segs = visionSegments(walls).filter((s) => {
+    // отбрасываем стены целиком за радиусом
+    const d1 = Math.hypot(s.a.x - ox, s.a.y - oy), d2 = Math.hypot(s.b.x - ox, s.b.y - oy);
+    return Math.min(d1, d2) < radius + 1;
+  });
+  if (!segs.length) return [];
+  return [visionPolygon({ ox, oy, radius, walls: segs, rays })];
+}
+
+// ============================================================
 // отрисовка карты (общая для мастера и экрана игроков)
 // ============================================================
 
@@ -271,8 +437,12 @@ export function createMapRenderer(canvas, opts = {}) {
     // пропсы
     if (doc.layers?.props !== false) drawProps(doc, gridX, gridY, g);
 
-    // токены
-    if (doc.layers?.tokens !== false) drawTokens(doc, gridX, gridY, g);
+    // поле зрения (непрерывный круг со стенами) — заодно режет токены по краю
+    const sight = sightPolygons(doc);
+    state.sight = sight;
+
+    // токены — с обрезкой видимым полем: у края виден только кусочек токена
+    if (doc.layers?.tokens !== false) drawTokens(doc, gridX, gridY, g, sight);
 
     // туман
     const fog = opts.fogOverride ?? docFog(doc, state.lastVis);
@@ -409,7 +579,51 @@ export function createMapRenderer(canvas, opts = {}) {
     }
   }
 
-  function drawTokens(doc, gx, gy, g) {
+  /** Круги зрения всех наблюдателей на текущем кадре (мировые координаты). */
+  function sightPolygons(doc) {
+    const out = [];
+    if (!doc.fogOn || !doc.visionMode) return out;
+    const fpc = doc.feetPerCell || 5;
+    const walls = doc.walls || [];
+    const segs = visionSegments(walls);   // один раз на кадр, а не на каждого наблюдателя
+    for (const t of doc.tokens) {
+      if (t.hidden || t.dead) continue;
+      const isPlayer = t.type === 'player';
+      const rFt = Math.max(t.lightOn ? (t.lightFt || 30) : 0, t.visionFt || 0) + (isPlayer ? (doc.playerLight || 0) : 0);
+      if (!(isPlayer || t.lightOn || t.visionFt)) continue;
+      const radius = Math.max(1, (rFt || (doc.playerLight || 0)) / fpc);
+      const ox = t.x + t.cells / 2, oy = t.y + t.cells / 2;
+      const field = visionField({ ox, oy, radius, walls, rays: 200 });
+      out.push({ id: t.id, x: ox, y: oy, radius, poly: field.pts, segs });
+    }
+    return out;
+  }
+
+  /** Круг зрения в экранных координатах. */
+  function sightToScreen(sight, gx, gy, g) {
+    return sight.map((s) => ({
+      ...s,
+      sx: gx(s.x), sy: gy(s.y), sr: s.radius * g,
+      pts: s.poly.map((p) => ({ x: gx(p.x), y: gy(p.y) })),
+    }));
+  }
+
+  /** Обрезать рисунок ровно видимым полем (пересечение всех кругов). */
+  function clipToSight(gx, gy, g, sight) {
+    const screen = sightToScreen(sight, gx, gy, g);
+    if (!screen.length) return;
+    ctx.beginPath();
+    for (const s of screen) {
+      // каждый круг — самостоятельный подпуть: moveTo + closePath внутри цикла,
+      // иначе путь «перескакивает» между кругами и обрезка получается кривой
+      ctx.moveTo(s.pts[0].x, s.pts[0].y);
+      for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i].x, s.pts[i].y);
+      ctx.closePath();
+    }
+    ctx.clip('nonzero');
+  }
+
+  function drawTokens(doc, gx, gy, g, sight) {
     const ordered = [...doc.tokens].sort((a, b) => (a.dead ? 0 : 1) - (b.dead ? 0 : 1));
     for (const t of ordered) {
       if (opts.asPlayer && t.hidden) continue;
@@ -417,7 +631,14 @@ export function createMapRenderer(canvas, opts = {}) {
       const r = g * t.cells * 0.46;
       if (r < 1) continue;
       const selected = state.sel?.type === 'token' && state.sel.id === t.id;
+      // токен целиком в тумане — не рисуем вовсе (никто его не видит)
+      const cover = sight?.length ? sightCoverage(t, sight) : { covered: 1, any: true };
+      if (sight?.length && !cover.any) continue;
       ctx.save();
+      // токен частично в поле зрения: рисуется только видимый краешек,
+      // и на этом краешке появляется вопросительный знак — «кто-то есть, но кто — не ясно»
+      const partial = sight?.length && cover.covered < 0.999;
+      if (partial) clipToSight(gx, gy, g, sight);
       // аура
       if (t.auraOn) {
         ctx.strokeStyle = hexA(t.auraColor || '#70a3a2', 0.55);
@@ -474,9 +695,9 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.fillStyle = 'rgba(240,194,123,.85)';
         ctx.fillText('◌', cx, cy);
       }
-      // имя
+      // имя: у частично видимого токена — «?», чтобы игроки не знали, кто это
       if (g > 22) {
-        const label = t.name || '';
+        const label = partial ? '?' : (t.name || '');
         ctx.font = `700 ${Math.max(8, Math.min(13, g * 0.2))}px Nunito, sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'alphabetic';
         const tw = ctx.measureText(label).width;
@@ -542,38 +763,66 @@ export function createMapRenderer(canvas, opts = {}) {
   function docFog(doc, visOverride) {
     if (!doc.fogOn) return null;
     if (!doc.visionMode) return doc.fog; // маска открытого тумана
-    return visOverride || null;
+    // В режиме зрения рисуем непрерывные круги, даже если explored ещё пуст:
+    // раньше туман «включался» только после первого пересчёта клеток.
+    return visOverride || new Map();
   }
 
   function drawFog(doc, gx, gy, g, fog) {
     const cols = doc.cols, rows = doc.rows;
     ctx.save();
     if (fog instanceof Map) {
-      // видимость по клеткам
-      for (let c = 0; c < cols; c++) {
-        for (let r = 0; r < rows; r++) {
-          const seen = fog.has(keyOf(c, r));
-          const wasSeen = doc.explored?.[keyOf(c, r)] || seen;
-          if (seen && (!opts.asPlayer || wasSeen)) continue;
-          if (seen) continue;
-          if (wasSeen && opts.asPlayer) {
-            ctx.fillStyle = 'rgba(8,6,5,.62)';
-          } else {
-            ctx.fillStyle = 'rgba(8,6,5,.94)';
-          }
+      // ВИДИМОСТЬ ПО ЛЮДЯМ: тьма сплошным слоем, из неё вырезаются круги зрения.
+      // Круги непрерывные (со стенами) — край ровный, а не «лесенкой» по клеткам.
+      const W2 = gx(cols), H2 = gy(rows);
+      ctx.fillStyle = 'rgba(8,6,5,.94)';
+      ctx.fillRect(gx(0) - g, gy(0) - g, W2 + g * 2, H2 + g * 2);
+      const seen = new Map();          // что уже открывали раньше — рисуем полупрозрачным
+      if (doc.explored) for (const k of Object.keys(doc.explored)) seen.set(k, true);
+      if (seen.size) {
+        ctx.save();
+        ctx.globalAlpha = 0.55;
+        for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+          if (!seen.has(keyOf(c, r))) continue;
+          ctx.fillStyle = 'rgba(8,6,5,.92)';
           ctx.fillRect(gx(c), gy(r), g + 0.6, g + 0.6);
         }
+        ctx.restore();
       }
-      // мягкая граница
-      ctx.globalAlpha = 0.25;
+      // вырезаем освещённые/видимые области
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      const sight = state.sight || [];
+      for (const sn of sight) {
+        const sc = sightToScreen([sn], gx, gy, g)[0];
+        // маленькое смягчение у самой кромки (около 8% радиуса), чтобы край
+        // не был «мыльным»: всё, что ближе 92% радиуса, открыто полностью
+        const feather = Math.max(1, Math.min(14, sc.sr * 0.08));
+        const grad = ctx.createRadialGradient(sc.sx, sc.sy, Math.max(0, sc.sr - feather), sc.sx, sc.sy, sc.sr);
+        grad.addColorStop(0, 'rgba(0,0,0,1)');
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();          // каждый круг — свой путь, иначе вырезы склеиваются
+        ctx.moveTo(sc.pts[0].x, sc.pts[0].y);
+        for (let i = 1; i < sc.pts.length; i++) ctx.lineTo(sc.pts[i].x, sc.pts[i].y);
+        ctx.closePath();
+        ctx.fill('nonzero');
+      }
+      ctx.restore();
+      // мягкая тень по краю круга
+      ctx.save();
+      ctx.globalAlpha = 0.18;
       ctx.strokeStyle = '#000';
-      ctx.lineWidth = Math.max(2, g * 0.12);
-      for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
-        if (fog.has(keyOf(c, r))) continue;
-        if (fog.has(keyOf(c - 1, r)) || fog.has(keyOf(c + 1, r)) || fog.has(keyOf(c, r - 1)) || fog.has(keyOf(c, r + 1))) {
-          ctx.strokeRect(gx(c) + 1, gy(r) + 1, g - 2, g - 2);
-        }
+      ctx.lineWidth = Math.max(2, g * 0.1);
+      for (const sn of sight) {
+        const sc = sightToScreen([sn], gx, gy, g)[0];
+        ctx.beginPath();      // отдельный путь на каждый круг
+        ctx.moveTo(sc.pts[0].x, sc.pts[0].y);
+        for (let i = 1; i < sc.pts.length; i++) ctx.lineTo(sc.pts[i].x, sc.pts[i].y);
+        ctx.closePath();
+        ctx.stroke();
       }
+      ctx.restore();
     } else if (fog && typeof fog === 'object') {
       // ручная маска: {fog: {клетка: true}} — открытые клетки
       for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
@@ -679,7 +928,7 @@ export function renderMap(view, header) {
     el('div', { class: 'rtools' },
       el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
       el('button', { class: 'btn sm ghost' + (map.snap ? ' on' : ''), title: 'Привязка к клеткам', onclick: () => { map.snap = !map.snap; scheduleSave(); ribbon._refresh(); toast(map.snap ? 'Привязка включена' : 'Свободное движение'); } }, icon('target'), el('span', {}, 'Привязка')),
-      el('button', { class: 'btn sm ghost' + (map.fogOn ? ' on' : ''), title: 'Туман войны', onclick: () => { map.fogOn = !map.fogOn; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); toast(map.fogOn ? 'Туман войны включён' : 'Туман войны снят — игроки видят всё'); } }, icon(map.fogOn ? 'fog' : 'eye'), el('span', {}, 'Туман')),
+      el('button', { class: 'btn sm ghost' + (map.fogOn ? ' on' : ''), title: 'Туман войны', onclick: () => { map.fogOn = !map.fogOn; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); toast(map.fogOn ? 'Туман войны включён' : 'Туман войны снят — игроки видят всё'); renderer.paint(); emitPlayerThrottled(); } }, icon(map.fogOn ? 'fog' : 'eye'), el('span', {}, 'Туман')),
       el('button', { class: 'btn sm ghost', title: 'Быстрая комната: обведите участок — стены и пол появятся сами', onclick: drawRoom }, icon('layers'), el('span', {}, 'Комната')),
       el('button', { class: 'btn sm ghost' + (map.visionMode ? ' on' : ''), title: 'Зрение по свету', onclick: () => { map.visionMode = !map.visionMode; map.fogOn = true; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); } }, icon('sun'), el('span', {}, 'Зрение по свету')),
     ),
@@ -721,48 +970,46 @@ export function renderMap(view, header) {
     refreshInfo();
   }
 
-  // ---------- вычисление видимости ----------
-  const recomputeVis = debounce(() => {
-    if (!map.visionMode || !map.fogOn) { S.vis = null; renderer.state.lastVis = null; renderer.paint(); return; }
-    const starts = [];
-    for (const t of map.tokens) {
-      if (t.hidden || t.dead) continue;
-      if (t.type === 'player' || t.lightOn) {
-        starts.push({ x: Math.floor(t.x), y: Math.floor(t.y), r: Math.max(t.lightOn ? t.lightFt : 0, t.visionFt || 0) + (t.type === 'player' ? map.playerLight || 0 : 0) });
+  // ---------- видимость ----------
+  // Рисуется непрерывно по кругам зрения на каждом кадре (см. sightPolygons),
+  // поэтому пересчёт при движении не нужен: достаточно перерисовать.
+  // Здесь остаётся только память об уже открытых клетках (для «исследовано»).
+  /** Запомнить открытые клетки по текущим кругам зрения (рисует paint). */
+  function rememberSeen() {
+    if (!map.visionMode || !map.fogOn) { S.vis = null; return; }
+    // Круги зрения уже посчитаны в renderer.paint() (state.sight) — берём их,
+    // а не строим заново. Здесь только «какие клетки мы уже видели».
+    const sight = renderer.state.sight || [];
+    const seen = new Map();
+    for (const s of sight) {
+      const minX = Math.max(0, Math.floor(s.x - s.radius));
+      const maxX = Math.min(map.cols - 1, Math.ceil(s.x + s.radius));
+      const minY = Math.max(0, Math.floor(s.y - s.radius));
+      const maxY = Math.min(map.rows - 1, Math.ceil(s.y + s.radius));
+      for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) {
+        if (seesPoint(s, x + 0.5, y + 0.5)) seen.set(keyOf(x, y), true);
       }
     }
-    const vis = new Map();
-    if (!starts.length) {
-      renderer.state.lastVis = vis;
-      renderer.paint();
-      return;
-    }
-    // объединяем поля каждого наблюдателя
-    const grouped = new Map();
-    for (const s of starts) {
-      const r = Math.max(0, s.r) / map.feetPerCell;
-      const kk = String(r);
-      if (!grouped.has(kk)) grouped.set(kk, []);
-      grouped.get(kk).push({ x: s.x, y: s.y });
-    }
-    for (const [kk, starts2] of grouped) {
-      const rad = parseFloat(kk);
-      const part = computeVisibility({ cols: map.cols, rows: map.rows, walls: map.walls, startCells: starts2, radiusCells: rad > 0 ? rad : 1 });
-      part.forEach((_, k) => vis.set(k, true));
-    }
-    // ручные пометки видны всегда
-    renderer.state.lastVis = vis;
-    // запоминаем исследованное
+    renderer.state.lastVis = seen.size ? seen : null;
     let changed = false;
-    vis.forEach((_, k) => {
+    seen.forEach((_, k) => {
       map.explored = map.explored || {};
       if (!map.explored[k]) { map.explored[k] = true; changed = true; }
     });
     if (changed) scheduleSave();
+  }
+  const recomputeVis = debounce(() => { rememberSeen(); renderer.paint(); refreshInfo(); }, 60);
+
+  /**
+   * Полная перерисовка «сразу», без ожидания debounce: перерисовать круги,
+   * запомнить открытые клетки. Зовётся при перетаскивании токена и при
+   * смене его света/зрения — на экране и у игроков всё меняется мгновенно.
+   */
+  function refreshSightNow() {
     renderer.paint();
+    rememberSeen();
     refreshInfo();
-    bus.emit('map:visibility', vis);
-  }, 90);
+  }
 
   function drawEditorOverlay(ctx, o) {
     const { gridX, gridY, g } = o;
@@ -867,6 +1114,8 @@ export function renderMap(view, header) {
   function scheduleSave() { saveLater(); refreshPanel(); }
   function saveNow() { saveLater.flush(); }
   function emitPlayer() { bus.emit('map:changed', map); }
+  // игрокам — не чаще 250 мс: при перетаскивании позиция уходит почти сразу
+  const emitPlayerThrottled = debounce(() => emitPlayer(), 250);
 
   // ---------- инструменты ----------
   function setTool(tool) {
@@ -927,6 +1176,7 @@ export function renderMap(view, header) {
       S.sel = hit;
       renderer.setSel(hit);
       S.handler?.(hit);
+      refreshSightNow();
       if (hit.type === 'token') {
         const t = map.tokens.find(x => x.id === hit.id);
         if (t && !t.locked) S.drag = { token: t, dx: p.x - t.x, dy: p.y - t.y };
@@ -966,8 +1216,14 @@ export function renderMap(view, header) {
       if (map.snap) { nx = Math.round(nx); ny = Math.round(ny); }
       nx = clamp(nx, 0, map.cols - t.cells);
       ny = clamp(ny, 0, map.rows - t.cells);
+      const moved = nx !== t.x || ny !== t.y;
       t.x = nx; t.y = ny;
-      renderer.paint();
+      if (moved) {
+        // зрение живое: пока токен едет, круг уже перестроен на новом месте
+        refreshSightNow();
+        // и игроки видят это сразу, не дожидаясь отпускания кнопки
+        emitPlayerThrottled();
+      } else renderer.paint();
       updateHpInfo();
       return;
     }
@@ -1166,7 +1422,6 @@ export function renderMap(view, header) {
     renderer.paint();
     emitPlayerThrottled();
   }
-  const emitPlayerThrottled = debounce(() => emitPlayer(), 250);
 
   // «Нарисовать комнату»: протяните прямоугольник — вокруг появятся стены,
   // а пол внутри откроется от тумана. Это самый быстрый способ начать карту.
@@ -1671,7 +1926,7 @@ export function renderMap(view, header) {
       el('div', { class: 'chips' },
         ...['player', 'npc', 'mob'].map(k => el('button', {
           class: 'chip' + (t.type === k ? ' on' : ''),
-          onclick: () => { t.type = k; scheduleSave(); renderer.paint(); refreshPanel(); },
+          onclick: () => { t.type = k; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); refreshPanel(); },
         }, { player: 'Игрок', npc: 'НПС', mob: 'Моб' }[k])),
       ),
       el('div', { class: 'stack-2' },
@@ -1684,8 +1939,8 @@ export function renderMap(view, header) {
         el('div', { class: 'attrs' },
           el('div', { class: 'mini' }, el('label', {}, 'КД'), el('input', { class: 'input xs', type: 'number', value: String(t.ac), onchange: (e) => { t.ac = parseInt(e.target.value, 10) || 10; scheduleSave(); syncLinked(t); } })),
           el('div', { class: 'mini' }, el('label', {}, 'Инициатива'), el('input', { class: 'input xs', type: 'number', value: String(t.init), onchange: (e) => { t.init = parseInt(e.target.value, 10) || 0; scheduleSave(); } })),
-          el('div', { class: 'mini' }, el('label', {}, 'Клеток'), el('input', { class: 'input xs', type: 'number', min: 1, max: 6, value: String(t.cells), onchange: (e) => { t.cells = clamp(parseInt(e.target.value, 10) || 1, 1, 6); scheduleSave(); renderer.paint(); } })),
-          el('div', { class: 'mini' }, el('label', {}, 'Ночное зрение, фт'), el('input', { class: 'input xs', type: 'number', value: String(t.visionFt || 0), onchange: (e) => { t.visionFt = parseInt(e.target.value, 10) || 0; scheduleSave(); recomputeVis(); } })),
+          el('div', { class: 'mini' }, el('label', {}, 'Клеток'), el('input', { class: 'input xs', type: 'number', min: 1, max: 6, value: String(t.cells), onchange: (e) => { t.cells = clamp(parseInt(e.target.value, 10) || 1, 1, 6); scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } })),
+          el('div', { class: 'mini' }, el('label', {}, 'Ночное зрение, фт'), el('input', { class: 'input xs', type: 'number', value: String(t.visionFt || 0), onchange: (e) => { t.visionFt = parseInt(e.target.value, 10) || 0; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } })),
         ),
         el('div', { class: 'swatch-row' }, ...['#d99b4a', '#7c2a2c', '#70a3a2', '#7fa66e', '#8a6fa8', '#8d7a66', '#c9a227', '#c96a6a', '#6fb0aa', '#7b9dd4'].map(col =>
           el('button', { style: { width: '22px', height: '22px', borderRadius: '50%', background: col, border: col === t.color ? '2px solid var(--ink)' : '2px solid transparent', cursor: 'pointer' }, onclick: () => { t.color = col; scheduleSave(); renderer.paint(); refreshPanel(); } }))),
@@ -1702,8 +1957,8 @@ export function renderMap(view, header) {
           el('input', { class: 'input xs', style: { width: '58px' }, type: 'number', value: String(t.auraFt || 10), title: 'Радиус ауры, фт', onchange: (e) => { t.auraFt = parseInt(e.target.value, 10) || 10; scheduleSave(); renderer.paint(); } }),
         ),
         el('div', { class: 'row tight' },
-          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.lightOn || null, onchange: (e) => { t.lightOn = e.target.checked; scheduleSave(); recomputeVis(); renderer.paint(); } }), 'Свет'),
-          el('input', { class: 'input xs', style: { width: '58px' }, type: 'number', value: String(t.lightFt || 30), title: 'Радиус света, фт', onchange: (e) => { t.lightFt = parseInt(e.target.value, 10) || 30; scheduleSave(); recomputeVis(); renderer.paint(); } }),
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.lightOn || null, onchange: (e) => { t.lightOn = e.target.checked; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } }), 'Свет'),
+          el('input', { class: 'input xs', style: { width: '58px' }, type: 'number', value: String(t.lightFt || 30), title: 'Радиус света, фт', onchange: (e) => { t.lightFt = parseInt(e.target.value, 10) || 30; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } }),
         ),
         el('div', { class: 'tiny muted', style: { marginTop: '2px' } }, 'Состояния'),
         conds,
@@ -1951,7 +2206,10 @@ export function renderMap(view, header) {
   const offMap = bus.on('map:external', (m) => { if (m && m.id === map.id) { renderer.paint(); refreshPanel(); } });
   const offInitiative = bus.on('init:changed', () => {
     renderer.state.currentTurn = window.__emberCurrentTurn || null;
+    // в бою токены двигаются из инициативы — зрение должно обновиться сразу
     renderer.paint();
+    recomputeVis();
+    emitPlayerThrottled();
   });
 
   return {

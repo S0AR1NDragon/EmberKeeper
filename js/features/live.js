@@ -37,6 +37,17 @@ export function campaignSnapshot() {
       id: s.id, name: s.name, title: s.title, subtitle: s.subtitle, text: s.text,
       image: s.image, elements: s.elements,
     })),
+    // карты — для экрана игроков: без этого телефон видел только сцену
+    activeMapId: c.meta.activeMapId || null,
+    maps: (c.maps || []).map((m) => ({
+      id: m.id, name: m.name, cols: m.cols, rows: m.rows,
+      gridSize: m.gridSize, feetPerCell: m.feetPerCell,
+      fogOn: m.fogOn, visionMode: m.visionMode, playerLight: m.playerLight,
+      walls: m.walls, fog: m.fog, explored: m.explored,
+      tokens: m.tokens, props: m.props, templates: m.templates,
+      background: m.background || '', bgScale: m.bgScale || 0,
+      snap: m.snap !== false, layers: m.layers || {},
+    })),
   };
 }
 

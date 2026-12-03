@@ -662,5 +662,77 @@ await test('сервер: установка с этой машины прохо
   assert.equal(ok('127.0.0.1:8080', '', '192.168.1.50'), false, 'запрос из сети на петлевой адрес');
 });
 
+// ------------------------------------------------------------
+// Зрение на карте: круг со стенами и «краешек» у границы
+// ------------------------------------------------------------
+const mapMod = await import(path.join(ROOT, 'js/features/map.js'));
+
+await test('зрение: без стен видно ровно до радиуса, дальше — нет', () => {
+  const src = { x: 5, y: 5, radius: 6, segs: [] };
+  assert.equal(mapMod.seesPoint(src, 10.9, 5), true, 'внутри радиуса');
+  assert.equal(mapMod.seesPoint(src, 11.2, 5), false, 'за радиусом');
+  assert.equal(mapMod.seesPoint(src, 5, 11.2), false, 'за радиусом по вертикали');
+  assert.equal(mapMod.seesPoint(src, 5, 5), true, 'сам наблюдатель');
+});
+
+await test('зрение: стена перекрывает, обход — нет', () => {
+  const walls = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'wall' }];
+  const src = { x: 5, y: 5, radius: 6, segs: mapMod.visionSegments(walls) };
+  assert.equal(mapMod.seesPoint(src, 6.2, 5.5), true, 'перед стеной');
+  assert.equal(mapMod.seesPoint(src, 8.2, 5.5), false, 'за стеной');
+  assert.equal(mapMod.seesPoint(src, 5, 9), true, 'в обход, сбоку');
+});
+
+await test('зрение: открытая дверь не мешает, закрытая — да', () => {
+  const open = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'door', open: true }];
+  const shut = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'door', open: false }];
+  const src = (walls) => ({ x: 5, y: 5, radius: 6, segs: mapMod.visionSegments(walls) });
+  assert.equal(mapMod.seesPoint(src(open), 8, 5.5), true, 'дверь открыта');
+  assert.equal(mapMod.seesPoint(src(shut), 8, 5.5), false, 'дверь закрыта');
+});
+
+await test('зрение: у края токен виден «краешком», за краем — совсем нет', () => {
+  const sight = [{ id: 's', x: 5.5, y: 5.5, radius: 6, segs: [] }];
+  const whole = mapMod.sightCoverage({ x: 5, y: 5, cells: 1 }, sight);
+  const edge = mapMod.sightCoverage({ x: 10.8, y: 5, cells: 1 }, sight);
+  const out = mapMod.sightCoverage({ x: 11.6, y: 5, cells: 1 }, sight);
+  assert.equal(whole.covered, 1, 'целиком');
+  assert.ok(edge.covered > 0 && edge.covered < 1, 'краешек: ' + edge.covered);
+  assert.equal(out.any, false, 'вне зрения');
+});
+
+await test('зрение: скрытый токен не становится наблюдателем', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const fn = src.slice(src.indexOf('function sightPolygons'), src.indexOf('function sightToScreen'));
+  assert.match(fn, /t\.hidden \|\| t\.dead/, 'наблюдатели пропускают скрытых и мёртвых');
+});
+
+await test('сеть: карта уходит игрокам, но без заметок мастера', async () => {
+  const room = await import(path.join(ROOT, 'server-room.mjs'));
+  const exposed = room.buildExposure({
+    meta: { name: 'Тест' },
+    maps: [{
+      id: 'm1', name: 'Подземелье', cols: 20, rows: 14, gridSize: 40, feetPerCell: 5,
+      fogOn: true, visionMode: true, playerLight: 27, walls: [{ x1: 1, y1: 1, x2: 5, y2: 1, kind: 'wall' }],
+      fog: { '1,1': true }, explored: { '2,2': true },
+      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', x: 3, y: 3, cells: 1, hidden: false }],
+      props: [{ id: 'p1', x: 1, y: 1 }],
+      notes: 'секрет мастера',
+      templates: [{ id: 'tm1', kind: 'circle', x: 2, y: 2, sizeFt: 20, hidden: false }],
+    }],
+    activeMapId: 'm1',
+  });
+  assert.equal(exposed.maps.length, 1, 'карта доехала до игроков');
+  const m = exposed.maps[0];
+  assert.equal(m.id, 'm1');
+  assert.equal(m.visionMode, true);
+  assert.equal(m.walls.length, 1, 'стены нужны — по ним считается зрение');
+  assert.equal(m.fog['1,1'], true, 'открытое мастерителем видно');
+  assert.equal(m.tokens.length, 1, 'токены доехали');
+  assert.ok(!('notes' in m), 'заметки мастера не уходят');
+  assert.equal(m.props.length, 0, 'декор мастера не уходит');
+  assert.equal(exposed.activeMapId, 'm1');
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

@@ -7,7 +7,7 @@ import { el, icon, clamp, debounce } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { btn, toast, toastOk, badge, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
-import { createMapRenderer, keyOf } from './map.js';
+import { createMapRenderer, keyOf, seesPoint } from './map.js';
 
 const STAGE_KEY = 'emberkeeper.stage';
 
@@ -67,6 +67,9 @@ function syncToPlayers() {
     heroes: snap.heroes,
     initiative: snap.initiative,
     scenes: snap.scenes,
+    // карта нужна экрану игрока (player.html на телефоне) — иначе он видит только сцену
+    activeMapId: snap.activeMapId,
+    maps: snap.maps,
     roster: (snap.heroes || []).map((h) => ({ id: h.id, name: h.name, klass: h.klass, level: h.level })),
   };
   try {
@@ -153,25 +156,22 @@ export function renderTable(view, header) {
     board.append(canvas);
     const v = { ox: 0, oy: 0, zoom: 1 };
     const rend = createMapRenderer(canvas, {
-      doc: map, view: v, asPlayer: true, fogOverride: null,
+      doc: map, view: v, asPlayer: true,
     });
     renderer = rend;
-    // видимость от героев/маркеров
+    // видимость: непрерывные круги зрения со стенами (рисуются прямо в paint)
     const compute = debounce(() => {
       const vis = new Map();
-      const starts = map.tokens.filter(t => !t.hidden);
-      const radius = (t) => Math.max(t.lightOn ? t.lightFt : 0, t.visionFt || 0, (map.playerLight || 0)) / map.feetPerCell;
-      for (const t of starts) {
-        if (!(t.type === 'player' || t.visionFt || t.lightOn || map.playerLight)) continue;
-        vis.set(keyOf(Math.floor(t.x), Math.floor(t.y)), true);
-        // грубая подсветка вокруг по радиусу без стен
-        const R = radius(t);
-        for (let dx = -R; dx <= R; dx++) for (let dy = -R; dy <= R; dy++) {
-          if (Math.hypot(dx, dy) <= R) vis.set(keyOf(Math.floor(t.x) + dx, Math.floor(t.y) + dy), true);
+      for (const s of rend.state.sight || []) {
+        const minX = Math.max(0, Math.floor(s.x - s.radius));
+        const maxX = Math.min(map.cols - 1, Math.ceil(s.x + s.radius));
+        const minY = Math.max(0, Math.floor(s.y - s.radius));
+        const maxY = Math.min(map.rows - 1, Math.ceil(s.y + s.radius));
+        for (let x = minX; x <= maxX; x++) for (let y = minY; y <= maxY; y++) {
+          if (seesPoint(s, x + 0.5, y + 0.5)) vis.set(keyOf(x, y), true);
         }
       }
       if (map.fogOn && (map.visionMode || Object.keys(map.fog || {}).length)) {
-        // учитываем вручную открытые клетки
         for (const k of Object.keys(map.fog || {})) vis.set(k, true);
         rend.state.lastVis = vis;
       } else {
@@ -377,7 +377,22 @@ export function renderTable(view, header) {
   }
 
   draw();
-  const off = bus.on('map:changed', () => { if (state.mode === 'map') renderer?.paint?.(); });
+  // карта у мастера поменялась (двинули токен, включили свет) — сразу игрокам,
+  // иначе телефон показывал бы карту устаревшей до следующего действия.
+  // Шлём ТОЛЬКО карты: листы и раздатки не менялись, незачем гонять их на каждый сдвиг.
+  const pushMaps = debounce(() => {
+    const live = liveBus();
+    if (live.ws?.readyState !== 1) return;
+    const snap = window.__emberSyncCampaign?.();
+    if (!snap) return;
+    try {
+      live.ws.send(JSON.stringify({ type: 'campaign', payload: { maps: snap.maps, activeMapId: snap.activeMapId, meta: snap.meta } }));
+    } catch { /* связь пропала — подключимся заново */ }
+  }, 90);
+  const off = bus.on('map:changed', () => {
+    if (state.mode === 'map') renderer?.paint?.();
+    pushMaps();
+  });
   // листы героев и мета меняются в других разделах — экран игроков должен ожить
   const offHero = bus.on('hero:changed', () => { draw(); syncToPlayers(); });
   const offMeta = bus.on('meta:changed', () => syncToPlayers());

@@ -11,6 +11,7 @@
 
 import { db } from './core/db.js';
 import { el, clamp } from './core/util.js';
+import { createMapRenderer } from './features/map.js';
 
 /* ================= состояние ================= */
 
@@ -27,6 +28,10 @@ const S = {
   handouts: [],
   meta: {},
   stage: null,              // что показывает мастер на «Столе»
+  maps: [],                 // карты, присланные мастером (для вкладки «Стол»)
+  mapsActiveId: null,       // какая карта активна у мастера
+  mapView: null,            // полотно карты на текущей вкладке
+  mapTick: 0,               // счётчик перерисовок: по нему понимаем, когда пересобрать
   chat: [],
   dice: [],
   unread: 0,
@@ -246,8 +251,14 @@ function onMessage(msg) {
       S.handouts = msg.payload?.handouts || [];
       S.meta = msg.payload?.meta || {};
       S.roster = msg.payload?.roster || [];
+      // карты и активная карта: телефон не хранит их сам — только то, что прислал мастер
+      if (Array.isArray(msg.payload?.maps)) S.maps = msg.payload.maps;
+      if (msg.payload?.activeMapId) S.mapsActiveId = msg.payload.activeMapId;
       if (!S.me) claimHero();
-      renderActive();
+      // на «Столе» карту не пересобираем с нуля: иначе она мигала бы на каждом
+      // шаге токена у мастера. Достаточно перерисовать полотно.
+      if (S.tab === 'table' && S.mapRedraw) S.mapRedraw();
+      else renderActive();
       break;
 
     case 'party:update':
@@ -404,6 +415,8 @@ function renderActive() {
   const title = document.getElementById('pa-title');
   const titles = { sheet: S.me?.name || 'Мой герой', dice: 'Кости', table: 'Стол', lib: 'Библиотека', chat: 'Чат' };
   if (title) title.textContent = titles[tab] || 'EmberKeeper';
+  // уходя с «Стола», гасим карту: иначе она держит слушатели и дёргает отрисовку
+  if (tab !== 'table' && S.mapView) { try { S.mapView(); } catch {} S.mapView = null; S.mapRedraw = null; }
 
   if (tab === 'sheet') return renderSheet(main);
   if (tab === 'dice') return renderDice(main);
@@ -767,9 +780,62 @@ function renderDice(main) {
 
 /* ================= стол ================= */
 
+/**
+ * Карта на телефоне: тот же рендерер, что у мастера, поэтому игроки видят
+ * ровно то же самое — круги зрения, обрезанные стенами, и «краешек» токена
+ * на границе видимости. Скрытые токены не рисуются, пропсы — тоже.
+ */
+function renderMap(main) {
+  const pickMap = () => S.maps.find((m) => m.id === S.mapsActiveId)
+    || S.maps.find((m) => m.id === S.stage?.mapId) || S.maps[0];
+  const first = pickMap();
+  if (!first) {
+    main.replaceChildren(el('div', { class: 'pa-hint' }, 'Мастер ещё не открыл карту.'));
+    return;
+  }
+  const board = el('div', { class: 'pa-map' });
+  const canvas = el('canvas');
+  board.append(canvas);
+  const caption = el('div', { class: 'pa-hint' }, first.name || 'Карта');
+  main.replaceChildren(board, caption);
+
+  const view = { ox: 0, oy: 0, zoom: 1 };
+  // doc берём каждый раз заново: мастер шлёт новые позиции токенов
+  const rend = createMapRenderer(canvas, { doc: first, view, asPlayer: true });
+  const fit = () => {
+    const map = rend.state.doc || first;
+    const r = board.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    const z = Math.min(r.width / (map.cols * map.gridSize), r.height / (map.rows * map.gridSize));
+    view.zoom = z;
+    view.ox = (r.width - map.cols * map.gridSize * z) / 2;
+    view.oy = (r.height - map.rows * map.gridSize * z) / 2;
+    rend.paint();
+  };
+  requestAnimationFrame(() => { rend.resize(); fit(); });
+  const ro = new ResizeObserver(() => { rend.resize(); fit(); });
+  ro.observe(board);
+  S.mapRedraw = () => {
+    const fresh = pickMap();
+    if (!fresh) return;
+    rend.state.doc = fresh;
+    caption.textContent = fresh.name || 'Карта';
+    fit();
+  };
+  S.mapView = () => { rend.destroy(); ro.disconnect(); S.mapRedraw = null; };
+}
+
 function renderTable(main) {
   const st = S.stage || {};
   const nodes = [];
+
+  // карта — главное, что нужно видеть игрокам
+  if (S.maps.length) {
+    const mapBox = el('div', { class: 'pa-stage-card' });
+    nodes.push(section('Карта', mapBox));
+    // карту рисуем после вставки в DOM: до этого у полотна нет размеров
+    setTimeout(() => renderMap(mapBox), 0);
+  }
 
   // раздатки от мастера — первым делом
   if (S.handouts.length) {

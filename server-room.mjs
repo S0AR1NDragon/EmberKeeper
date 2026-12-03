@@ -177,6 +177,31 @@ export function buildExposure(campaign) {
       id: s.id, name: s.name, title: s.title || s.name, subtitle: s.subtitle || '',
       text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements : [],
     })),
+    // Карта для экрана игрока. Скрытые токены НЕ вырезаем: сервер не знает,
+    // кого видит зрение (это решает клиент по стенам), а вырезание сломало бы
+    // «краешек» — токен, видимый наполовину. На клиенте скрытые не рисуются.
+    maps: (Array.isArray(c.maps) ? c.maps : []).slice(0, 8).map((m) => ({
+      id: m.id, name: m.name || 'Карта', cols: m.cols, rows: m.rows,
+      gridSize: m.gridSize, feetPerCell: m.feetPerCell || 5,
+      fogOn: !!m.fogOn, visionMode: !!m.visionMode, playerLight: m.playerLight || 0,
+      walls: Array.isArray(m.walls) ? m.walls : [],
+      // открытое мастерителем: без этого игроки не увидят уже исследованное
+      fog: m.fog || {},
+      explored: m.explored || {},
+      tokens: (Array.isArray(m.tokens) ? m.tokens : [])
+        .map((t) => ({
+          id: t.id, name: t.name || '', type: t.type || 'npc',
+          x: t.x, y: t.y, cells: t.cells || 1, color: t.color || '#d99b4a',
+          hp: t.hp, maxHp: t.maxHp, dead: !!t.dead,
+          visionFt: t.visionFt || 0, lightOn: !!t.lightOn, lightFt: t.lightFt || 0,
+          rotation: t.rotation || 0, flipX: !!t.flipX, flipY: !!t.flipY,
+          image: t.image || '',
+        })),
+      // пропсы игроку не нужны: это мебель и декор мастера
+      props: [],
+      templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
+    })),
+    activeMapId: c.activeMapId || null,
   };
 }
 
