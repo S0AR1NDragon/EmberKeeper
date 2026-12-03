@@ -172,10 +172,6 @@ jobs:
           if ($missing.Count -gt 0) { throw ("в сборке нет: " + ($missing -join ', ')) }
           Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
           Get-Item packaging/windows/payload.zip | Select-Object Name, Length
-          # константа Version в установщике — запасной вариант; реальную версию берём из сборки
-          $srcSetup = Get-Content packaging/windows/Program.cs -Raw
-          $srcSetup = $srcSetup -replace 'private const string Version = "[^"]*"', "private const string Version = \"$env:APP_VERSION\""
-          Set-Content packaging/windows/Program.cs $srcSetup -NoNewline
           dotnet publish packaging/windows/EmberKeeperSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
           if ($LASTEXITCODE -ne 0) { throw "установщик не собрался" }
           Move-Item dist/setup/EmberKeeperSetup.exe "dist/EmberKeeper-$env:APP_VERSION-Setup-x64.exe" -Force

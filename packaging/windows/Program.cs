@@ -15,7 +15,28 @@ namespace EmberKeeperSetup;
 internal static class Program
 {
     private const string AppName = "EmberKeeper";
-    private const string Version = "1.0.0";
+    // версия сборки (dotnet -p:Version=…) — её видит «Программы и компоненты»;
+    // константа осталась запасной на случай запуска без свойства
+    private static readonly string Version = BuildVersion();
+
+    private static string BuildVersion()
+    {
+        try
+        {
+            var info = System.Reflection.Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                var plus = info.IndexOf('+');
+                var clean = plus > 0 ? info[..plus] : info;
+                var parts = clean.Split('.');
+                return parts.Length > 3 ? string.Join('.', parts[..3]) : clean;
+            }
+        }
+        catch { }
+        return "1.0.0";
+    }
+
     private const string Publisher = "EmberKeeper";
     private const string UninstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EmberKeeper";
 
