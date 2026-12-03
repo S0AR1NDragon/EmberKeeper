@@ -257,14 +257,10 @@ if (xp1 > xp0) {
     await wait(30);
     check('карта: Esc выходит из рисования комнаты', () => {
       const live = window.document.querySelector('.map-hintbar');
-      const blockHint = hint.textContent.slice(0, 40);
-      const liveHint = (live?.textContent || 'нет').slice(0, 40);
       if (!/Выбор/.test(hint.textContent)) {
-        throw new Error('подсказка «' + blockHint + '», keydown' + '(' + probe.count + ') ' +
-          ', инстанс: ' + (mapInst ? 'есть' : 'НЕТ') + ', destroy: ' + typeof mapInst?.destroy +
-          ', глобальные обработчики: ' + (window.__emberMapKeys ? window.__emberMapKeys.length : 'нет') +
-          ', active: ' + (window.document.activeElement?.tagName || '—') +
-          ', hint в DOM: ' + window.document.contains(hint));
+        throw new Error('подсказка «' + hint.textContent.slice(0, 40) + '», в DOM «' +
+          (live?.textContent || '—').slice(0, 40) + '», модалок: ' +
+          (window.document.getElementById('layer-modals')?.childElementCount || 0));
       }
       return true;
     });
