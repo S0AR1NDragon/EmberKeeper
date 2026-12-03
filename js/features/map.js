@@ -167,7 +167,7 @@ function rayHitSegment(ox, oy, dx, dy, seg, maxT) {
  * (клетки), с вершинами через равные углы и дополнительными точками на стыках
  * стен, чтобы край был точным. Годится и для рисования, и для проверки «видно ли».
  */
-export function visionPolygon({ ox, oy, radius, walls = [], rays = 240, withCenter = true }) {
+export function visionPolygon({ ox, oy, radius, walls = [], rays = 240 }) {
   return visionField({ ox, oy, radius, walls, rays }).pts;
 }
 
@@ -224,36 +224,6 @@ export function seesPoint(src, px, py) {
   return true;
 }
 
-/** Проверка по «вееру» (оставлена для совместимости, точнее — seesPoint). */
-export function fieldSees(field, px, py) {
-  const dx = px - field.ox, dy = py - field.oy;
-  const d = Math.hypot(dx, dy);
-  if (d < 1e-9) return true;
-  if (d > field.radius) return false;
-  const { angles, dists } = field;
-  let a = Math.atan2(dy, dx);
-  // угол приводим к [angles[0], angles[0]+2π)
-  const base = angles[0];
-  while (a < base) a += Math.PI * 2;
-  while (a > base + Math.PI * 2) a -= Math.PI * 2;
-  // бинарный поиск соседних лучей
-  let lo = 0, hi = angles.length - 1;
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1;
-    if (angles[mid] < a) lo = mid + 1; else hi = mid;
-  }
-  const j = lo % angles.length;
-  const i = (j - 1 + angles.length) % angles.length;
-  const a0 = angles[i], a1 = j === 0 ? angles[angles.length - 1] + Math.PI * 2 : angles[j];
-  const d0 = dists[i], d1 = dists[j];
-  // интерполяция дальности между лучами
-  const span = a1 - a0 || 1;
-  const t = Math.min(1, Math.max(0, (a - a0) / span));
-  const reach = d0 + (d1 - d0) * t;
-  // небольшой допуск: точка может стоять ровно на стене
-  return d <= reach + 1e-6;
-}
-
 /** Точка внутри полигона (для проверки «попал ли токен в поле зрения»). */
 export function pointInPolygon(x, y, poly) {
   let inside = false;
@@ -282,20 +252,6 @@ export function sightCoverage(t, sight) {
     if (sight.some((s) => (s.segs ? seesPoint(s, px, py) : pointInPolygon(px, py, s.poly)))) hit++;
   }
   return { covered: hit / probes.length, any: hit > 0 };
-}
-
-/**
- * Тени от стен в непрерывном режиме: контур из точек, где лучи упёрлись в стену.
- * Строится по стенам, попадающим в радиус, и замыкается по кругу.
- */
-export function shadowPolygons({ ox, oy, radius, walls = [], rays = 240 }) {
-  const segs = visionSegments(walls).filter((s) => {
-    // отбрасываем стены целиком за радиусом
-    const d1 = Math.hypot(s.a.x - ox, s.a.y - oy), d2 = Math.hypot(s.b.x - ox, s.b.y - oy);
-    return Math.min(d1, d2) < radius + 1;
-  });
-  if (!segs.length) return [];
-  return [visionPolygon({ ox, oy, radius, walls: segs, rays })];
 }
 
 // ============================================================
