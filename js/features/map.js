@@ -866,7 +866,9 @@ export function renderMap(view, header) {
   const wrap = el('div', { class: 'map-canvas-wrap' }, canvas);
   const panel = el('aside', { class: 'map-panel' });
   const stage = el('div', { class: 'map-stage' }, wrap, panel);
-  const page = el('div', { class: 'map-page' }, stage);
+  // лента управления должна лежать полосой НАД картой, а не колонкой слева:
+  // .map-stage — горизонтальный флекс (холст + панель), внутрь её класть нельзя
+  const page = el('div', { class: 'map-page' });
   view.replaceChildren(page);
   view.classList.remove('no-scroll');
 
@@ -879,7 +881,7 @@ export function renderMap(view, header) {
   // лента управления над картой: сетка, привязка, режимы видимости
   const ribbon = el('div', { class: 'map-ribbon' });
   wrap.append(info, hud, hintBar);
-  stage.insertBefore(ribbon, wrap);
+  page.append(ribbon, stage);   // сверху лента, под ней карта с панелью
   ribbon._refresh = () => ribbon.replaceChildren(
     el('div', { class: 'rtools' },
       el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
@@ -1047,11 +1049,13 @@ export function renderMap(view, header) {
   function fit() {
     const r = canvas.getBoundingClientRect();
     if (!r.width) return;
-    const zx = (r.width - 40) / (map.cols * map.gridSize);
-    const zy = (r.height - 40) / (map.rows * map.gridSize);
+    const pad = 24;
+    const zx = (r.width - pad * 2) / (map.cols * map.gridSize);
+    const zy = (r.height - pad * 2) / (map.rows * map.gridSize);
     v.zoom = clamp(Math.min(zx, zy), 0.15, 4);
     v.ox = (r.width - map.cols * map.gridSize * v.zoom) / 2;
     v.oy = (r.height - map.rows * map.gridSize * v.zoom) / 2;
+    v.fitted = true;
     renderer.paint();
     refreshHud();
   }
@@ -1061,6 +1065,7 @@ export function renderMap(view, header) {
     v.zoom = clamp(v.zoom * factor, 0.1, 6);
     v.ox = sx - before.x * v.zoom;
     v.oy = sy - before.y * v.zoom;
+    v.fitted = false;     // масштаб выбран вручную — не сбрасываем при ресайзе
     renderer.paint();
     refreshHud();
   }
@@ -1108,6 +1113,7 @@ export function renderMap(view, header) {
 
     if (mid || S.tool === 'pan' || (S.tool === 'select' && e.altKey)) {
       S.pan = { ox: v.ox, oy: v.oy, sx: e.clientX, sy: e.clientY };
+      v.fitted = false;    // карту сдвинули руками — авто-подгонку больше не навязываем
       canvas.classList.add('panning');
       return;
     }
@@ -2143,7 +2149,13 @@ export function renderMap(view, header) {
     ribbon._refresh();
   });
 
-  const onResize = debounce(() => { renderer.resize(); renderer.paint(); }, 120);
+  // при смене размера окна карта не должна сползать: пока её не двигали руками,
+  // подгоняем заново под новое полотно
+  const onResize = debounce(() => {
+    renderer.resize();
+    if (v.fitted) fit();
+    else renderer.paint();
+  }, 120);
   window.addEventListener('resize', onResize);
   document.addEventListener('emberkeeper:settings', () => renderer.paint());
 

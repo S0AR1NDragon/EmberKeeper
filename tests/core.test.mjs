@@ -734,5 +734,28 @@ await test('сеть: карта уходит игрокам, но без зам
   assert.equal(exposed.activeMapId, 'm1');
 });
 
+await test('раскладка карты: лента — полоса над картой, а не колонка слева', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'css/views.css'), 'utf8');
+  // ленту кладут в .map-page рядом с .map-stage, а не внутрь горизонтальной .map-stage
+  assert.match(src, /page\.append\(ribbon, stage\)/, 'лента кладётся над картой');
+  assert.doesNotMatch(src, /stage\.insertBefore\(ribbon/, 'лента не вставляется внутрь карты');
+  // в CSS лента занимает всю ширину и не сжимается
+  const rule = css.slice(css.indexOf('.map-ribbon {'), css.indexOf('.map-ribbon .rtools'));
+  assert.match(rule, /width:\s*100%/, 'лента во всю ширину');
+  assert.match(rule, /flex:\s*0 0 auto/, 'лента не сжимается');
+  // холст не выталкивает панель за экран
+  const wrapRule = css.slice(css.indexOf('.map-canvas-wrap {'), css.indexOf('.map-canvas-wrap canvas'));
+  assert.match(wrapRule, /min-width:\s*0/, 'холст ужимается');
+});
+
+await test('карта «по размеру»: подгонка по обоим измерениям и повтор при ресайзе', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const fitFn = src.slice(src.indexOf('function fit()'), src.indexOf('function zoomAt'));
+  assert.match(fitFn, /Math\.min\(zx, zy\)/, 'выбирается меньший масштаб: карта влезает целиком');
+  assert.match(fitFn, /v\.fitted = true/, 'подгонка помечается');
+  assert.match(src, /if \(v\.fitted\) fit\(\)/, 'при смене размера окна подгонка повторяется');
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);
