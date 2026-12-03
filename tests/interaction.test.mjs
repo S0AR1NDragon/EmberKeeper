@@ -233,16 +233,23 @@ if (xp1 > xp0) {
     roomBtn.click();
     await wait(30);
     check('карта: комната включает режим рисования', () => /Комната/.test(hint.textContent));
+    let keydowns = 0;
+    const probe = () => { keydowns++; };
+    window.document.addEventListener('keydown', probe);
     window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    window.document.removeEventListener('keydown', probe);
+    probe.count = keydowns;
     await wait(30);
     check('карта: Esc выходит из рисования комнаты', () => {
       const live = window.document.querySelector('.map-hintbar');
       const blockHint = hint.textContent.slice(0, 40);
       const liveHint = (live?.textContent || 'нет').slice(0, 40);
       if (!/Выбор/.test(hint.textContent)) {
-        throw new Error('подсказка блока «' + blockHint + '», живой DOM «' + liveHint +
-          '», live===block: ' + (live === hint) + ', в DOM есть hint: ' + window.document.contains(hint) +
-          ', активный элемент: ' + (window.document.activeElement?.tagName || '—'));
+        throw new Error('подсказка «' + blockHint + '», keydown' + '(' + probe.count + ') ' +
+          ', инстанс: ' + (mapInst ? 'есть' : 'НЕТ') + ', destroy: ' + typeof mapInst?.destroy +
+          ', глобальные обработчики: ' + (window.__emberMapKeys ? window.__emberMapKeys.length : 'нет') +
+          ', active: ' + (window.document.activeElement?.tagName || '—') +
+          ', hint в DOM: ' + window.document.contains(hint));
       }
       return true;
     });
