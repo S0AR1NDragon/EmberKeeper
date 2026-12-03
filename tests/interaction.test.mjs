@@ -235,7 +235,15 @@ if (xp1 > xp0) {
     check('карта: комната включает режим рисования', () => /Комната/.test(hint.textContent));
     window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(30);
-    check('карта: Esc выходит из рисования комнаты', () => /Выбор/.test(hint.textContent));
+    check('карта: Esc выходит из рисования комнаты', () => {
+      if (!/Выбор/.test(hint.textContent)) {
+        // экран карты мог быть перерисован выше — берём подсказку из живого DOM
+        const live = window.document.querySelector('.map-hintbar');
+        console.log('    ДИАГ Esc: в блоке «' + hint.textContent.slice(0, 40) + '», в DOM «' +
+          (live?.textContent || 'нет').slice(0, 40) + '», «Выбор» в live: ' + /Выбор/.test(live?.textContent || ''));
+      }
+      return /Выбор/.test(hint.textContent);
+    });
   }
   mapInst?.destroy?.();
 }

@@ -1110,6 +1110,14 @@ export function renderMap(view, header) {
     if (k === 'h') toast('V выбор · S стена · D дверь · F туман · L свет · T шаблон · P предмет · R линейка · N токен · M метка · G сетка');
   };
   const onKeyUp = (e) => { if (e.code === 'Space') { spaceDown = false; canvas.classList.remove('panning'); } };
+  // Один экран карты вешает обработчики на document. Если предыдущий экземпляр
+  // не успел убраться (повторный рендер, переход), его keydown гасит Esc уже
+  // у нового экземпляра — поэтому чужие обработчики карты снимаем сразу.
+  window.__emberMapKeys?.forEach(({ down, up }) => {
+    document.removeEventListener('keydown', down);
+    document.removeEventListener('keyup', up);
+  });
+  window.__emberMapKeys = [{ down: onKeyDown, up: onKeyUp }];
   document.addEventListener('keydown', onKeyDown);
   document.addEventListener('keyup', onKeyUp);
 
@@ -1934,12 +1942,13 @@ export function renderMap(view, header) {
   // применяем режим панели
   if (S.showPanel) panel.classList.add('open');
 
+  // уборка после ухода с экрана: Router._leave снимает всё при переходе
+  const onCleanup = (fn) => import('../core/router.js').then((r) => r.Router.onLeave(fn));
   // восстановление текущего хода
   import('../core/store.js').then(({ bus: b }) => {
     const off = b.on('init:changed', () => { renderer.state.currentTurn = window.__emberCurrentTurn || null; renderer.paint(); });
     onCleanup(off);
   });
-  const onCleanup = (fn) => import('../core/router.js').then(r => r.Router.onLeave(fn));
 
   // при изменении карты извне
   const offMap = bus.on('map:external', (m) => { if (m && m.id === map.id) { renderer.paint(); refreshPanel(); } });
@@ -1952,6 +1961,7 @@ export function renderMap(view, header) {
     destroy() {
       document.removeEventListener('keydown', onKeyDown);
       document.removeEventListener('keyup', onKeyUp);
+      if (window.__emberMapKeys?.some((e) => e.down === onKeyDown)) window.__emberMapKeys = null;
       window.removeEventListener('resize', onResize);
       offMap(); offInitiative();
       renderer.destroy();
