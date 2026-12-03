@@ -224,6 +224,11 @@ if (xp1 > xp0) {
     await wait(30);
   }
   const hint = view.querySelector('.map-hintbar');
+  // открытые модалки забирают клавиши — перед проверкой инструментов закрываем
+  for (let i = 0; i < 5 && (window.document.getElementById('layer-modals')?.childElementCount || 0); i++) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await wait(20);
+  }
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
   await wait(40);
   check('карта: подсказка объясняет инструмент', () => {
