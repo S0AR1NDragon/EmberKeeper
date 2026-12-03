@@ -527,6 +527,13 @@ await test('обновление: уход сервера не выглядит 
   assert.match(launcher, /WatchServer/, 'лаунчер не следит за остановкой сервера');
 });
 
+await test('модули обновления входят в офлайн-оболочку', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const f of ['./js/core/updater.js', './js/features/updater-ui.js']) {
+    assert.equal(sw.includes(f), true, 'нет в оболочке: ' + f);
+  }
+});
+
 await test('обновление: путь от клика до перезапуска нигде не рвётся', () => {
   const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
   const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
@@ -534,8 +541,11 @@ await test('обновление: путь от клика до перезапу
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
 
   // 1. в интерфейсе есть и тихая проверка при старте, и ручная кнопка
-  assert.match(main, /checkForUpdate\(\)/, 'нет проверки обновлений при запуске');
-  assert.match(main, /__openUpdater/, 'нет окна обновления');
+  const updUi = fs.readFileSync(path.join(ROOT, 'js/features/updater-ui.js'), 'utf8');
+  assert.match(main, /updater-ui\.js/, 'main.js не подключает окно обновления');
+  assert.match(main, /autoCheck\(\)/, 'нет проверки обновлений при запуске');
+  assert.match(updUi, /checkForUpdate\(\)/, 'окно не проверяет релиз');
+  assert.match(updUi, /installUpdate\(/, 'окно не запускает установку');
   // 2. сервер запускает именно лаунчер с флагом, который тот понимает
   assert.match(server, /--apply-update/, 'сервер не передаёт флаг обновления');
   assert.match(launcher, /--apply-update/, 'лаунчер не понимает флаг обновления');

@@ -30,6 +30,7 @@ const SHELL_FILES = [
   './js/core/router.js',
   './js/core/fx.js',
   './js/core/updater.js',
+  './js/features/updater-ui.js',
   './js/features/home.js',
   './js/features/map.js',
   './js/features/initiative.js',
