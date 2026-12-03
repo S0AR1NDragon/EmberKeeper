@@ -44,6 +44,11 @@ export async function appContext() {
   return ctxCache;
 }
 
+/** Сбросить запомненный контекст (например, после перезапуска в другом режиме). */
+export function resetContext() {
+  ctxCache = null;
+}
+
 export function currentVersion() {
   return window.__emberVersion || '0.0.0';
 }
@@ -55,14 +60,37 @@ function pickInstaller(assets = []) {
   return assets.find((a) => /Setup-x64\.exe$/i.test(a.name) && !/Electron/i.test(a.name)) || null;
 }
 
+function pickChecksum(assets = [], setup = null) {
+  if (!setup) return null;
+  const base = String(setup.name || '').replace(/\.exe$/i, '');
+  return assets.find((a) => a.name === base + '.sha256' && a.browser_download_url) || null;
+}
+
+/** Контрольная сумма из файла вида «<hash>  <имя файла>». */
+export function parseChecksum(text) {
+  const m = String(text || '').trim().match(/^([a-f0-9]{64})\b/i);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** Забрать текст .sha256 с релиза — необязательный шаг: без него обновление тоже работает. */
+async function fetchChecksum(asset) {
+  if (!asset?.browser_download_url) return '';
+  try {
+    const r = await fetch(asset.browser_download_url, { cache: 'no-store' });
+    if (!r.ok) return '';
+    return parseChecksum(await r.text());
+  } catch { return ''; }
+}
+
 export async function checkForUpdate({ force = false, timeoutMs = 9000 } = {}) {
   const current = currentVersion();
   let cached = null;
   try { cached = JSON.parse(localStorage.getItem(CHECK_KEY) || 'null'); } catch { }
 
   // не чаще раза в час, если не просили принудительно
-  if (!force && cached && Date.now() - (cached.at || 0) < 3600e3) {
-    return { ...cached, current, fresh: false };
+  if (!force && cached && !cached.offline && Date.now() - (cached.at || 0) < 3600e3) {
+    // приложение могли обновить с тех пор — «новее ли» считаем заново
+    return { ...cached, current, newer: isNewer(cached.latest, current), fresh: false };
   }
 
   const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
@@ -77,6 +105,8 @@ export async function checkForUpdate({ force = false, timeoutMs = 9000 } = {}) {
     const rel = await res.json();
     const latest = String(rel.tag_name || rel.name || '').replace(/^emberkeeper-v/i, '').replace(/^v/i, '');
     const asset = pickInstaller(rel.assets);
+    // файл с суммой лежит рядом в релизе; читаем его только при установке
+    const shaAsset = pickChecksum(rel.assets, asset);
     const result = {
       at: Date.now(),
       latest,
@@ -84,9 +114,10 @@ export async function checkForUpdate({ force = false, timeoutMs = 9000 } = {}) {
       newer: isNewer(latest, current),
       notes: String(rel.body || '').split('\n').slice(0, 40).join('\n'),
       pageUrl: rel.html_url || `https://github.com/${REPO}/releases`,
-      downloadUrl: asset?.url || null,
+      downloadUrl: asset?.browser_download_url || null,
       sizeBytes: asset?.size || 0,
       assetName: asset?.name || null,
+      sha256Url: shaAsset?.browser_download_url || null,
     };
     try { localStorage.setItem(CHECK_KEY, JSON.stringify(result)); } catch { }
     return { ...result, fresh: true };
@@ -110,11 +141,14 @@ export async function installUpdate(info) {
     return { ok: false, error: 'обновление в один клик доступно в настольной версии для Windows — откройте её или скачайте установщик вручную' };
   }
   if (!info?.downloadUrl) return { ok: false, error: 'в последнем релизе нет установщика' };
+  // контрольная сумма с релиза: если файла нет, установщик всё равно стартует,
+  // но тогда он проверит хотя бы размер
+  const sha256 = info.sha256 || (await fetchChecksum({ browser_download_url: info.sha256Url }));
   try {
     const r = await fetch('api/update', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ url: info.downloadUrl, version: info.latest, sha256: info.sha256 || '' }),
+      body: JSON.stringify({ url: info.downloadUrl, version: info.latest, sha256 }),
     });
     const data = await r.json().catch(() => ({}));
     if (!r.ok || !data.ok) return { ok: false, error: data.error || `сервер ответил ${r.status}` };

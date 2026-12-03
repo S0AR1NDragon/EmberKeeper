@@ -437,6 +437,7 @@ await test('обновлятор: версии сравниваются прав
 await test('обновлятор: в браузере установка запрещена, в окне — через свой сервер', async () => {
   const up = await import(path.join(ROOT, 'js/core/updater.js'));
   // контекст без сервера: fetch упадёт → браузерный режим
+  up.resetContext();
   const realFetch = globalThis.fetch;
   globalThis.fetch = async () => { throw new Error('offline'); };
   const ctx = await up.appContext();
@@ -445,6 +446,84 @@ await test('обновлятор: в браузере установка зап�
   const r = await up.installUpdate({ downloadUrl: 'https://github.com/x/y.exe', latest: '1.11.0' });
   assert.equal(r.ok, false, 'в браузере установка не начинается');
   assert.match(r.error, /настольн|вручную/i);
+});
+
+await test('обновлятор: берёт прямой адрес установщика, а не API-ссылку', async () => {
+  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  const realFetch = globalThis.fetch;
+  const store = new Map();
+  const realLS = globalThis.localStorage;
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  globalThis.window = { __emberVersion: '1.11.0' };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      tag_name: 'emberkeeper-v1.12.0',
+      html_url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.12.0',
+      assets: [
+        { name: 'EmberKeeper-1.12.0-Electron-Setup-x64.exe', url: 'https://api.github.com/x/electron', browser_download_url: 'https://github.com/e.exe', size: 9e7 },
+        { name: 'EmberKeeper-1.12.0-Setup-x64.exe', url: 'https://api.github.com/x/setup', browser_download_url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.exe', size: 140e6 },
+      ],
+    }),
+  });
+  const info = await up.checkForUpdate({ force: true });
+  globalThis.fetch = realFetch;
+  if (realLS === undefined) delete globalThis.localStorage; else globalThis.localStorage = realLS;
+  assert.equal(info.latest, '1.12.0');
+  assert.equal(info.newer, true);
+  assert.match(info.downloadUrl, /releases\/download\/emberkeeper-v1\.12\.0\/.*Setup-x64\.exe$/, 'ссылка должна вести на файл, а не в API');
+  assert.equal(/Electron/.test(info.assetName || info.downloadUrl), false, 'Electron-сборка не должна выбираться');
+  assert.equal(up.humanSize(info.sizeBytes), '133.5 МБ');
+});
+
+await test('обновлятор: контрольная сумма читается из файла релиза и уходит на сервер', async () => {
+  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  up.resetContext();
+  const hash = 'a'.repeat(64);
+  assert.equal(up.parseChecksum(`  ${hash}  EmberKeeper-1.11.0-Setup-x64.exe\n`), hash, 'сумма в формате sha256sum');
+  assert.equal(up.parseChecksum('мусор'), '', 'мусор не должен считаться суммой');
+
+  // установка: sha256Url с релиза → тело запроса содержит сумму
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.window = { __emberVersion: '1.11.0' };
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url: String(url), body: opts.body });
+    if (String(url) === 'api/context') return { ok: true, json: async () => ({ host: true, canUpdate: true }) };
+    if (String(url).endsWith('.sha256')) return { ok: true, text: async () => `${hash}  EmberKeeper-1.11.0-Setup-x64.exe` };
+    if (String(url) === 'api/update') return { ok: true, json: async () => ({ ok: true, started: true }) };
+    return { ok: false, json: async () => ({}) };
+  };
+  const r = await up.installUpdate({
+    downloadUrl: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.exe',
+    sha256Url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.sha256',
+    latest: '1.12.0',
+  });
+  globalThis.fetch = realFetch;
+  assert.equal(r.ok, true, 'установка должна запуститься: ' + r.error);
+  const sent = JSON.parse(calls.find(c => c.url === 'api/update').body);
+  assert.equal(sent.sha256, hash, 'сервер должен получить сумму для проверки файла');
+  assert.equal(sent.version, '1.12.0');
+});
+
+await test('обновление: путь от клика до перезапуска нигде не рвётся', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const launcher = fs.readFileSync(path.join(ROOT, 'packaging/launcher/Program.cs'), 'utf8');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+
+  // 1. в интерфейсе есть и тихая проверка при старте, и ручная кнопка
+  assert.match(main, /checkForUpdate\(\)/, 'нет проверки обновлений при запуске');
+  assert.match(main, /__openUpdater/, 'нет окна обновления');
+  // 2. сервер запускает именно лаунчер с флагом, который тот понимает
+  assert.match(server, /--apply-update/, 'сервер не передаёт флаг обновления');
+  assert.match(launcher, /--apply-update/, 'лаунчер не понимает флаг обновления');
+  assert.match(launcher, /Arg\("--update-sha256"\)/, 'лаунчер не читает контрольную сумму');
+  // 3. лаунчер качает, проверяет, ставит и пере-запускает
+  assert.match(launcher, /HashData/, 'нет проверки sha256');
+  assert.match(launcher, /\/silent \/launch/, 'установщик ставится не тихо или не запускает приложение');
+  // 4. оболочка офлайна знает про новый модуль
+  assert.match(sw, /js\/core\/updater\.js/, 'updater.js не попал в кэш оболочки');
 });
 
 await test('сервер: команда обновления закрыта секретом окна и белым списком ссылок', () => {

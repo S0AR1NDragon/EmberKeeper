@@ -185,6 +185,8 @@ jobs:
           if (-not $setup) { throw 'нет собранного установщика' }
           $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
           Write-Host "sha256 $($setup.Name): $hash"
+          # файл рядом с установщиком: его читает релиз и может сверить любой желающий
+          "$hash  $($setup.Name)" | Out-File -FilePath "dist/$($setup.BaseName).sha256" -Encoding ascii
           $line = 'sha256 ' + $setup.Name + ' = ' + $hash
           $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
@@ -194,6 +196,7 @@ jobs:
           name: EmberKeeper-Setup-x64
           path: |
             dist/EmberKeeper-*-Setup-x64.exe
+            dist/EmberKeeper-*-Setup-x64.sha256
             dist/EmberKeeper-*-portable.zip
           if-no-files-found: warn
           retention-days: 30
@@ -362,6 +365,10 @@ jobs:
             **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
             Нажмите «Подробнее» → «Выполнить всё равно».
 
+            **Обновление:** начиная с этой версии EmberKeeper сам проверяет обновления при
+            запуске — «Настройки» → «Обновления» или значок обновления внизу меню слева.
+            Скачивать установщик заново вручную больше не нужно.
+
             **Android:** после установки приложение работает офлайн — лист, кости и библиотека
             остаются на телефоне. Чтобы подключиться к столу мастера, откройте «Стол» на
             компьютере, запустите `node server.mjs`, введите на телефоне адрес и код
@@ -369,6 +376,7 @@ jobs:
           overwrite_files: true
           files: |
             artifacts/EmberKeeper-Setup-x64/*.exe
+            artifacts/EmberKeeper-Setup-x64/*.sha256
             artifacts/EmberKeeper-portable/*.zip
             artifacts/EmberKeeper-Android-APK/*.apk
             artifacts/EmberKeeper-Electron/*.exe
