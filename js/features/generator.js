@@ -452,10 +452,12 @@ export function renderGenerator(view, header) {
         input(String(state.partyLevel), { type: 'number', class: 'input sm', style: { width: '56px' }, onchange: (e) => { state.partyLevel = clamp(parseInt(e.target.value, 10) || 3, 1, 20); run(); } }));
     }
     toolbar.replaceChildren(
-      ...items,
-      btn('Сгенерировать', { icon: 'sparkles', cls: 'primary', onClick: () => run() }),
-      state.last ? btn('Копировать', { icon: 'copy', onClick: () => copyResult() }) : null,
-      el('span', { class: 'spacer' }),
+      ...[
+        ...items,
+        btn('Сгенерировать', { icon: 'sparkles', cls: 'primary', onClick: () => run() }),
+        state.last ? btn('Копировать', { icon: 'copy', onClick: () => copyResult() }) : null,
+        el('span', { class: 'spacer' }),
+      ].filter(Boolean),
     );
     if (!items.length) toolbar.prepend(el('div', { class: 'tiny muted' }, gen?.desc || ''));
   }

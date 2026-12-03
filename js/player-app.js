@@ -711,7 +711,7 @@ function rollInitiative() {
 
 function renderDice(main) {
   const req = S.request;
-  main.replaceChildren(
+  const nodes = [
     req ? el('div', { class: 'pa-request' },
       el('div', { class: 'pa-request-k' }, 'Мастер просит бросок'),
       el('div', { class: 'pa-request-t' }, req.label || req.kind),
@@ -761,7 +761,8 @@ function renderDice(main) {
           el('span', { class: 'pa-feed-total' }, String(d.total)),
         ))),
     ) : null,
-  );
+  ];
+  main.replaceChildren(...nodes.filter(Boolean));
 }
 
 /* ================= стол ================= */

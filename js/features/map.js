@@ -233,7 +233,7 @@ export function createMapRenderer(canvas, opts = {}) {
       ctx.save();
       ctx.strokeStyle = 'rgba(240,194,123,0.13)';
       ctx.lineWidth = 1;
-      if (doc.gridShape === 'hex') drawHexGrid();
+      if (doc.gridShape === 'hex') drawHexGrid(g, ox, oy, cols, rows);
       else {
         ctx.beginPath();
         for (let c = 0; c <= cols; c++) { const x = gridX(c); ctx.moveTo(x, oy); ctx.lineTo(x, oy + rows * g); }
@@ -282,7 +282,7 @@ export function createMapRenderer(canvas, opts = {}) {
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
   }
 
-  function drawHexGrid() {
+  function drawHexGrid(g, ox, oy, cols, rows) {
     const r = Math.max(6, g);
     const h = r * Math.sqrt(3);
     ctx.strokeStyle = 'rgba(240,194,123,0.12)';
@@ -926,10 +926,12 @@ export function renderMap(view, header) {
     if (hit) {
       S.sel = hit;
       renderer.setSel(hit);
-      state.handler?.(hit);
+      S.handler?.(hit);
       if (hit.type === 'token') {
         const t = map.tokens.find(x => x.id === hit.id);
         if (t && !t.locked) S.drag = { token: t, dx: p.x - t.x, dy: p.y - t.y };
+        // заблокированный токен не тянется — объясняем, а не молчим
+        else if (t?.locked) toast('Токен закреплён — снимите замок в инспекторе, чтобы двигать', { type: 'warn' });
       } else if (hit.type === 'prop') {
         const pr = map.props.find(x => x.id === hit.id);
         if (pr) S.drag = { prop: pr, dx: p.x - pr.x, dy: p.y - pr.y };
@@ -1685,6 +1687,10 @@ export function renderMap(view, header) {
         el('div', { class: 'row tight' },
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.hidden || null, onchange: (e) => { t.hidden = e.target.checked; scheduleSave(); recomputeVis(); renderer.paint(); } }), 'Скрыт'),
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.dead || null, onchange: (e) => { t.dead = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Повержен'),
+        ),
+        // закреплённый токен не перетаскивается: без этой галочки замок было не снять
+        el('div', { class: 'row tight' },
+          el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.locked || null, onchange: (e) => { t.locked = e.target.checked; scheduleSave(); refreshPanel(); } }), 'Закрепить (не двигать)'),
         ),
         el('div', { class: 'row tight' },
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.auraOn || null, onchange: (e) => { t.auraOn = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Аура'),

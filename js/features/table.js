@@ -322,7 +322,8 @@ export function renderTable(view, header) {
 
   // ---------- боковая панель ----------
   function drawSide() {
-    sideHost.replaceChildren(
+    // null в replaceChildren превращается в текст «null» — отбрасываем пустые узлы
+    const nodes = [
       el('div', { class: 'panel', style: { padding: '12px' } },
         el('div', { class: 'kicker' }, 'Что показать'),
         el('div', { class: 'stack-2', style: { gap: '4px' } },
@@ -357,7 +358,8 @@ export function renderTable(view, header) {
           btn('Настройки LAN', { icon: 'wifi', size: 'sm', onClick: openLanDialog }),
         ),
       ),
-    );
+    ];
+    sideHost.replaceChildren(...nodes.filter(Boolean));
   }
 
   function openPlayerWindow() {

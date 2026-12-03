@@ -252,7 +252,7 @@ export function renderLibrary(view, header, opts = {}) {
       listHost.replaceChildren(emptyState({ icon: 'search', title: 'Ничего не найдено', text: 'Измените запрос или сбросьте фильтры.' }));
       return;
     }
-    listHost.replaceChildren(
+    listHost.replaceChildren(...[
       ...shown.map(e => el('button', {
         class: 'lib-item' + (state.selected === e.n ? ' on' : ''),
         onclick: () => { state.selected = e.n; state.tab = 'main'; renderList(); renderDetail(); },
@@ -268,7 +268,7 @@ export function renderLibrary(view, header, opts = {}) {
         e.e && state.cat !== 'classes' ? el('div', { class: 'e' }, e.e) : null,
       )),
       list.length > CAP ? el('div', { class: 'tiny faint center', style: { padding: '12px' } }, `Показаны первые ${CAP}. Уточните поиск.`) : null,
-    );
+    ].filter(Boolean));
     // автовыбор первого
     if (!state.selected && shown[0]) { state.selected = shown[0].n; renderDetail(); }
   }

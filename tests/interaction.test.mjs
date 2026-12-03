@@ -228,6 +228,79 @@ if (xp1 > xp0) {
   }
 }
 
+/* ---------- карта: перетаскивание токенов мышью ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  mapMod.renderMap(view, header);
+  await wait(200);
+  const canvas = view.querySelector('map-canvas, canvas');
+  const st = await import(url('js/core/store.js'));
+  if (!m.tokens.length) m.tokens.push(st.newToken({ name: 'Миара', type: 'player', x: 3, y: 3, cells: 1 }));
+  const tok = m.tokens[0];
+  tok.locked = false;
+  const zoom = Math.min((1200 - 40) / (m.cols * m.gridSize), (800 - 40) / (m.rows * m.gridSize));
+  const ox = (1200 - m.cols * m.gridSize * zoom) / 2;
+  const oy = (800 - m.rows * m.gridSize * zoom) / 2;
+  const scr = (cx, cy) => [ox + cx * m.gridSize * zoom, oy + cy * m.gridSize * zoom];
+  canvas.setPointerCapture = () => {};
+  canvas.releasePointerCapture = () => {};
+  const fire = (type, x, y) => {
+    const ev = new window.Event(type, { bubbles: true, cancelable: true });
+    for (const [k, v] of Object.entries({ clientX: x, clientY: y, button: 0, pointerId: 1, buttons: 1 })) {
+      try { Object.defineProperty(ev, k, { value: v }); } catch {}
+    }
+    canvas.dispatchEvent(ev);
+  };
+  const start = { x: tok.x, y: tok.y };
+  const [x1, y1] = scr(tok.x + tok.cells / 2, tok.y + tok.cells / 2);
+  const [x2, y2] = scr(tok.x + tok.cells / 2 + 2, tok.y + tok.cells / 2 + 2);
+  errors.length = 0;
+  fire('pointerdown', x1, y1);
+  fire('pointermove', x2, y2);
+  fire('pointerup', x2, y2);
+  await wait(80);
+  check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
+  check('карта: перетаскивание не падает', () => errors.length === 0);
+}
+
+/* ---------- карта: инструменты не падают ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  mapMod.renderMap(view, header);
+  await wait(180);
+  const canvas = view.querySelector('map-canvas, canvas');
+  errors.length = 0;
+  // гексагональная сетка раньше падала на необъявленной g
+  const shape0 = m.gridShape;
+  m.gridShape = 'hex';
+  canvas.dispatchEvent(new window.MouseEvent('wheel', { bubbles: true, clientX: 300, clientY: 300 }));
+  await wait(80);
+  check('карта: гексагональная сетка рисуется без ошибок', () => errors.length === 0);
+  m.gridShape = shape0;
+
+  // все инструменты переключаются без падения
+  errors.length = 0;
+  for (const k of ['v', 's', 'd', 'f', 'l', 't', 'p', 'r', 'n', 'm', 'v']) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    await wait(12);
+  }
+  check('карта: переключение всех 10 инструментов без ошибок', () => errors.length === 0);
+}
+
+/* ---------- панель «Что показать» без null ---------- */
+{
+  const tableMod = await import(url('js/features/table.js'));
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {} };
+  tableMod.renderTable?.(view, header);
+  await wait(150);
+  const side = view.querySelector('.table-side, .side, aside');
+  const txt = side ? side.textContent : view.textContent;
+  check('стол: в панели нет текста «nullnull»', () => !/nullnull/.test(txt) && !/\bnull\b/.test(txt));
+}
+
 /* ---------- защита от двойного клика ---------- */
 {
   const ui = await import(url('js/core/ui.js'));
