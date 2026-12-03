@@ -236,9 +236,10 @@ if (xp1 > xp0) {
   await wait(200);
   const canvas = view.querySelector('map-canvas, canvas');
   const st = await import(url('js/core/store.js'));
-  if (!m.tokens.length) m.tokens.push(st.newToken({ name: 'Миара', type: 'player', x: 3, y: 3, cells: 1 }));
-  const tok = m.tokens[0];
+  // свой токен в центре карты: не зависим от демо-данных и не упираемся в край при клампе
+  const tok = st.newToken({ name: 'Миара-тест', type: 'player', x: Math.floor(m.cols / 2) - 4, y: Math.floor(m.rows / 2) - 4, cells: 1 });
   tok.locked = false;
+  m.tokens.push(tok);
   const zoom = Math.min((1200 - 40) / (m.cols * m.gridSize), (800 - 40) / (m.rows * m.gridSize));
   const ox = (1200 - m.cols * m.gridSize * zoom) / 2;
   const oy = (800 - m.rows * m.gridSize * zoom) / 2;
@@ -262,6 +263,7 @@ if (xp1 > xp0) {
   await wait(80);
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
+  m.tokens = m.tokens.filter((t) => t !== tok);
 }
 
 /* ---------- карта: инструменты не падают ---------- */
