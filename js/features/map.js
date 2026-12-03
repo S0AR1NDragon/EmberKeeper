@@ -6,7 +6,7 @@ import { el, icon, clamp, uid, debounce, deepClone, initials } from '../core/uti
 import { portraitDataURL, drawPropIcon, PROPS } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
 import { settings as SettingsStore } from '../core/db.js';
-import { btn, toast, openModal, confirmDialog, promptDialog, field, input, select, textarea, copy, contextMenu } from '../core/ui.js';
+import { btn, toast, openModal, confirmDialog, promptDialog, field, input, select, textarea, copy, contextMenu, hasModal } from '../core/ui.js';
 
 // ============================================================
 // чистая геометрия и видимость (используется редактором и игроками)
@@ -1092,7 +1092,7 @@ export function renderMap(view, header) {
   // пробел — панорама
   const onKeyDown = (e) => {
     // capture-фаза: при открытой модалке клавиши принадлежат ей, карту не трогаем
-    if (e.key !== 'Escape' && (document.getElementById('layer-modals')?.childElementCount || 0)) return;
+    if (e.key !== 'Escape' && hasModal()) return;
     if (e.code === 'Space' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) { spaceDown = true; canvas.classList.add('panning'); }
     if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) return;
     const k = e.key.toLowerCase();

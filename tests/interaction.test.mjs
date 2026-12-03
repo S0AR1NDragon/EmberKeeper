@@ -226,7 +226,17 @@ if (xp1 > xp0) {
   const hint = view.querySelector('.map-hintbar');
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
   await wait(40);
-  check('карта: подсказка объясняет инструмент', () => !!hint && /Стена/.test(hint.textContent) && /стен/i.test(hint.textContent));
+  check('карта: подсказка объясняет инструмент', () => {
+    const t = hint ? hint.textContent : 'нет hint';
+    if (!(/Стена/.test(t) && /стен/i.test(t))) {
+      const live = window.document.querySelector('.map-hintbar');
+      throw new Error('«' + t.slice(0, 50) + '», live «' + (live?.textContent || '—').slice(0, 50) +
+        '», hint в DOM: ' + (hint ? window.document.contains(hint) : false) +
+        ', модалок: ' + (window.document.getElementById('layer-modals')?.childElementCount || 0) +
+        ', активный: ' + (window.document.activeElement?.tagName || '—'));
+    }
+    return true;
+  });
   const roomBtn = [...ribbon.querySelectorAll('button')].find((b) => /Комната/.test(b.textContent));
   check('карта: есть быстрая комната', () => !!roomBtn);
   if (roomBtn) {
