@@ -18,13 +18,13 @@ on:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.0.4'
+        default: '1.0.5'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.0.4' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.0.5' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -102,6 +102,13 @@ jobs:
           Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "лаунчер не поднял сервер (подробности выше)" }
           Write-Host 'OK: лаунчер поднял сервер'
+
+      - name: Версии согласованы
+        shell: pwsh
+        run: |
+          $root = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          Write-Host "package.json: $root · APP_VERSION: $env:APP_VERSION"
+          if ($root -ne $env:APP_VERSION) { throw "версия package.json ($root) не совпадает с APP_VERSION ($env:APP_VERSION)" }
 
       - name: Портативная версия
         shell: pwsh

@@ -1,13 +1,24 @@
 // ============================================================
 // EmberForge · настольное приложение для Windows
+//
 // Запускает локальный LAN-сервер (node server.mjs) и открывает
-// приложение в окне WebView2. Если node или WebView2 недоступны —
-// честно открывает приложение в системном браузере.
+// приложение в окне WebView2. Если WebView2 недоступен — открывает
+// приложение в системном браузере.
+//
+// Важно про запуск:
+//  · готовность сервера определяем по его собственной строке
+//    {"ready":true,…}, а не только по HTTP-опросу;
+//  · HTTP-проверки идут на 127.0.0.1 и мимо системного прокси:
+//    иначе «localhost» уходит в прокси/VPN и висит до таймаута;
+//  · второй экземпляр не поднимает второй сервер, а открывает окно
+//    к уже работающему.
 // ============================================================
 
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Text.Json;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -17,44 +28,31 @@ internal static class Program
 {
     private static Process? _server;
     private static int _port = 8080;
-    /// <summary>Адрес экрана игроков из /api/info — показываем в заголовке окна.</summary>
     private static string? PlayersUrl;
     private static StreamWriter? _logWriter;
-    /// <summary>Почему не удалось поднять сервер — показываем в диалоге, а не только в логе.</summary>
     private static string _serverError = "";
-    /// <summary>Первые строки вывода сервера: по ним видно, чего не хватает (например, модуля).</summary>
     private static readonly List<string> ServerOutput = new();
+    private static bool _consoleMode;
+    private static volatile bool _serverReady;
+    private static string _nodeProblem = "";
+    private static Mutex? _single;
+
+    private static string BaseUrl(int port) => $"http://127.0.0.1:{port}/";
+
+    /* ---------------- точка входа ---------------- */
 
     [STAThread]
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
-        _consoleMode = args.Any(a => string.Equals(a, "--console", StringComparison.OrdinalIgnoreCase));
-        if (_consoleMode)
-        {
-            // диагностический режим: всё в консоль, без окон
-            if (!HasNode())
-            {
-                ShowFatal("Node не найден: " + _nodeProblem);
-                try { Console.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
-                return;
-            }
-            if (!StartServer(AppContext.BaseDirectory, out var u))
-            {
-                ShowFatal(ServerFailureReport());
-                try { Console.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
-                return;
-            }
-            Console.WriteLine("Сервер работает: " + u);
-            Console.WriteLine("Ctrl+C — остановить.");
-            WaitForExit();
-            StopServer();
-            return;
-        }
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (_, e) => Unhandled("интерфейс", e.Exception);
+        AppDomain.CurrentDomain.UnhandledException += (_, e) => Unhandled("фон", e.ExceptionObject as Exception);
 
+        _consoleMode = args.Any(a => string.Equals(a, "--console", StringComparison.OrdinalIgnoreCase));
         var baseDir = AppContext.BaseDirectory;
-        WriteDebug($"запуск, папка: {baseDir}");
-        WriteDebug($"node: {NodeExe()}");
+        Info($"запуск {Version()} · папка: {baseDir}");
+        Info($"node: {NodeExe()}");
 
         if (!HasNode())
         {
@@ -69,34 +67,47 @@ internal static class Program
             return;
         }
 
-        // На компьютере уже может работать EmberForge (или его сервер остался
-        // висеть). Второй экземпляр не нужен: подключаемся к живому.
-        foreach (var port in new[] { 8080, 8081, 8082, 8083, 8084 })
+        // уже запущенный экземпляр не должен плодить серверы
+        _single = new Mutex(true, @"Local\EmberForgeLauncher", out var isNew);
+        if (!isNew)
         {
-            var probe = $"http://localhost:{port}/";
-            if (IsEmberForge(probe, out var livePlayers))
+            Info("второй экземпляр: ищу работающий сервер");
+            if (FindRunning(out var liveUrl2, out var livePlayers2, out _))
             {
-                WriteDebug($"найден работающий сервер на порту {port} — подключаемся к нему");
-                try { RunWindow(probe, string.IsNullOrEmpty(livePlayers) ? null : livePlayers); }
-                catch { /* окно не открылось — идём обычным путём */ }
-                StopServer();   // свой сервер не поднимали, гасить нечего
+                OpenUi(liveUrl2, livePlayers2);
                 return;
             }
+            if (!_consoleMode)
+            {
+                MessageBox.Show(
+                    "EmberForge уже запущен.\n\nЕсли окно не видно — щёлкните значок EmberForge на панели задач.",
+                    "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            return;
         }
 
+        // 1) сервер этой же версии уже работает (например, окно закрыли, а процесс остался)
+        if (FindRunning(out var liveUrl, out var livePlayers, out var livePort))
+        {
+            Info($"подключаюсь к работающему серверу на порту {livePort}");
+            OpenUi(liveUrl, livePlayers);
+            return;
+        }
+
+        // 2) поднимаем свой
         var started = false;
-        var url = "http://localhost:8080/";
+        var url = BaseUrl(8080);
         for (var attempt = 0; attempt < 3 && !started; attempt++)
         {
             started = StartServer(baseDir, out var tryUrl);
             if (started) { url = tryUrl; break; }
-            // порт занят — следующий свободный найдёт сам FreePort, но иногда
-            // его занимают между проверкой и стартом: пробуем ещё раз
-            if (attempt < 2) { WriteDebug($"попытка {attempt + 1} не удалась: {_serverError}"); Thread.Sleep(400); }
+
+            Info($"попытка {attempt + 1} не удалась: {_serverError}");
+            try { if (_server is { HasExited: false }) _server.Kill(entireProcessTree: true); } catch { }
+            if (_serverError.Contains("занят") || _serverError.Contains("port-busy")) Thread.Sleep(300);
         }
         if (!started)
         {
-            // не оставляем висеть полузапущенный node.exe
             try { if (_server is { HasExited: false }) _server.Kill(entireProcessTree: true); } catch { }
             ShowFatal(ServerFailureReport());
             return;
@@ -104,22 +115,37 @@ internal static class Program
 
         try
         {
-            RunWindow(url, PlayersUrl);
+            OpenUi(url, PlayersUrl);
+        }
+        finally
+        {
+            StopServer();
+        }
+    }
+
+    /// <summary>Открывает окно приложения; если WebView2 не завёлся — системный браузер.</summary>
+    private static void OpenUi(string url, string? playersUrl)
+    {
+        try
+        {
+            Info($"открываю окно: {url}");
+            RunWindow(url, playersUrl);
+            Info("окно закрыто пользователем");
         }
         catch (Exception ex)
         {
-            Log("WebView2 недоступен: " + ex.Message);
-            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+            Info("WebView2 недоступен: " + ex.Message);
+            try
+            {
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                Info("открыл в браузере, жду закрытия");
+                WaitForExit();
+            }
             catch (Exception ex2)
             {
                 ShowFatal("Не удалось открыть приложение: " + ex2.Message +
                           "\n\nОткройте вручную: " + url);
             }
-            WaitForExit();
-        }
-        finally
-        {
-            StopServer();
         }
     }
 
@@ -147,6 +173,7 @@ internal static class Program
         {
             try
             {
+                Info("WebView2: создаю окружение");
                 var env = await CoreWebView2Environment.CreateAsync();
                 await web.EnsureCoreWebView2Async(env);
                 web.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
@@ -157,18 +184,16 @@ internal static class Program
                     form.FormBorderStyle = web.CoreWebView2.ContainsFullScreenElement
                         ? FormBorderStyle.None
                         : FormBorderStyle.Sizable;
+                Info($"WebView2: перехожу на {url}");
                 web.CoreWebView2.Navigate(url);
                 ready = true;
             }
             catch (Exception ex)
             {
-                Log("WebView2: " + ex.Message);
-                form.BeginInvoke(() =>
-                {
-                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-                    catch { }
-                    form.Close();
-                });
+                Info("WebView2: ошибка " + ex.Message);
+                try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                catch { }
+                form.Close();
             }
         };
 
@@ -187,16 +212,20 @@ internal static class Program
             }
         };
 
+        Info("окно: показываю");
         Application.Run(form);
-
-        if (!ready) { /* окно закрылось до готовности WebView2 — не падаем */ }
+        if (!ready) Info("окно закрылось до готовности WebView2");
     }
 
     /* ---------------- сервер ---------------- */
 
     private static bool StartServer(string baseDir, out string url)
     {
-        url = "http://localhost:8080/";
+        _serverReady = false;
+        ServerOutput.Clear();
+        _serverError = "";
+        url = BaseUrl(8080);
+
         var serverJs = Path.Combine(baseDir, "server.mjs");
         if (!File.Exists(serverJs))
         {
@@ -211,7 +240,8 @@ internal static class Program
         }
 
         _port = FreePort(8080);
-        url = $"http://localhost:{_port}/";
+        url = BaseUrl(_port);
+        PlayersUrl = null;
 
         var psi = new ProcessStartInfo(NodeExe())
         {
@@ -225,13 +255,12 @@ internal static class Program
         psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(_port.ToString());
         psi.ArgumentList.Add("--quiet");
-        WriteDebug($"старт: {NodeExe()} {serverJs} --port {_port} (cwd={baseDir})");
+        Info($"старт: {NodeExe()} {serverJs} --port {_port} (cwd={baseDir})");
 
         try { _server = Process.Start(psi); }
         catch (Exception ex)
         {
             _serverError = "node.exe не запускается: " + ex.Message;
-            Log("старт сервера: " + ex.Message);
             return false;
         }
         if (_server is null) { _serverError = "node.exe не запускается."; return false; }
@@ -241,30 +270,20 @@ internal static class Program
         try
         {
             log = new StreamWriter(logPath, append: false) { AutoFlush = true };
-            var writer = log;   // захватываем локально: при сбое _logWriter не станет null в обработчике
+            var writer = log;   // захватываем локально: обнуление _logWriter не сломает обработчик
             _server.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is null) return;
                 try { writer.WriteLine(e.Data); } catch { }
-                if (ServerOutput.Count < 40) ServerOutput.Add(e.Data);
-                // первая строка в --quiet режиме: {"ready":true,"players":[...]}
-                if (PlayersUrl is null && e.Data.StartsWith('{') && e.Data.Contains("\"players\""))
-                {
-                    try
-                    {
-                        using var doc = System.Text.Json.JsonDocument.Parse(e.Data);
-                        var arr = doc.RootElement.GetProperty("players");
-                        if (arr.GetArrayLength() > 0)
-                            PlayersUrl = arr[0].GetString();
-                    }
-                    catch { }
-                }
+                if (ServerOutput.Count < 60) ServerOutput.Add(e.Data);
+                ParseReadyLine(e.Data);
             };
             _server.ErrorDataReceived += (_, e) =>
             {
                 if (e.Data is null) return;
                 try { writer.WriteLine("ERR " + e.Data); } catch { }
-                if (ServerOutput.Count < 40) ServerOutput.Add("ERR " + e.Data);
+                if (ServerOutput.Count < 60) ServerOutput.Add("ERR " + e.Data);
+                ParseReadyLine(e.Data);
             };
             _server.BeginOutputReadLine();
             _server.BeginErrorReadLine();
@@ -272,64 +291,120 @@ internal static class Program
         catch { }
         _logWriter = log;
 
-        // ждём, пока сервер ответит (до 20 с: холодный старт и антивирус бывают медленными)
-        for (var i = 0; i < 200; i++)
+        // Ждём готовности. Основной сигнал — собственная строка сервера
+        // {"ready":true,…}: она приходит за доли секунды и не зависит от
+        // прокси, VPN и IPv6. HTTP и TCP — лишь подстраховка.
+        var deadline = DateTime.UtcNow.AddSeconds(30);
+        while (DateTime.UtcNow < deadline)
         {
             if (_server.HasExited)
             {
                 _serverError = $"Сервер завершился с кодом {_server.ExitCode}.";
                 return false;
             }
-            try
-            {
-                using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(400) };
-                var res = http.GetAsync(url + "api/info").GetAwaiter().GetResult();
-                if (res.IsSuccessStatusCode)
-                {
-                    if (PlayersUrl is null)
-                    {
-                        try
-                        {
-                            var body = res.Content.ReadAsStringAsync().GetAwaiter().GetResult();
-                            using var doc = System.Text.Json.JsonDocument.Parse(body);
-                            var ips = doc.RootElement.GetProperty("ips");
-                            if (ips.GetArrayLength() > 0)
-                            {
-                                var addr = ips[0].GetProperty("address").GetString();
-                                PlayersUrl = $"http://{addr}:{_port}/player.html";
-                            }
-                        }
-                        catch { }
-                    }
-                    return true;
-                }
-            }
-            catch { }
-            Thread.Sleep(100);
+            if (_serverReady) return true;
+            if (TcpProbe(_port)) return true;
+            if (ApiInfo(_port) is not null) return true;
+            Thread.Sleep(120);
         }
-        _serverError = "Сервер не ответил за 20 секунд.";
+        _serverError = "Сервер не ответил за 30 секунд.";
         return false;
     }
 
-    /// <summary>Понятный отчёт: что случилось, где лог и как запустить вручную.</summary>
-    private static string ServerFailureReport()
+    /// <summary>Разбирает служебную строку сервера: {"ready":true,players,version}.</summary>
+    private static void ParseReadyLine(string line)
     {
-        var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
-        var tail = string.Join(Environment.NewLine, ServerOutput.TakeLast(12));
-        if (tail.Length > 1200) tail = tail[^1200..];
-        var hint = "";
-        var blob = string.Join("\n", ServerOutput);
-        if (blob.Contains("port-busy") || blob.Contains("уже занят")) hint = "Порт занят: закройте старый EmberForge (или его node.exe) и попробуйте снова.\n\n";
-        return "Не удалось запустить локальный сервер EmberForge.\n\n" +
-               hint +
-               (string.IsNullOrWhiteSpace(_serverError) ? "" : _serverError + "\n\n") +
-               (tail.Length > 0 ? "Вывод сервера:\n" + tail + "\n\n" : "") +
-               "Лог: " + logPath + "\n\n" +
-               "Что можно сделать:\n" +
-               "• переустановите приложение — вероятно, установка неполная;\n" +
-               "• проверьте, что антивирус не удалил node.exe из папки приложения;\n" +
-               "• или откройте index.html в Chrome/Edge — всё, кроме LAN-стола, работает и так.";
+        var trimmed = line.Trim();
+        if (!trimmed.StartsWith('{') || !trimmed.Contains("\"ready\"")) return;
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            var root = doc.RootElement;
+            var ready = root.TryGetProperty("ready", out var r) && r.ValueKind == JsonValueKind.True;
+            if (!ready)
+            {
+                var code = root.TryGetProperty("error", out var e) ? e.GetString() : null;
+                _serverError = code switch
+                {
+                    "port-busy" => "Порт занят другим процессом.",
+                    "port-denied" => "Нет прав на выбранный порт.",
+                    null => "Сервер сообщил об ошибке.",
+                    _ => "Сервер сообщил об ошибке: " + code,
+                };
+                return;
+            }
+            _serverReady = true;
+            if (PlayersUrl is null && root.TryGetProperty("players", out var arr)
+                && arr.ValueKind == JsonValueKind.Array && arr.GetArrayLength() > 0)
+            {
+                PlayersUrl = arr[0].GetString();
+            }
+        }
+        catch { /* не JSON — не наша строка */ }
     }
+
+    /* ---------------- поиск уже работающего сервера ---------------- */
+
+    private static bool FindRunning(out string url, out string? playersUrl, out int port)
+    {
+        url = "";
+        playersUrl = null;
+        port = 0;
+        for (var p = 8080; p <= 8092; p++)
+        {
+            if (!TcpProbe(p, 250)) continue;
+            var info = ApiInfo(p);
+            if (info is null) continue;
+            try
+            {
+                var root = info.RootElement;
+                if (!root.TryGetProperty("app", out var app) || app.GetString() != "emberforge") continue;
+                // к чужой (старой) версии не подключаемся — иначе покажем устаревший интерфейс
+                var serverVersion = root.TryGetProperty("version", out var v) ? v.GetString() : null;
+                if (!string.IsNullOrEmpty(serverVersion) && serverVersion != Version())
+                {
+                    Info($"порт {p}: работает EmberForge {serverVersion}, у нас {Version()} — пропускаю");
+                    continue;
+                }
+                if (root.TryGetProperty("players", out var arr) && arr.ValueKind == JsonValueKind.Array
+                    && arr.GetArrayLength() > 0)
+                {
+                    playersUrl = arr[0].GetString();
+                }
+                url = BaseUrl(p);
+                port = p;
+                return true;
+            }
+            catch { }
+            finally { info.Dispose(); }
+        }
+        return false;
+    }
+
+    /// <summary>/api/info с обходом системного прокси (иначе localhost уходит в VPN/прокси).</summary>
+    private static JsonDocument? ApiInfo(int port)
+    {
+        try
+        {
+            using var handler = new HttpClientHandler { UseProxy = false, Proxy = null };
+            using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMilliseconds(1200) };
+            var body = http.GetStringAsync(BaseUrl(port) + "api/info").GetAwaiter().GetResult();
+            return JsonDocument.Parse(body);
+        }
+        catch { return null; }
+    }
+
+    private static bool TcpProbe(int port, int ms = 400)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            return client.ConnectAsync(IPAddress.Loopback, port).Wait(ms) && client.Connected;
+        }
+        catch { return false; }
+    }
+
+    /* ---------------- остановка и отчёт ---------------- */
 
     private static void StopServer()
     {
@@ -339,6 +414,7 @@ internal static class Program
         }
         catch { }
         try { _logWriter?.Flush(); _logWriter?.Dispose(); } catch { }
+        try { _logWriter = null; } catch { }
     }
 
     private static void WaitForExit()
@@ -351,31 +427,28 @@ internal static class Program
         catch { StopServer(); }
     }
 
-    /// <summary>Живой ли это сервер EmberForge: /api/info отвечает и называет себя emberforge.</summary>
-    private static bool IsEmberForge(string baseUrl, out string playersUrl)
+    private static string ServerFailureReport()
     {
-        playersUrl = "";
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(700) };
-            var body = http.GetStringAsync(baseUrl + "api/info").GetAwaiter().GetResult();
-            using var doc = System.Text.Json.JsonDocument.Parse(body);
-            var root = doc.RootElement;
-            if (!root.TryGetProperty("app", out var app) || app.GetString() != "emberforge") return false;
-            try
-            {
-                var port = new Uri(baseUrl).Port;
-                if (root.TryGetProperty("ips", out var ips) && ips.GetArrayLength() > 0)
-                {
-                    var addr = ips[0].GetProperty("address").GetString();
-                    if (!string.IsNullOrEmpty(addr)) playersUrl = $"http://{addr}:{port}/app";
-                }
-            }
-            catch { }
-            return true;
-        }
-        catch { return false; }
+        var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
+        var tail = string.Join(Environment.NewLine, ServerOutput.TakeLast(12));
+        if (tail.Length > 1200) tail = tail[^1200..];
+        var blob = string.Join("\n", ServerOutput);
+        var hint = "";
+        if (blob.Contains("port-busy") || blob.Contains("уже занят"))
+            hint = "Порт занят: закройте старый EmberForge (или его node.exe) и попробуйте снова.\n\n";
+        return "Не удалось запустить локальный сервер EmberForge.\n\n" +
+               hint +
+               (string.IsNullOrWhiteSpace(_serverError) ? "" : _serverError + "\n\n") +
+               (tail.Length > 0 ? "Вывод сервера:\n" + tail + "\n\n" : "") +
+               "Лог: " + logPath + "\n\n" +
+               "Что можно сделать:\n" +
+               "• переустановите приложение — вероятно, установка неполная;\n" +
+               "• проверьте, что антивирус не удалил node.exe из папки приложения;\n" +
+               "• запустите EmberForge.exe --console в терминале: будет видно причину;\n" +
+               "• или откройте index.html в Chrome/Edge — всё, кроме LAN-стола, работает и так.";
     }
+
+    /* ---------------- служебное ---------------- */
 
     private static int FreePort(int preferred)
     {
@@ -408,13 +481,9 @@ internal static class Program
     {
         var bundled = Path.Combine(AppContext.BaseDirectory, "node.exe");
         if (File.Exists(bundled)) return bundled;
-        // установщик распаковывает приложение в ту же папку, что и лаунчер,
-        // поэтому проверяем и подпапку на случай ручной раскладки
         var nested = Path.Combine(AppContext.BaseDirectory, "runtime", "node.exe");
         return File.Exists(nested) ? nested : "node";
     }
-
-    private static string _nodeProblem = "";
 
     private static bool HasNode()
     {
@@ -431,7 +500,6 @@ internal static class Program
             var v = p.StandardOutput.ReadToEnd().Trim();
             p.WaitForExit(4000);
             if (p.ExitCode != 0) { _nodeProblem = $"node.exe вернул код {p.ExitCode}"; return false; }
-            // нужен Node 18+
             var parts = v.TrimStart('v').Split('.');
             var ok = parts.Length > 0 && int.TryParse(parts[0], out var major) && major >= 18;
             if (!ok) _nodeProblem = $"слишком старая версия Node: {v} (нужна 18+)";
@@ -440,7 +508,23 @@ internal static class Program
         catch (Exception ex) { _nodeProblem = ex.Message; return false; }
     }
 
-    /* ---------------- прочее ---------------- */
+    /// <summary>Версия приложения без суффиксов сборки.</summary>
+    private static string Version()
+    {
+        try
+        {
+            var info = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+            if (!string.IsNullOrWhiteSpace(info))
+            {
+                var plus = info.IndexOf('+');
+                return plus > 0 ? info[..plus] : info;
+            }
+            var v = Assembly.GetExecutingAssembly().GetName().Version;
+            return v is null ? "0.0.0" : $"{v.Major}.{v.Minor}.{v.Build}";
+        }
+        catch { return "0.0.0"; }
+    }
 
     private static Icon? LoadIcon()
     {
@@ -452,37 +536,41 @@ internal static class Program
         catch { return null; }
     }
 
-    private static bool Has(string[] args, string flag) =>
-        args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
-
-    private static bool _consoleMode;
+    private static void Unhandled(string where, Exception? ex)
+    {
+        Info($"НЕОБРАБОТАНО ({where}): {ex}");
+        if (_consoleMode)
+        {
+            try { Console.Error.WriteLine(ex); } catch { }
+            return;
+        }
+        try
+        {
+            MessageBox.Show(
+                "EmberForge столкнулся с ошибкой (" + where + "):\n\n" + ex?.Message +
+                "\n\nПодробности: " + Path.Combine(Path.GetTempPath(), "emberforge-launch.log"),
+                "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+        catch { }
+    }
 
     private static void ShowFatal(string text)
     {
         if (_consoleMode)
         {
             Console.Error.WriteLine(text);
+            try { Console.Error.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
             return;
         }
         MessageBox.Show(text, "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
 
-    /// <summary>Подробный журнал запуска: %TEMP%\emberforge-launch.log (удобно для поддержки).</summary>
-    private static void WriteDebug(string message)
+    /// <summary>Подробный журнал запуска: %TEMP%\emberforge-launch.log.</summary>
+    private static void Info(string message)
     {
         try
         {
             File.AppendAllText(Path.Combine(Path.GetTempPath(), "emberforge-launch.log"),
-                $"{DateTime.Now:u}  {message}{Environment.NewLine}");
-        }
-        catch { }
-    }
-
-    private static void Log(string message)
-    {
-        try
-        {
-            File.AppendAllText(Path.Combine(Path.GetTempPath(), "emberforge.log"),
                 $"{DateTime.Now:u}  {message}{Environment.NewLine}");
         }
         catch { }

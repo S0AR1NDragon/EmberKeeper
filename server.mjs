@@ -15,6 +15,13 @@ import { fileURLToPath } from 'node:url';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+// версия приложения: по ней настольное окно понимает, что подключилось к «своему» серверу
+const VERSION = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version || '0.0.0';
+  } catch { return '0.0.0'; }
+})();
 const ARGV = process.argv.slice(2);
 const flag = (name) => ARGV.includes(name);
 const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
@@ -37,6 +44,7 @@ const log = (msg) => {
   console.log(`\x1b[90m[${t}]\x1b[0m ${msg}`);
 };
 const ROOM = new Room(log);
+ROOM.version = VERSION;   // окно сверяет её со своей сборкой
 const INVITE = ROOM.invite;
 
 function lanIPs() {
@@ -208,7 +216,7 @@ server.listen(PORT, '0.0.0.0', () => {
     // машиночитаемая строка для настольного приложения: по ней оно узнаёт,
     // что сервер поднялся, и какой адрес давать игрокам
     console.log(JSON.stringify({
-      ready: true, port: PORT, invite: INVITE,
+      ready: true, port: PORT, invite: INVITE, version: VERSION,
       local: `http://localhost:${PORT}/`,
       players: ips.map((ip) => `http://${ip.address}:${PORT}/app`),
       mirror: ips.map((ip) => `http://${ip.address}:${PORT}/player.html`),

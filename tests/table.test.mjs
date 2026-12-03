@@ -375,6 +375,11 @@ await test('занятый порт объясняется, а не молча �
   assert.match(out, /port-busy|уже занят/, 'нет объяснения про занятый порт');
 });
 
+await test('сервер сообщает версию — окно не подключится к чужой сборке', async () => {
+  const body = await (await fetch(`http://127.0.0.1:${PORT}/api/info`)).json();
+  assert.match(String(body.version), /^\d+\.\d+\.\d+$/, 'версия в /api/info: ' + body.version);
+});
+
 /* ---------- итог ---------- */
 
 dm.close();

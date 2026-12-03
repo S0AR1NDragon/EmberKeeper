@@ -244,6 +244,7 @@ export class Room {
     return {
       app: 'emberforge',
       mode: 'table',
+      version: this.version || '0.0.0',
       invite: this.invite,
       players: this.count,
       max: LIMITS.players,
