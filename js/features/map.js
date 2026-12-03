@@ -284,10 +284,11 @@ export function createMapRenderer(canvas, opts = {}) {
 
   function loadBg() {
     const src = state.doc?.background;
-    if (!src) { state.bgImage = null; return; }
+    state.bgImage = null;
+    if (!src) { paint(); return; }
     const img = new Image();
-    img.onload = () => { state.bgImage = img; paint(); };
-    img.onerror = () => { state.bgImage = null; };
+    img.onload = () => { if (state.doc?.background === src) { state.bgImage = img; paint(); } };
+    img.onerror = () => { if (state.doc?.background === src) { state.bgImage = null; paint(); } };
     img.src = src;
   }
 
@@ -326,12 +327,23 @@ export function createMapRenderer(canvas, opts = {}) {
     ctx.fillStyle = '#0a0806';
     ctx.fillRect(0, 0, cw, ch);
 
-    // фон локации
+    // фон локации: масштаб фона — в пикселях картинки на КЛЕТКУ сетки.
+    // bgScale = 0 значит «подогнать»: картинка ужимается так, чтобы шаг её
+    // собственной клетки стал равен шагу сетки. Если шаг картинки не задан,
+    // вписываем её в поле (старое поведение для квадратных артов).
     if (state.bgImage) {
-      const scale = doc.bgScale || Math.min((cols * g) / state.bgImage.width, (rows * g) / state.bgImage.height);
+      const cellPx = doc.bgCellPx > 0 ? doc.bgCellPx : 0;
+      const scale = doc.bgScale > 0
+        ? doc.bgScale * view.zoom
+        : (cellPx ? g / cellPx : Math.min((cols * g) / state.bgImage.width, (rows * g) / state.bgImage.height));
       const bw = state.bgImage.width * scale, bh = state.bgImage.height * scale;
+      // Сдвиг сохранён в клетках, как и в предыдущих версиях.
       const bx = ox + (doc.bgOffsetX || 0) * g, by = oy + (doc.bgOffsetY || 0) * g;
       ctx.save();
+      // фон живёт только внутри поля карты — за её края не вылезает
+      ctx.beginPath();
+      ctx.rect(ox, oy, cols * g, rows * g);
+      ctx.clip();
       ctx.globalAlpha = 0.96;
       ctx.imageSmoothingEnabled = true;
       ctx.drawImage(state.bgImage, bx, by, bw, bh);
@@ -350,11 +362,14 @@ export function createMapRenderer(canvas, opts = {}) {
       ctx.restore();
     }
 
-    // сетка
+    // сетка: поверх подложки, достаточно заметная, чтобы клетки читались на арте
     if (doc.gridVisible && g > 6) {
       ctx.save();
-      ctx.strokeStyle = 'rgba(240,194,123,0.13)';
-      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.rect(ox, oy, cols * g, rows * g);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(240,194,123,0.26)';
+      ctx.lineWidth = Math.max(1, Math.min(1.6, g * 0.022));
       if (doc.gridShape === 'hex') drawHexGrid(g, ox, oy, cols, rows);
       else {
         ctx.beginPath();
@@ -411,7 +426,6 @@ export function createMapRenderer(canvas, opts = {}) {
   function drawHexGrid(g, ox, oy, cols, rows) {
     const r = Math.max(6, g);
     const h = r * Math.sqrt(3);
-    ctx.strokeStyle = 'rgba(240,194,123,0.12)';
     for (let y = 0, row = 0; y <= rows * r; y += h / 2, row++) {
       for (let x = (row % 2) * r * 1.5; x <= cols * r; x += r * 3) {
         hexPath(x + ox, y + oy, r);
@@ -885,6 +899,7 @@ export function renderMap(view, header) {
   ribbon._refresh = () => ribbon.replaceChildren(
     el('div', { class: 'rtools' },
       el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
+      el('button', { class: 'btn sm ghost', title: 'Подогнать сетку под фон карты', onclick: () => openGridFit(map) }, icon('image'), el('span', {}, 'Под фон')),
       el('button', { class: 'btn sm ghost' + (map.snap ? ' on' : ''), title: 'Привязка к клеткам', onclick: () => { map.snap = !map.snap; scheduleSave(); ribbon._refresh(); toast(map.snap ? 'Привязка включена' : 'Свободное движение'); } }, icon('target'), el('span', {}, 'Привязка')),
       el('button', { class: 'btn sm ghost' + (map.fogOn ? ' on' : ''), title: 'Туман войны', onclick: () => { map.fogOn = !map.fogOn; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); toast(map.fogOn ? 'Туман войны включён' : 'Туман войны снят — игроки видят всё'); renderer.paint(); emitPlayerThrottled(); } }, icon(map.fogOn ? 'fog' : 'eye'), el('span', {}, 'Туман')),
       el('button', { class: 'btn sm ghost', title: 'Быстрая комната: обведите участок — стены и пол появятся сами', onclick: drawRoom }, icon('layers'), el('span', {}, 'Комната')),
@@ -2023,6 +2038,50 @@ export function renderMap(view, header) {
     if (name) { m.name = name; c.saveMaps(); refreshPanel(); }
   }
 
+  // Ручная калибровка для изображений с уже нарисованной сеткой.
+  function openGridFit(m) {
+    const img = renderer.state.bgImage;
+    if (!img || !img.width || !img.height) {
+      toast('Сначала выберите и загрузите фон карты', { type: 'warn' });
+      return;
+    }
+    // Начальное значение сохраняет текущий вид, а не угадывает сетку рисунка.
+    const initial = m.bgCellPx > 0 ? m.bgCellPx :
+      (m.bgScale > 0 ? m.gridSize / m.bgScale :
+        Math.max(img.width / m.cols, img.height / m.rows));
+    const cell = input(String(+initial.toFixed(2)), { type: 'number', min: 1, max: 10000, step: '0.1' });
+    const x = input(String(m.bgOffsetX || 0), { type: 'number', step: '0.01' });
+    const y = input(String(m.bgOffsetY || 0), { type: 'number', step: '0.01' });
+    const original = { bgCellPx: m.bgCellPx, bgScale: m.bgScale, bgOffsetX: m.bgOffsetX, bgOffsetY: m.bgOffsetY };
+    let saved = false;
+    function apply() {
+      const px = Number(cell.value), ox = Number(x.value), oy = Number(y.value);
+      if (!Number.isFinite(px) || px < 1 || px > 10000 || !Number.isFinite(ox) || !Number.isFinite(oy)) return false;
+      m.bgCellPx = px; m.bgScale = 0; m.bgOffsetX = ox; m.bgOffsetY = oy;
+      renderer.paint();
+      return true;
+    }
+    for (const control of [cell, x, y]) control.addEventListener('input', apply);
+    const box = openModal({
+      title: 'Подогнать сетку под фон',
+      sub: 'Настройте шаг и смещение вручную',
+      body: el('div', { class: 'stack-2' },
+        el('div', { class: 'hint' }, 'Для изображения с нарисованной сеткой укажите размер клетки в пикселях исходной картинки. Смещение задаётся в клетках. Изменения видны на карте за окном.'),
+        field('Клетка на изображении, пикселей', cell),
+        field('Сдвиг фона вправо, клеток', x),
+        field('Сдвиг фона вниз, клеток', y),
+      ),
+      onClose: () => { if (!saved) { Object.assign(m, original); renderer.paint(); } },
+      foot: [
+        el('button', { class: 'btn', onclick: () => box.close() }, 'Отмена'),
+        el('button', { class: 'btn primary', onclick: () => {
+          if (!apply()) { toast('Проверьте значения', { type: 'warn' }); return; }
+          saved = true; c.saveMaps(); emitPlayer(); box.close();
+        } }, 'Сохранить'),
+      ],
+    });
+  }
+
   function openMapSettings(m) {
     const nameI = input(m.name);
     const colsI = input(String(m.cols), { type: 'number', min: 5, max: 120 });
@@ -2045,7 +2104,7 @@ export function renderMap(view, header) {
         cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
         m.background = cv.toDataURL('image/jpeg', 0.82);
-        m.bgScale = 0;
+        m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0;
         c.saveMaps(); renderer.loadBg(); renderer.paint();
       };
       img.src = data;
@@ -2062,7 +2121,7 @@ export function renderMap(view, header) {
         return el('img', {
           src, title: `${base} ${n}`, loading: 'lazy',
           style: { width: '100%', height: '52px', objectFit: 'cover', borderRadius: '7px', cursor: 'pointer', border: '1.5px solid var(--line-soft)' },
-          onclick: () => { m.background = src; m.bgScale = 0; c.saveMaps(); renderer.loadBg(); renderer.paint(); toast('Фон выбран'); },
+          onclick: () => { m.background = src; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); renderer.paint(); toast('Фон выбран'); },
         });
       })),
     );
@@ -2076,11 +2135,11 @@ export function renderMap(view, header) {
         ),
         el('div', { class: 'divider' }),
         el('div', { class: 'kicker' }, 'Фон'),
-        el('div', { class: 'row' }, bgI, bgUrlI, btn('Применить URL', { size: 'sm', onClick: () => { if (bgUrlI.value) { m.background = bgUrlI.value; c.saveMaps(); renderer.loadBg(); } } })),
+        el('div', { class: 'row' }, bgI, bgUrlI, btn('Применить URL', { size: 'sm', onClick: () => { if (bgUrlI.value) { m.background = bgUrlI.value; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); } } })),
         gallery,
         el('div', { class: 'row' },
           btn('Удалить фон', { icon: 'x', size: 'sm', onClick: () => { m.background = ''; c.saveMaps(); renderer.loadBg(); renderer.paint(); } }),
-          btn('Подогнать сетку по фону', { icon: 'grid', size: 'sm', onClick: () => { m.bgScale = 0; c.saveMaps(); renderer.loadBg(); renderer.paint(); } }),
+          btn('Подогнать сетку по фону', { icon: 'grid', size: 'sm', onClick: () => { m2.close(); openGridFit(m); } }),
         ),
         el('div', { class: 'divider' }),
         field('Заметки о локации', textarea(m.notes || '', { rows: 3 })),

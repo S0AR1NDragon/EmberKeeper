@@ -281,8 +281,9 @@ export function newMap(name = 'Новая локация', opts = {}) {
     gridOffY: 0,
     snap: true,
     background: opts.background ?? '',
-    bgScale: 0,
-    bgOffsetX: 0,
+    bgScale: 0,              // 0 = автоматический масштаб, иначе — масштаб изображения при зуме 100%
+    bgCellPx: 0,             // шаг клетки на самой картинке (px); 0 = неизвестен → вписать
+    bgOffsetX: 0,            // сдвиг фона в клетках сетки
     bgOffsetY: 0,
     fogOn: true,
     visionMode: true,

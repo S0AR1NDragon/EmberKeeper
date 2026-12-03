@@ -757,5 +757,31 @@ await test('карта «по размеру»: подгонка по обоим
   assert.match(src, /if \(v\.fitted\) fit\(\)/, 'при смене размера окна подгонка повторяется');
 });
 
+await test('фон карты масштабируется вместе с сеткой и сохраняет старые смещения', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {} };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const calls = [];
+    const ctx = new Proxy({}, { get: (t, p) => p in t ? t[p] : (...args) => { if (p === 'drawImage') calls.push(args); }, set: (t, p, v) => (t[p] = v, true) });
+    const canvas = { getContext: () => ctx, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+    const doc = { cols: 20, rows: 20, gridSize: 64, bgCellPx: 40, bgOffsetX: 0.5, bgOffsetY: -1, gridVisible: false, layers: {}, tokens: [], walls: [], props: [], templates: [], lights: [] };
+    const view = { zoom: 1, ox: 10, oy: 20 };
+    const { createMapRenderer } = await import('../js/features/map.js');
+    const renderer = createMapRenderer(canvas, { doc, view });
+    renderer.state.bgImage = { width: 400, height: 200 };
+    renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [42, -44, 640, 320]);
+    view.zoom = 2; renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [74, -108, 1280, 640]);
+    doc.bgCellPx = 0; doc.bgScale = 0.5; renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [74, -108, 400, 200]);
+    renderer.destroy();
+  } finally { Object.assign(globalThis, old); }
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

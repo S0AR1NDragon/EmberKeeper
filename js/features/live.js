@@ -41,11 +41,12 @@ export function campaignSnapshot() {
     activeMapId: c.meta.activeMapId || null,
     maps: (c.maps || []).map((m) => ({
       id: m.id, name: m.name, cols: m.cols, rows: m.rows,
-      gridSize: m.gridSize, feetPerCell: m.feetPerCell,
+      gridSize: m.gridSize, feetPerCell: m.feetPerCell, gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: m.fogOn, visionMode: m.visionMode, playerLight: m.playerLight,
       walls: m.walls, fog: m.fog, explored: m.explored,
       tokens: m.tokens, props: m.props, templates: m.templates,
-      background: m.background || '', bgScale: m.bgScale || 0,
+      background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
+      bgOffsetX: m.bgOffsetX || 0, bgOffsetY: m.bgOffsetY || 0,
       snap: m.snap !== false, layers: m.layers || {},
     })),
   };

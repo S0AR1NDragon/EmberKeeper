@@ -91,11 +91,14 @@
 .map-canvas-wrap canvas.walling { cursor: crosshair; }
 
 .map-hud {
-  position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap;
+  position: absolute; left: 12px; bottom: 12px; display: flex; gap: 6px; align-items: center;
+  flex-wrap: nowrap; max-width: calc(100% - 24px); overflow-x: auto; overflow-y: hidden;
   background: var(--bg-2);
   border: 1px solid var(--line); border-radius: 12px; padding: 6px 8px;
-  box-shadow: var(--shadow-sm); z-index: 2;
+  box-shadow: var(--shadow-sm); z-index: 2; scrollbar-width: thin;
 }
+.map-hud .row.tight { flex: none; }
+.map-hud .btn { flex: none; }
 .map-hud .btn { height: 27px; padding: 0 8px; font-size: 11px; }
 .map-hud .zoomval { font-size: 10.5px; color: var(--muted); min-width: 38px; text-align: center; font-variant-numeric: tabular-nums; }
 .map-info {
@@ -107,9 +110,9 @@
 .map-info b { color: var(--ink); }
 
 .map-panel {
-  width: 292px; flex: none; border-left: 1px solid var(--line-soft);
-  background: var(--bg-2); overflow-y: auto; min-height: 0;
-  display: flex; flex-direction: column;
+  width: clamp(260px, 22vw, 320px); flex: 0 0 auto; border-left: 1px solid var(--line-soft);
+  background: var(--bg-2); overflow-y: auto; overflow-x: hidden; min-height: 0;
+  display: flex; flex-direction: column; overscroll-behavior: contain;
 }
 .map-panel section { padding: 14px; border-bottom: 1px solid var(--line-soft); }
 .map-panel section:last-child { border-bottom: 0; margin-top: auto; }
@@ -881,7 +884,7 @@ textarea.autosize { resize: none; overflow: hidden; min-height: 64px; }
 
 /* ---- подсказка инструмента ---- */
 .map-hintbar {
-  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%);
+  position: absolute; left: 50%; bottom: 62px; transform: translateX(-50%);
   max-width: min(760px, calc(100% - 32px));
   display: flex; align-items: center; gap: 9px; flex-wrap: wrap;
   padding: 8px 14px; border-radius: 999px;

@@ -183,6 +183,10 @@ export function buildExposure(campaign) {
     maps: (Array.isArray(c.maps) ? c.maps : []).slice(0, 8).map((m) => ({
       id: m.id, name: m.name || 'Карта', cols: m.cols, rows: m.rows,
       gridSize: m.gridSize, feetPerCell: m.feetPerCell || 5,
+      // подложка и её подгонка: без этого у игроков фон «плыл» относительно сетки
+      background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
+      bgOffsetX: m.bgOffsetX || 0, bgOffsetY: m.bgOffsetY || 0,
+      gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: !!m.fogOn, visionMode: !!m.visionMode, playerLight: m.playerLight || 0,
       walls: Array.isArray(m.walls) ? m.walls : [],
       // открытое мастерителем: без этого игроки не увидят уже исследованное
