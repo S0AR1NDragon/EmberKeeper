@@ -12,6 +12,7 @@
 /* ---------------- темы ---------------- */
 
 :root, [data-theme="ember"] {
+  color-scheme: dark;      /* поля, полосы прокрутки и подсказки — тёмные */
   --bg: #0e0b09;
   --bg-2: #14100d;
   --panel: #191410;
@@ -50,6 +51,7 @@
 }
 
 [data-theme="parchment"] {
+  color-scheme: light;
   --bg: #efe6d4;
   --bg-2: #e9dfcb;
   --panel: #faf5e9;
@@ -80,6 +82,7 @@
 }
 
 [data-theme="obsidian"] {
+  color-scheme: dark;
   --bg: #070a0f;
   --bg-2: #0b1018;
   --panel: #0f151f;
@@ -112,7 +115,12 @@
 /* ---------------- база ---------------- */
 
 * { box-sizing: border-box; }
-html, /* своя картинка-подложка: затемняем её, чтобы текст оставался читаемым */
+html { height: 100%; }
+
+/* Своя картинка-подложка из настроек: затемняем её, чтобы текст оставался читаемым.
+   ВАЖНО: селектор — только body::before. Раньше здесь стояло «html, body::before»,
+   и прозрачность .18 попадала на сам <html> — весь интерфейс рисовался на 18%
+   (тот самый «тёмный экран», когда панели видны, но почти чёрные). */
 body::before {
   content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
   background-image: var(--bg-art); background-size: cover; background-position: center;
@@ -154,6 +162,8 @@ p { margin: 0; }
 a { color: var(--gold); text-decoration: none; }
 a:hover { text-decoration: underline; }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* кнопки без класса заливаются фоном браузера (светлым) — гасим это явно */
+button { background: none; border: 0; padding: 0; color: inherit; cursor: pointer; }
 input[type="number"] { -moz-appearance: textfield; }
 input::-webkit-outer-spin-button, input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 ::selection { background: rgba(240,194,123,.25); }

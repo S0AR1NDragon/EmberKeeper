@@ -417,6 +417,27 @@ await test('интерфейс не может «потемнеть»: нет с
   assert.match(app, /--ink: #fbf3e6/, 'основной текст должен быть светлее');
 });
 
+await test('«тёмный экран»: у html нет прозрачности, кнопки не берут фон браузера', () => {
+  const files = ['css/app.css', 'css/views.css', 'css/player-app.css'];
+  for (const f of files) {
+    const css = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // разбираем простые правила и ищем селекторы, накрывающие html целиком
+    for (const m of noComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const sels = m[1].split(',').map((x) => x.trim().replace(/\s+/g, ' '));
+      const body = m[2];
+      const targetsHtml = sels.includes('html') || sels.includes('body');
+      if (!targetsHtml) continue;
+      assert.ok(!/(^|;)\s*opacity\s*:/i.test(body), `${f}: прозрачность на ${sels.includes('html') ? 'html' : 'body'} — ${m[1].trim().slice(0, 60)}`);
+    }
+  }
+  const app = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  // кнопки без класса не должны рисоваться светлой заливкой браузера
+  assert.match(app, /button \{[^}]*background: none/, 'у «голых» кнопок остаётся фон браузера');
+  // тёмные системные формы
+  assert.match(app, /color-scheme: dark/, 'нет тёмной схемы для полей и прокрутки');
+});
+
 await test('цвета в настройках задаются явно, а не полоской', () => {
   const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
   assert.match(src, /Сбросить/, 'у цветов нет кнопки сброса');
