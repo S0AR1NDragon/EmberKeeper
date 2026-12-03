@@ -187,7 +187,7 @@ if (xp1 > xp0) {
 {
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
-  mapMod.renderMap(view, header);
+  const mapInst = mapMod.renderMap(view, header);
   await wait(200);
   const KEYS = { v: 'select', s: 'wall', d: 'door', f: 'fog', l: 'light', t: 'template', p: 'prop', r: 'ruler', n: 'token', m: 'pin' };
   let okKeys = 0;
@@ -201,13 +201,15 @@ if (xp1 > xp0) {
   // удаление выделения не должно падать
   window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
   check('карта: Delete без выделения не падает', () => true);
+  // экран уходит — экземпляр обязан снять свои обработчики с document
+  mapInst?.destroy?.();
 }
 
 /* ---------- карта: наглядное управление ---------- */
 {
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
-  mapMod.renderMap(view, header);
+  const mapInst = mapMod.renderMap(view, header);
   await wait(200);
   const ribbon = view.querySelector('.map-ribbon');
   check('карта: лента управления видна', () => !!ribbon && ribbon.querySelectorAll('button').length >= 4);
@@ -237,6 +239,7 @@ if (xp1 > xp0) {
     await wait(30);
     check('карта: Esc выходит из рисования комнаты', () => /Выбор/.test(hint.textContent));
   }
+  mapInst?.destroy?.();
 }
 
 /* ---------- карта: перетаскивание токенов мышью ---------- */
@@ -244,7 +247,7 @@ stage('перетаскивание: начало');
 {
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
-  mapMod.renderMap(view, header);
+  const mapInst = mapMod.renderMap(view, header);
   stage('перетаскивание: renderMap');
   await wait(200);
   const canvas = view.querySelector('map-canvas, canvas');
@@ -280,13 +283,14 @@ stage('перетаскивание: начало');
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
   m.tokens = m.tokens.filter((t) => t !== tok);
+  mapInst?.destroy?.();
 }
 
 /* ---------- карта: инструменты не падают ---------- */
 {
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
-  mapMod.renderMap(view, header);
+  const mapInst = mapMod.renderMap(view, header);
   await wait(180);
   const canvas = view.querySelector('map-canvas, canvas');
   errors.length = 0;
@@ -305,6 +309,7 @@ stage('перетаскивание: начало');
     await wait(12);
   }
   check('карта: переключение всех 10 инструментов без ошибок', () => errors.length === 0);
+  mapInst?.destroy?.();
 }
 
 /* ---------- панель «Что показать» без null ---------- */
