@@ -90,10 +90,19 @@ const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; i < 60 && !App.c; i++) await wait(100);
 
 let pass = 0, fail = 0;
+const failed = [];
 const check = (name, fn) => {
   try { const r = fn(); if (r === false) throw new Error('условие не выполнено'); console.log('  ✓ ' + name); pass++; }
-  catch (e) { console.log('  ✗ ' + name + ' — ' + e.message); fail++; }
+  catch (e) { console.log('  ✗ ' + name + ' — ' + e.message); failed.push(name + ' — ' + e.message); fail++; }
 };
+
+// на CI лог шага недоступен — провалы печатаем аннотацией GitHub
+const announce = () => {
+  if (!failed.length) return;
+  for (const f of failed.slice(0, 10)) console.log(`::error::${f.replace(/[\r\n]+/g, ' ').slice(0, 900)}`);
+};
+process.on('uncaughtException', (e) => { console.log('::error::НЕОБРАБОТАННОЕ ИСКЛЮЧЕНИЕ: ' + (e?.stack || e).toString().replace(/[\r\n]+/g, ' ').slice(0, 900)); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.log('::error::ОТКЛОНЁННЫЙ ПРОМИС: ' + (e?.stack || e).toString().replace(/[\r\n]+/g, ' ').slice(0, 900)); process.exit(1); });
 
 /* ---------- инициатива ---------- */
 const c = App.c;
@@ -355,6 +364,7 @@ if (errors.length) {
   console.log('\nconsole.error:');
   for (const e of errors.slice(0, 8)) console.log('  · ' + e.split('\n')[0]);
 }
+announce();
 console.log(`\n${fail ? '✗' : '✓'} ${pass} прошло, ${fail} провалилось`);
 dom.window.close();
 server.close();
