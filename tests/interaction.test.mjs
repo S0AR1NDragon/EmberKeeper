@@ -236,13 +236,15 @@ if (xp1 > xp0) {
     window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await wait(30);
     check('карта: Esc выходит из рисования комнаты', () => {
+      const live = window.document.querySelector('.map-hintbar');
+      const blockHint = hint.textContent.slice(0, 40);
+      const liveHint = (live?.textContent || 'нет').slice(0, 40);
       if (!/Выбор/.test(hint.textContent)) {
-        // экран карты мог быть перерисован выше — берём подсказку из живого DOM
-        const live = window.document.querySelector('.map-hintbar');
-        console.log('    ДИАГ Esc: в блоке «' + hint.textContent.slice(0, 40) + '», в DOM «' +
-          (live?.textContent || 'нет').slice(0, 40) + '», «Выбор» в live: ' + /Выбор/.test(live?.textContent || ''));
+        throw new Error('подсказка блока «' + blockHint + '», живой DOM «' + liveHint +
+          '», live===block: ' + (live === hint) + ', в DOM есть hint: ' + window.document.contains(hint) +
+          ', активный элемент: ' + (window.document.activeElement?.tagName || '—'));
       }
-      return /Выбор/.test(hint.textContent);
+      return true;
     });
   }
   mapInst?.destroy?.();
