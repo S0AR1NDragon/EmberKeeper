@@ -181,12 +181,12 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem dist -File | Format-Table Name, @{n='МБ';e={[math]::Round($_.Length/1MB,1)}}
-          Write-Host '=== sha256 установщика (для проверки автообновления) ==='
           $setup = Get-ChildItem dist -Filter 'EmberKeeper-*-Setup-x64.exe' | Select-Object -First 1
-          if ($setup) {
-            (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value ("sha256 " + $setup.Name + ": `" + (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower() + "`"")
-          }
+          if (-not $setup) { throw 'нет собранного установщика' }
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          Write-Host "sha256 $($setup.Name): $hash"
+          $line = 'sha256 ' + $setup.Name + ' = ' + $hash
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
 
       - uses: actions/upload-artifact@v4
         if: always()
