@@ -34,6 +34,7 @@ internal static class Program
     private static readonly List<string> ServerOutput = new();
     private static bool _consoleMode;
     private static volatile bool _serverReady;
+    private static string _hostTokenFile = "";           // сюда сервер запишет «я закрываюсь по просьбе»
     private static string _nodeProblem = "";
     private static Mutex? _single;
     private static readonly string HostToken = Guid.NewGuid().ToString("N");
@@ -75,6 +76,14 @@ internal static class Program
                 (string.IsNullOrWhiteSpace(_nodeProblem) ? "" : "\n\nПричина: " + _nodeProblem));
             return;
         }
+
+        // метку «идёт обновление» от прошлого запуска больше не читаем
+        try
+        {
+            var stale = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + HostToken + ".flag");
+            if (File.Exists(stale)) File.Delete(stale);
+        }
+        catch (Exception ex) { Info("метка обновления не удалилась: " + ex.Message); }
 
         // уже запущенный экземпляр не должен плодить серверы
         _single = new Mutex(true, @"Local\EmberKeeperLauncher", out var isNew);
@@ -139,7 +148,7 @@ internal static class Program
         {
             Info($"открываю окно: {url}");
             RunWindow(url, playersUrl);
-            Info("окно закрыто пользователем");
+            Info(UpdateInProgress() ? "окно закрыто: идёт обновление" : "окно закрыто пользователем");
         }
         catch (Exception ex)
         {
@@ -176,6 +185,7 @@ internal static class Program
 
         var web = new WebView2 { Dock = DockStyle.Fill };
         form.Controls.Add(web);
+        WatchServer(form);   // если сервер уйдёт на обновление — закроем это окно сами
 
         var ready = false;
         form.Shown += async (_, _) =>
@@ -223,6 +233,9 @@ internal static class Program
 
         Info("окно: показываю");
         Application.Run(form);
+        // окно закрыли: гасим сервер; если это было обновление — установщик уже работает
+        if (!UpdateInProgress()) StopServer();
+        else Info("обновление: установщик работает, приложение перезапустится само");
         if (!ready) Info("окно закрылось до готовности WebView2");
     }
 
@@ -267,6 +280,15 @@ internal static class Program
         psi.ArgumentList.Add("--host");
         psi.ArgumentList.Add("--token");
         psi.ArgumentList.Add(HostToken);   // команду обновления принимаем только от этого окна
+        // метка «остановка по просьбе»: сервер создаёт её перед выходом на обновление
+        try
+        {
+            _hostTokenFile = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + HostToken + ".flag");
+            try { File.Delete(_hostTokenFile); } catch { }
+            psi.ArgumentList.Add("--stop-flag");
+            psi.ArgumentList.Add(_hostTokenFile);
+        }
+        catch { _hostTokenFile = ""; }
         Info($"старт: {NodeExe()} {serverJs} --port {_port} (cwd={baseDir})");
 
         try { _server = Process.Start(psi); }
@@ -323,6 +345,33 @@ internal static class Program
         return false;
     }
 
+    /// <summary>
+    /// Следит за завершением сервера. Если он ушёл на обновление, окно нужно
+    /// закрыть: установщик перезапустит приложение, а не покажет «сервер упал».
+    /// </summary>
+    private static void WatchServer(Form? form)
+    {
+        var t = new Thread(() =>
+        {
+            try
+            {
+                if (_server is null) return;
+                _server.WaitForExit();
+            }
+            catch { return; }
+            var updating = UpdateInProgress();
+            Info(updating ? "сервер остановлен для обновления" : "сервер завершился неожиданно");
+            if (!updating) return;
+            try
+            {
+                // окно могло остаться открытым, хотя сервер уже ушёл
+                if (form is { IsDisposed: false }) form.BeginInvoke(new Action(() => form.Close()));
+            }
+            catch { }
+        }) { IsBackground = true, Name = "emberkeeper-watch" };
+        t.Start();
+    }
+
     /// <summary>Разбирает служебную строку сервера: {"ready":true,players,version}.</summary>
     private static void ParseReadyLine(string line)
     {
@@ -356,6 +405,10 @@ internal static class Program
     }
 
     /* ---------------- поиск уже работающего сервера ---------------- */
+
+    /// <summary>Сервер оставил метку «останавливаюсь на обновление».</summary>
+    private static bool UpdateInProgress()
+        => !string.IsNullOrEmpty(_hostTokenFile) && File.Exists(_hostTokenFile);
 
     private static bool FindRunning(out string url, out string? playersUrl, out int port)
     {

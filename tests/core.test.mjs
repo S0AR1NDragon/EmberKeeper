@@ -516,6 +516,17 @@ await test('обновлятор: контрольная сумма читает
   assert.equal(sent.version, '1.12.0');
 });
 
+await test('обновление: уход сервера не выглядит как падение', () => {
+  const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const launcher = fs.readFileSync(path.join(ROOT, 'packaging/launcher/Program.cs'), 'utf8');
+  // сервер оставляет метку перед выходом на обновление
+  assert.match(server, /--stop-flag/, 'сервер не принимает файл-метку');
+  assert.match(server, /writeFileSync\(STOP_FLAG/, 'сервер не ставит метку перед выходом');
+  // оболочка по метке закрывает окно и не показывает «сервер упал»
+  assert.match(launcher, /UpdateInProgress\(\)/, 'лаунчер не отличает обновление от падения');
+  assert.match(launcher, /WatchServer/, 'лаунчер не следит за остановкой сервера');
+});
+
 await test('обновление: путь от клика до перезапуска нигде не рвётся', () => {
   const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
   const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');

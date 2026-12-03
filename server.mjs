@@ -32,6 +32,8 @@ const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberKeeper Player» 
 // запускать установку обновления на этой машине
 const HOST_MODE = flag('--host');
 const HOST_TOKEN = (flag('--token') && ARGV[ARGV.indexOf('--token') + 1]) || '';
+// файл-метка: «это не падение, а остановка на обновление» — её читает лаунчер
+const STOP_FLAG = (flag('--stop-flag') && ARGV[ARGV.indexOf('--stop-flag') + 1]) || '';
 const MAX_PLAYERS = LIMITS.players;
 const BODY_CAP = LIMITS.bodyBytes;
 
@@ -151,6 +153,8 @@ function handleUpdate(body, res) {
     const child = spawn(launcher, args, { detached: true, stdio: 'ignore', cwd: path.dirname(launcher) });
     child.unref();
     console.log('обновление: передан запуск ' + launcher + ' ' + args.join(' '));
+    // сообщаем оболочке, что уход сервера — намеренный: она закроет окно и не покажет ошибку
+    if (STOP_FLAG) { try { fs.writeFileSync(STOP_FLAG, args.join('\n')); } catch { } }
     reply(200, { ok: true, started: true });
     // сервер должен освободить порт, чтобы приложение перезапустилось чисто
     setTimeout(() => process.exit(0), 1200);
