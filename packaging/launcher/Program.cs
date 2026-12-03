@@ -540,7 +540,7 @@ internal static class Program
         void Say(string text)
         {
             try { Console.WriteLine(text); } catch { }
-            Log("обновление: " + text);
+            Info("обновление: " + text);
         }
 
         string? url = Arg("--update-url");
@@ -551,27 +551,23 @@ internal static class Program
         using var progress = new Form
         {
             Text = "EmberKeeper — обновление",
-            Width = 520, Height = 220,
+            ClientSize = new Size(500, 150),
             StartPosition = FormStartPosition.CenterScreen,
             FormBorderStyle = FormBorderStyle.FixedDialog,
-            MaximizeBox = false, MinimizeBox = false,
+            MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = true,
             BackColor = Color.FromArgb(25, 20, 16),
             ForeColor = Color.FromArgb(243, 232, 214),
             Icon = LoadIcon(),
         };
-        var title = new Label
-        {
-            Text = string.IsNullOrWhiteSpace(version) ? "Обновление EmberKeeper" : $"Обновление до {version}",
-            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
-            AutoSize = true, Left = 22, Top = 22,
-        };
         var status = new Label
         {
-            Text = "Ожидание…", AutoSize = false, Width = 470, Height = 44,
-            Left = 22, Top = 56, ForeColor = Color.FromArgb(203, 185, 162),
+            Text = "Ожидание…", AutoSize = false, Width = 460, Height = 44,
+            Left = 20, Top = 20, ForeColor = Color.FromArgb(203, 185, 162),
         };
-        var bar = new ProgressBar { Left = 22, Top = 108, Width = 470, Height = 16, Style = ProgressBarStyle.Continuous };
-        progress.Controls.AddRange(new Control[] { title, status, bar });
+        status.Font = new Font("Segoe UI", 10F);
+        var bar = new ProgressBar { Left = 20, Top = 78, Width = 460, Height = 16, Style = ProgressBarStyle.Continuous };
+        progress.Text = string.IsNullOrWhiteSpace(version) ? "Обновление EmberKeeper" : $"Обновление до {version}";
+        progress.Controls.AddRange(new Control[] { status, bar });
         // показываем окно до скачивания: иначе прогресс рисуется в невидимое окно
         progress.Show();
         Application.DoEvents();
