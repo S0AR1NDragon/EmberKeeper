@@ -456,6 +456,10 @@ armBootWatchdog();
 
 async function bootApp() {
   const t0 = performance.now();
+  // версия приложения — с сервера, чтобы «О программе» не расходилось с релизом
+  fetch('api/info', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))
+    .then((info) => { if (info?.version) window.__emberVersion = info.version; })
+    .catch(() => {});
   // тема
   const theme = SettingsStore.get('theme') || 'ember';
   document.documentElement.dataset.theme = theme;

@@ -403,5 +403,26 @@ await test('переименование: приложение снова EmberK
   assert.equal(pkg.name, 'emberkeeper');
 });
 
+await test('интерфейс не может «потемнеть»: нет стеклянных слоёв поверх окна', () => {
+  const files = ['css/app.css', 'css/views.css', 'css/player-app.css'];
+  for (const f of files) {
+    const css = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const bad = [...css.matchAll(/([^\n]*backdrop-filter[^\n]*)/g)].map((m) => m[1].trim());
+    assert.equal(bad.length, 0, `${f}: остались слои со стеклом — ${bad[0] || ''}`);
+  }
+  const app = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  // шапка и панели должны быть непрозрачными
+  assert.match(app, /\.header \{[^}]*background: var\(--bg-2\)/, 'шапка должна иметь плотный фон');
+  // и текст достаточно контрастным
+  assert.match(app, /--ink: #fbf3e6/, 'основной текст должен быть светлее');
+});
+
+await test('цвета в настройках задаются явно, а не полоской', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  assert.match(src, /Сбросить/, 'у цветов нет кнопки сброса');
+  assert.match(src, /По теме/, 'у акцента нет сброса к теме');
+  assert.ok(!/type: 'color', class: 'input', value: settings\.accent/.test(src), 'акцент остался узкой полоской');
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

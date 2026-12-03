@@ -18,13 +18,13 @@ on:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.10.1'
+        default: '1.10.2'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.10.1' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.10.2' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows

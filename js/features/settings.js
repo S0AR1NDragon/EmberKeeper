@@ -50,6 +50,21 @@ export const applySettings = (s) => {
   window.dispatchEvent(new Ev('emberkeeper:settings', { detail: s }));
 };
 
+// версия приложения: берём из package.json, чтобы не расходилась с релизом
+export const APP_VERSION = (() => {
+  try { return window.__emberVersion || '1.10.2'; } catch { return '1.10.2'; }
+})();
+// какой движок рисует окно — важно при жалобах на отображение
+export function engineName() {
+  const ua = navigator.userAgent || '';
+  if (/Electron\/([\d.]+)/.test(ua)) return 'Electron ' + ua.match(/Electron\/([\d.]+)/)[1];
+  if (/Edg\//.test(ua)) return 'Edge (WebView2)';
+  if (/Chrome\//.test(ua)) return 'Chrome';
+  if (/Firefox\//.test(ua)) return 'Firefox';
+  if (/Safari\//.test(ua)) return 'Safari';
+  return 'браузер';
+}
+
 const THEMES = [
   { id: 'ember', name: 'Тлеющий очаг', desc: 'тёплый тёмный, пепел и латунь', colors: ['#15110e', '#241c16', '#d2542f', '#f0c27b'] },
   { id: 'parchment', name: 'Пергамент', desc: 'светлый, для чтения за столом', colors: ['#f4ecd9', '#efe3cc', '#a66b3c', '#7a4a24'] },
@@ -108,7 +123,11 @@ export function renderSettings(view, header) {
           ),
           el('div', { class: 'divider' }),
           el('div', { class: 'grid cols-2' },
-            field('Акцентный цвет', el('input', { type: 'color', class: 'input', value: settings.accent || '#d2542f', style: { height: '36px' }, onchange: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Акцентный цвет', el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
+              el('input', { type: 'color', value: settings.accent || '#d2542f', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' }, oninput: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } }),
+              el('span', { class: 'tiny' }, settings.accent || 'по теме'),
+              btn('По теме', { size: 'sm', onClick: () => { delete settings.accent; saveSettings(settings); applySettings(settings); } }),
+            )),
             field('Шрифт текста', select(FONTS.map(f => ({ value: f.id, label: f.label })).filter(f => f.value !== 'display'), settings.bodyFont || 'body', { onchange: (e) => { settings.bodyFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
@@ -116,15 +135,39 @@ export function renderSettings(view, header) {
             field('Плотность', segmented([{ id: 'cozy', label: 'Уютно' }, { id: 'compact', label: 'Компактно' }], { value: settings.density || 'cozy', onPick: (v) => { settings.density = v; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
-            field('Масштаб интерфейса', el('input', { type: 'range', min: 85, max: 130, step: 5, class: 'input', value: String(Math.round((settings.fontScale || 1) * 100)), oninput: (e) => { settings.fontScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
+            field('Масштаб интерфейса', (() => {
+              const out = el('span', { class: 'tiny' });
+              const inp = el('input', { type: 'range', min: 85, max: 130, step: 5, class: 'input', value: String(Math.round((settings.fontScale || 1) * 100)), oninput: (e) => {
+                const v = parseInt(e.target.value, 10);
+                settings.fontScale = v / 100; saveSettings(settings); applySettings(settings);
+                out.textContent = v < 100 ? 'мельче обычного — если плохо видно, верните 100%' : v + '%';
+              } });
+              return el('div', {}, inp, out);
+            })()),
             field('Масштаб экрана игроков', el('input', { type: 'range', min: 80, max: 140, step: 5, class: 'input', value: String(Math.round((settings.tableScale || 1) * 100)), oninput: (e) => { settings.tableScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
             field('Ширина меню, px', el('input', { type: 'range', min: 200, max: 320, step: 4, class: 'input', value: String(settings.railWidth || 248), oninput: (e) => { settings.railWidth = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
-            field('Свой фон интерфейса', el('input', { type: 'color', class: 'input', value: settings.bgColor || '#0e0b09', style: { height: '36px' }, onchange: (e) => { settings.bgColor = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Свой фон интерфейса', (() => {
+              const inp = el('input', { type: 'color', value: settings.bgColor || '#0e0b09', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' } });
+              const apply = (v) => { settings.bgColor = v; saveSettings(settings); applySettings(settings); };
+              inp.addEventListener('input', (e) => { lbl.textContent = e.target.value; apply(e.target.value); });
+              const lbl = el('span', { class: 'tiny' }, settings.bgColor || '#0e0b09');
+              return el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
+                inp, lbl,
+                btn('Сбросить', { size: 'sm', onClick: () => { delete settings.bgColor; saveSettings(settings); applySettings(settings); lbl.textContent = 'по теме'; } }));
+            })()),
           ),
           el('div', { class: 'grid cols-2' },
-            field('Свои панели', el('input', { type: 'color', class: 'input', value: settings.panelColor || '#191410', style: { height: '36px' }, onchange: (e) => { settings.panelColor = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Свои панели', (() => {
+              const inp = el('input', { type: 'color', value: settings.panelColor || '#191410', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' } });
+              const apply = (v) => { settings.panelColor = v; saveSettings(settings); applySettings(settings); };
+              inp.addEventListener('input', (e) => { lbl.textContent = e.target.value; apply(e.target.value); });
+              const lbl = el('span', { class: 'tiny' }, settings.panelColor || '#191410');
+              return el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
+                inp, lbl,
+                btn('Сбросить', { size: 'sm', onClick: () => { delete settings.panelColor; saveSettings(settings); applySettings(settings); lbl.textContent = 'по теме'; } }));
+            })()),
             field('Движение', segmented([{ id: 'auto', label: 'Как в системе' }, { id: 'reduce', label: 'Меньше анимаций' }], { value: settings.honorMotion ? 'reduce' : 'auto', onPick: (v) => { settings.honorMotion = v === 'reduce'; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
@@ -142,7 +185,7 @@ export function renderSettings(view, header) {
               const data = await imageToDataURL(file, 1600, 0.8);
               settings.bgImage = data; saveSettings(settings); applySettings(settings); toastOk('Подложка применена');
             } })),
-            field('Убрать подложку', btn('Прозрачный фон', { icon: 'x', onClick: () => { settings.bgImage = ''; saveSettings(settings); applySettings(settings); } })),
+            field('Убрать подложку', btn('Прозрачный фон', { icon: 'x', onClick: () => { settings.bgImage = ''; settings.bgColor = ''; settings.panelColor = ''; saveSettings(settings); applySettings(settings); toastOk('Цвета и подложка сброшены'); } })),
           ),
           field('Вернуть цвета темы', btn('Сбросить свои цвета', { icon: 'refresh', onClick: () => { delete settings.accent; delete settings.bgColor; delete settings.panelColor; settings.bgImage = ''; saveSettings(settings); applySettings(settings); } })),
           el('div', { class: 'grid cols-3' },
@@ -198,7 +241,7 @@ export function renderSettings(view, header) {
             el('img', { src: 'assets/img/logo.svg', style: { width: '54px', height: '54px' }, onerror: (e) => e.target.remove() }),
             el('div', {},
               el('div', { style: { fontFamily: 'var(--font-display)', fontSize: '22px' } }, 'EmberKeeper'),
-              el('div', { class: 'tiny muted' }, 'Версия 1.0 · офлайн-инструмент мастера D&D 5e (2014 / 2024)'),
+              el('div', { class: 'tiny muted' }, `Версия ${APP_VERSION} · ${engineName()} · офлайн-инструмент мастера D&D 5e`),
             ),
           ),
           el('div', { class: 'divider' }),
@@ -367,6 +410,10 @@ export function renderSettings(view, header) {
 
   async function runDiagnostics() {
     const info = [];
+    info.push(['Приложение', APP_VERSION]);
+    info.push(['Движок', engineName()]);
+    const st = getSettings();
+    info.push(['Экран', `${window.screen?.width || 0}×${window.screen?.height || 0}, масштаб ${Math.round((st.fontScale || 1) * 100)}%`]);
     info.push(['Браузер', navigator.userAgent.slice(0, 80)]);
     info.push(['Онлайн', navigator.onLine ? 'да' : 'нет']);
     info.push(['IndexedDB', 'idb' in window ? 'есть' : 'нет']);

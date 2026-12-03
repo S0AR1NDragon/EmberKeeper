@@ -19,11 +19,11 @@
   --panel-3: #282019;
   --line: #33291f;
   --line-soft: #2a211a;
-  --ink: #f3e8d6;
-  --ink-2: #cbb9a2;
-  --muted: #9b8770;
-  --faint: #857257;
-  --gold: #f0c27b;
+  --ink: #fbf3e6;      /* контраст к панели 14:1 — читается на дешёвых матрицах и при ярком свете */
+  --ink-2: #ded0ba;
+  --muted: #b5a189;
+  --faint: #9b8770;
+  --gold: #f6cf8e;
   --gold-2: #d99b4a;
   --accent: #cf8a3e;
   --accent-2: #ffb35c;
@@ -213,7 +213,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
     box-shadow: var(--shadow); padding-bottom: 84px;
   }
   .rail.open { transform: none; }
-  .rail-scrim { position: fixed; inset: 0; z-index: 39; background: rgba(0,0,0,.5); backdrop-filter: blur(2px); }
+  .rail-scrim { position: fixed; inset: 0; z-index: 39; background: rgba(0,0,0,.55); }
 }
 
 .rail-brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 18px; user-select: none; }
@@ -272,8 +272,8 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
   display: flex; align-items: center; gap: 10px;
   padding: 11px 20px; flex: none;
   border-bottom: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--bg) 72%, transparent);
-  backdrop-filter: blur(14px);
+  /* фон плотный: размытие подложки на части видеокарт растягивалось на всё окно */
+  background: var(--bg-2);
   z-index: 5;
 }
 .header .crumb { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
@@ -296,8 +296,7 @@ svg.i { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor;
 .mobilebar {
   display: none; flex: none;
   border-top: 1px solid var(--line-soft);
-  background: color-mix(in srgb, var(--bg-2) 92%, transparent);
-  backdrop-filter: blur(14px);
+  background: var(--bg-2);
   padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   gap: 4px;
   z-index: 30;
@@ -568,7 +567,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .layer > * { pointer-events: auto; }
 .layer:empty { display: none; }
 
-.scrim { position: absolute; inset: 0; background: rgba(6,4,3,.62); backdrop-filter: blur(3px); animation: fade-in .18s; }
+.scrim { position: absolute; inset: 0; background: rgba(6,4,3,.72); animation: fade-in .18s; }
 @keyframes fade-in { from { opacity: 0; } }
 
 .modal {
@@ -657,7 +656,7 @@ input[type="range"]::-webkit-slider-thumb { appearance: none; width: 16px; heigh
 .spread { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .divider { height: 1px; background: var(--line-soft); margin: 8px 0; }
 .scroll-x { overflow-x: auto; padding-bottom: 4px; }
-.sticky-head { position: sticky; top: -1px; z-index: 3; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px); }
+.sticky-head { position: sticky; top: -1px; z-index: 3; background: var(--bg); }
 
 /* аккуратные подсказки */
 [title] { cursor: help; }
