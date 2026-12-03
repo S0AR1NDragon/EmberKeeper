@@ -96,12 +96,16 @@ jobs:
               if ($r.StatusCode -eq 200) { $ok = $true; break }
             } catch { Start-Sleep -Milliseconds 500 }
           }
-          Write-Host '--- вывод лаунчера:'
-          Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue | Select-Object -First 8
-          Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue | Select-Object -First 15
-          if (Test-Path "$env:TEMP/emberforge-launch.log") { Get-Content "$env:TEMP/emberforge-launch.log" | Select-Object -Last 8 }
+          Write-Host '=== stdout лаунчера:'
+          Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue
+          Write-Host '=== stderr лаунчера:'
+          Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue
+          Write-Host '=== лог запуска:'
+          Get-Content "$env:TEMP/emberforge-launch.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
+          Write-Host '=== лог сервера:'
+          Get-Content "$env:TEMP/emberforge-server.log" -ErrorAction SilentlyContinue | Select-Object -Last 20
           try { Stop-Process -Id $p.Id -Force } catch {}
-          if (-not $ok) { throw "лаунчер не поднял сервер" }
+          if (-not $ok) { throw "лаунчер не поднял сервер (подробности выше)" }
           Write-Host 'OK: лаунчер запустил сервер и ответил на /api/info'
 
       - name: Портативная версия
