@@ -37,7 +37,8 @@ internal static class Program
     private static string _hostTokenFile = "";           // сюда сервер запишет «я закрываюсь по просьбе»
     private static string _nodeProblem = "";
     private static Mutex? _single;
-    private static readonly string HostToken = Guid.NewGuid().ToString("N");
+    // метка «идёт обновление» в %TEMP%: уникальный суффикс, чтобы не пересечься с другим запуском
+    private static readonly string RunTag = Guid.NewGuid().ToString("N");
 
     private static string BaseUrl(int port) => $"http://127.0.0.1:{port}/";
 
@@ -88,7 +89,7 @@ internal static class Program
         // метку «идёт обновление» от прошлого запуска больше не читаем
         try
         {
-            var stale = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + HostToken + ".flag");
+            var stale = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + RunTag + ".flag");
             if (File.Exists(stale)) File.Delete(stale);
         }
         catch (Exception ex) { Info("метка обновления не удалилась: " + ex.Message); }
@@ -307,13 +308,11 @@ internal static class Program
         psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(_port.ToString());
         psi.ArgumentList.Add("--quiet");
-        psi.ArgumentList.Add("--host");
-        psi.ArgumentList.Add("--token");
-        psi.ArgumentList.Add(HostToken);   // команду обновления принимаем только от этого окна
+        psi.ArgumentList.Add("--host");   // команду обновления принимаем только в окне и только с этой машины
         // метка «остановка по просьбе»: сервер создаёт её перед выходом на обновление
         try
         {
-            _hostTokenFile = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + HostToken + ".flag");
+            _hostTokenFile = Path.Combine(Path.GetTempPath(), "emberkeeper-update-" + RunTag + ".flag");
             try { File.Delete(_hostTokenFile); } catch { }
             psi.ArgumentList.Add("--stop-flag");
             psi.ArgumentList.Add(_hostTokenFile);

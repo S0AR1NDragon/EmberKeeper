@@ -28,10 +28,9 @@ const flag = (name) => ARGV.includes(name);
 const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
 const QUIET = flag('--quiet');          // без баннера: вывод читает приложение
 const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberKeeper Player» для телефонов
-// настольная оболочка передаёт --host и свой секрет: только она может
-// запускать установку обновления на этой машине
+// настольная оболочка передаёт --host: только в этом режиме сервер
+// принимает команду установки обновления (и только с этой машины)
 const HOST_MODE = flag('--host');
-const HOST_TOKEN = (flag('--token') && ARGV[ARGV.indexOf('--token') + 1]) || '';
 // файл-метка: «это не падение, а остановка на обновление» — её читает лаунчер
 const STOP_FLAG = (flag('--stop-flag') && ARGV[ARGV.indexOf('--stop-flag') + 1]) || '';
 const MAX_PLAYERS = LIMITS.players;
@@ -62,6 +61,22 @@ function lanIPs() {
   return out;
 }
 
+// ---------------- проверка «свой» ----------------
+
+// Хост и Origin — только этот компьютер: 127.0.0.1 / localhost / [::1].
+const LOOPBACK = /^(https?:\/\/)?(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+/** Запрос пришёл с этой машины (окно приложения), а не из локальной сети. */
+function isLocalRequest(req) {
+  const host = String(req.headers.host || '');
+  const origin = String(req.headers.origin || '');
+  if (!LOOPBACK.test(host)) return false;
+  // у fetch из WebView2 Origin — адрес страницы; null бывает у file://
+  if (origin && origin !== 'null' && !LOOPBACK.test(origin)) return false;
+  const addr = String(req.socket?.remoteAddress || '');
+  return !addr || addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
 // ---------------- статика ----------------
 
 const server = http.createServer((req, res) => {
@@ -78,7 +93,13 @@ const server = http.createServer((req, res) => {
       req.on('end', () => {
         if (over) return;
         if (url.pathname === '/api/update') {
-          if (!HOST_MODE || !HOST_TOKEN || req.headers['x-host-token'] !== HOST_TOKEN) {
+          // Установку заказывает только окно приложения на этой машине.
+          // Секрет лаунчера сюда передать нельзя: он живёт в памяти .exe и
+          // в браузерную страницу не попадает (из-за этого обновление из
+          // приложения не запускалось вовсе — «доступно только в приложении»).
+          // Поэтому проверяем то, что отличает окно от чужого клиента:
+          // режим --host, запрос с этого компьютера и Origin этой же страницы.
+          if (!HOST_MODE || !isLocalRequest(req)) {
             res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' });
             res.end(JSON.stringify({ ok: false, error: 'обновление доступно только в приложении' }));
             return;

@@ -631,13 +631,35 @@ await test('обновление: путь от клика до перезапу
   assert.match(sw, /js\/core\/updater\.js/, 'updater.js не попал в кэш оболочки');
 });
 
-await test('сервер: команда обновления закрыта секретом окна и белым списком ссылок', () => {
+await test('сервер: команда обновления только из окна на этой машине и только для нашего релиза', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
-  assert.match(src, /x-host-token/, 'нет проверки секрета окна');
-  assert.match(src, /!HOST_MODE \|\| !HOST_TOKEN/, 'режим хоста не проверяется');
+  // проверка «свой»: режим --host + запрос с этого компьютера (127.0.0.1/localhost/[::1])
+  assert.match(src, /!HOST_MODE \|\| !isLocalRequest\(req\)/, 'режим хоста и локальность не проверяются');
+  assert.match(src, /function isLocalRequest/, 'нет функции проверки локального запроса');
+  assert.match(src, /LOOPBACK/, 'нет шаблона петлевого адреса');
   assert.match(src, /официального релиза/, 'нет проверки, что релиз наш');
   assert.match(src, /--apply-update/, 'обновлятор не запускается');
   assert.match(src, /\/api\/context/, 'нет эндпоинта контекста');
+  // секрета в заголовке быть не должно: страница его не знает, из-за этого
+  // установка из приложения всегда отвечала «доступно только в приложении»
+  assert.doesNotMatch(src, /x-host-token/, 'вернулась проверка заголовка, который клиент не может передать');
+  assert.doesNotMatch(src, /HOST_TOKEN/, 'секрет окна больше не нужен серверу');
+});
+
+await test('сервер: установка с этой машины проходит, из локальной сети — нет', () => {
+  // проверяем саму логику проверки, а не только наличие строк
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const all = src.slice(src.indexOf('const LOOPBACK'), src.indexOf('// ---------------- статика ----------------'));
+  const loopback = all.slice(0, all.indexOf('\n'));                 // строка с регулярным выражением
+  const fnBody = all.slice(all.indexOf('function isLocalRequest'));
+  const fn = new Function('req', loopback + '\n' + fnBody + '\nreturn isLocalRequest(req);');
+  const ok = (host, origin = '', remote = '127.0.0.1') =>
+    fn({ headers: { host, origin }, socket: { remoteAddress: remote } });
+  assert.equal(ok('127.0.0.1:8080', 'http://127.0.0.1:8080'), true, 'окно приложения');
+  assert.equal(ok('localhost:8080'), true, 'localhost без Origin');
+  assert.equal(ok('127.0.0.1:8080', 'https://evil.example'), false, 'чужой сайт в браузере');
+  assert.equal(ok('192.168.1.50:8080', 'http://192.168.1.50:8080'), false, 'телефон в локальной сети');
+  assert.equal(ok('127.0.0.1:8080', '', '192.168.1.50'), false, 'запрос из сети на петлевой адрес');
 });
 
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
