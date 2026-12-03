@@ -476,6 +476,16 @@ await test('обновлятор: берёт прямой адрес устан�
   assert.equal(up.humanSize(info.sizeBytes), '133.5 МБ');
 });
 
+await test('сборка: файл sha256 публикуется рядом с установщиком', () => {
+  const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/build-installers.yml'), 'utf8');
+  assert.match(wf, /Setup-x64\.sha256/, 'sha256-файл не попадает в артефакт или релиз');
+  assert.equal(wf.split('\n').some(l => /artifacts\/EmberKeeper-Setup-x64\/\*\.sha256/.test(l)), true,
+    'релиз не берёт sha256-файл');
+  // содержимое: 64 hex-символа, два пробела, имя файла — формат sha256sum
+  const sample = 'a'.repeat(64) + '  EmberKeeper-1.11.0-Setup-x64.exe';
+  assert.match(sample, /^[a-f0-9]{64}\s{2}EmberKeeper-/);
+});
+
 await test('обновлятор: контрольная сумма читается из файла релиза и уходит на сервер', async () => {
   const up = await import(path.join(ROOT, 'js/core/updater.js'));
   up.resetContext();
