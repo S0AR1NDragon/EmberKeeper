@@ -36,6 +36,7 @@ internal static class Program
     private static volatile bool _serverReady;
     private static string _nodeProblem = "";
     private static Mutex? _single;
+    private static readonly string HostToken = Guid.NewGuid().ToString("N");
 
     private static string BaseUrl(int port) => $"http://127.0.0.1:{port}/";
 
@@ -50,6 +51,14 @@ internal static class Program
         AppDomain.CurrentDomain.UnhandledException += (_, e) => Unhandled("фон", e.ExceptionObject as Exception);
 
         _consoleMode = args.Any(a => string.Equals(a, "--console", StringComparison.OrdinalIgnoreCase));
+
+        // режим обновления: приложение уже закрыто (или закрывается) — ставим новую версию
+        if (args.Any(a => string.Equals(a, "--apply-update", StringComparison.OrdinalIgnoreCase)))
+        {
+            ApplyUpdate(args);
+            return;
+        }
+
         var baseDir = AppContext.BaseDirectory;
         Info($"запуск {Version()} · папка: {baseDir}");
         Info($"node: {NodeExe()}");
@@ -255,6 +264,9 @@ internal static class Program
         psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(_port.ToString());
         psi.ArgumentList.Add("--quiet");
+        psi.ArgumentList.Add("--host");
+        psi.ArgumentList.Add("--token");
+        psi.ArgumentList.Add(HostToken);   // команду обновления принимаем только от этого окна
         Info($"старт: {NodeExe()} {serverJs} --port {_port} (cwd={baseDir})");
 
         try { _server = Process.Start(psi); }
@@ -509,6 +521,147 @@ internal static class Program
     }
 
     /// <summary>Версия приложения без суффиксов сборки.</summary>
+
+    /* ---------------- обновление ---------------- */
+
+    /// <summary>
+    /// Режим --apply-update: скачивает установщик с GitHub, сверяет sha256
+    /// (если пришёл), тихо ставит поверх и перезапускает приложение.
+    /// Данные кампаний живут в браузере и не затрагиваются.
+    /// </summary>
+    private static void ApplyUpdate(string[] args)
+    {
+        string? Arg(string name)
+        {
+            var hit = args.FirstOrDefault(a => a.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase));
+            return hit is null ? null : hit[(name.Length + 1)..];
+        }
+
+        void Say(string text)
+        {
+            try { Console.WriteLine(text); } catch { }
+            Log("обновление: " + text);
+        }
+
+        string? url = Arg("--update-url");
+        string? sha = Arg("--update-sha256");
+        string? version = Arg("--update-version");
+        // журнал ошибки показываем и сохраняем: если обновление не встало, будет что прислать
+
+        using var progress = new Form
+        {
+            Text = "EmberKeeper — обновление",
+            Width = 520, Height = 220,
+            StartPosition = FormStartPosition.CenterScreen,
+            FormBorderStyle = FormBorderStyle.FixedDialog,
+            MaximizeBox = false, MinimizeBox = false,
+            BackColor = Color.FromArgb(25, 20, 16),
+            ForeColor = Color.FromArgb(243, 232, 214),
+            Icon = LoadIcon(),
+        };
+        var title = new Label
+        {
+            Text = string.IsNullOrWhiteSpace(version) ? "Обновление EmberKeeper" : $"Обновление до {version}",
+            Font = new Font("Segoe UI", 12F, FontStyle.Bold),
+            AutoSize = true, Left = 22, Top = 22,
+        };
+        var status = new Label
+        {
+            Text = "Ожидание…", AutoSize = false, Width = 470, Height = 44,
+            Left = 22, Top = 56, ForeColor = Color.FromArgb(203, 185, 162),
+        };
+        var bar = new ProgressBar { Left = 22, Top = 108, Width = 470, Height = 16, Style = ProgressBarStyle.Continuous };
+        progress.Controls.AddRange(new Control[] { title, status, bar });
+        // показываем окно до скачивания: иначе прогресс рисуется в невидимое окно
+        progress.Show();
+        Application.DoEvents();
+
+        try
+        {
+            if (string.IsNullOrWhiteSpace(url) ||
+                !url.StartsWith("https://github.com/S0AR1NDragon/EmberKeeper/releases/download/", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("ссылка на установщик не с официального релиза");
+
+            var temp = Path.Combine(Path.GetTempPath(), "emberkeeper-update");
+            Directory.CreateDirectory(temp);
+            var file = Path.Combine(temp, "EmberKeeper-Setup.exe");
+
+            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("EmberKeeper-Updater");
+
+            using (var resp = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult())
+            {
+                resp.EnsureSuccessStatusCode();
+                var total = resp.Content.Headers.ContentLength ?? -1;
+                using var src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult();
+                using var dst = File.Create(file);
+                var buffer = new byte[81920];
+                long done = 0;
+                int read;
+                while ((read = src.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    dst.Write(buffer, 0, read);
+                    done += read;
+                    if (total > 0)
+                    {
+                        var pct = (int)Math.Min(100, done * 100 / total);
+                        bar.Value = Math.Max(0, Math.Min(100, pct));
+                        status.Text = $"Скачано {done / 1048576} из {total / 1048576} МБ";
+                        Application.DoEvents();
+                    }
+                }
+            }
+
+            var size = new FileInfo(file).Length;
+            if (size < 20 * 1048576) throw new InvalidOperationException($"файл слишком мал ({size} байт) — вероятно, скачалась ошибка");
+            Say($"скачано {size / 1048576} МБ");
+
+            if (!string.IsNullOrWhiteSpace(sha))
+            {
+                status.Text = "Проверяю целостность…";
+                Application.DoEvents();
+                using var s2 = File.OpenRead(file);
+                var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(s2)).ToLowerInvariant();
+                if (!string.Equals(hash, sha!.Trim().ToLowerInvariant(), StringComparison.Ordinal))
+                    throw new InvalidOperationException("контрольная сумма не совпала — файл повреждён");
+                Say("sha256 совпал");
+            }
+
+            status.Text = "Устанавливаю…";
+            bar.Value = 100;
+            Application.DoEvents();
+            var psi = new ProcessStartInfo(file)
+            {
+                UseShellExecute = true,
+                Arguments = "/silent /launch",
+            };
+            Process.Start(psi);
+            Say("установщик запущен");
+            progress.Close();
+            return;
+        }
+        catch (Exception ex)
+        {
+            Say("ошибка: " + ex.Message);
+            var errorLog = new StringWriter();
+            errorLog.WriteLine("Обновление не удалось: " + ex.Message);
+            errorLog.WriteLine();
+            errorLog.WriteLine("Скачайте установщик вручную:");
+            errorLog.WriteLine(url ?? "https://github.com/S0AR1NDragon/EmberKeeper/releases");
+            progress.Close();
+            try
+            {
+                Process.Start(new ProcessStartInfo(
+                    "https://github.com/S0AR1NDragon/EmberKeeper/releases")
+                { UseShellExecute = true });
+            }
+            catch { }
+            MessageBox.Show(errorLog.ToString(), "EmberKeeper — обновление",
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+    }
+
     private static string Version()
     {
         try

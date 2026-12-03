@@ -52,7 +52,7 @@ export const applySettings = (s) => {
 
 // версия приложения: берём из package.json, чтобы не расходилась с релизом
 export const APP_VERSION = (() => {
-  try { return window.__emberVersion || '1.10.2'; } catch { return '1.10.2'; }
+  try { return window.__emberVersion || '1.11.0'; } catch { return '1.11.0'; }
 })();
 // какой движок рисует окно — важно при жалобах на отображение
 export function engineName() {
@@ -95,7 +95,7 @@ export function renderSettings(view, header) {
       el('div', {},
         el('div', { class: 'kicker', style: { marginBottom: '8px' } }, 'Разделы'),
         el('div', { class: 'stack-2', id: 'setNav' },
-          ...[['look', 'Вид и темы'], ['campaigns', 'Кампании'], ['data', 'Данные и резервные копии'], ['about', 'О программе']].map(([id, label], i) =>
+          ...[['look', 'Вид и темы'], ['updates', 'Обновления'], ['campaigns', 'Кампании'], ['data', 'Данные и резервные копии'], ['about', 'О программе']].map(([id, label], i) =>
             el('button', { class: 'btn' + (i === 0 ? ' primary' : ''), style: { justifyContent: 'flex-start' }, 'data-nav': id, onclick: (e) => scrollTo(id, e.currentTarget) }, label)),
         ),
       ),
@@ -232,6 +232,26 @@ export function renderSettings(view, header) {
               ),
               btn('Удалить кампанию', { icon: 'trash', size: 'sm', cls: 'danger', onClick: deleteCurrent }),
             ),
+          ),
+        ),
+
+        section('updates', 'Обновления'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'row', style: { gap: '12px', alignItems: 'center' } },
+            icon('refresh', 'i', { width: '22px', height: '22px' }),
+            el('div', { class: 'grow' },
+              el('div', { style: { fontWeight: 800 } }, `Установлено: ${APP_VERSION}`),
+              el('div', { class: 'tiny muted', id: 'updateState' }, 'Проверка обновлений — по кнопке или при запуске'),
+            ),
+          ),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'small muted' },
+            'Приложение проверит последний релиз на GitHub, скачает установщик и переустановит себя. ' +
+            'Кампании, герои и настройки хранятся отдельно и при обновлении не удаляются. ' +
+            'В браузере обновление доступно только ссылкой на установщик.'),
+          el('div', { class: 'row tight', style: { marginTop: '10px' } },
+            btn('Проверить обновление', { icon: 'refresh', size: 'sm', cls: 'primary', onClick: () => window.__openUpdater ? window.__openUpdater(null, { force: true }) : null }),
+            btn('Страница релизов', { icon: 'external', size: 'sm', onClick: () => window.open('https://github.com/S0AR1NDragon/EmberKeeper/releases', '_blank') }),
           ),
         ),
 

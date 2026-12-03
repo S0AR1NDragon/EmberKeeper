@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.10.2';
+const VERSION = 'emberkeeper-v1.11.0';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -29,6 +29,7 @@ const SHELL_FILES = [
   './js/core/store.js',
   './js/core/router.js',
   './js/core/fx.js',
+  './js/core/updater.js',
   './js/features/home.js',
   './js/features/map.js',
   './js/features/initiative.js',

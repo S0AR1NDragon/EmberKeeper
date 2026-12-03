@@ -10,6 +10,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const net = require('node:net');
 const http = require('node:http');
+const crypto = require('node:crypto');
 
 // Запросы строго на 127.0.0.1 и в обход системного прокси/VPN: иначе
 // «localhost» может уйти в прокси и повиснуть (та же беда, что в лаунчере).
@@ -30,6 +31,7 @@ function httpGetJson(url, timeoutMs = 4000) {
 
 const ROOT = path.join(__dirname, '..');           // каталог с server.mjs
 let serverProc = null;
+let hostToken = '';
 let win = null;
 let baseUrl = null;
 
@@ -54,7 +56,9 @@ function startServer(port) {
   return new Promise((resolve, reject) => {
     const serverJs = path.join(ROOT, 'server.mjs');
     if (!fs.existsSync(serverJs)) return reject(new Error('server.mjs не найден рядом с приложением'));
-    serverProc = spawn(process.env.EMBERKEEPER_NODE || 'node', [serverJs, '--port', String(port), '--quiet'], {
+    // секрет окна: команду «обнови себя» сервер принимает только от нас
+    hostToken = crypto.randomBytes(16).toString('hex');
+    serverProc = spawn(process.env.EMBERKEEPER_NODE || 'node', [serverJs, '--port', String(port), '--quiet', '--host', '--token', hostToken], {
       cwd: ROOT,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

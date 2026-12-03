@@ -424,5 +424,37 @@ await test('цвета в настройках задаются явно, а н�
   assert.ok(!/type: 'color', class: 'input', value: settings\.accent/.test(src), 'акцент остался узкой полоской');
 });
 
+await test('обновлятор: версии сравниваются правильно', async () => {
+  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  assert.ok(up.compareVersions('1.10.10', '1.10.9') > 0, '1.10.10 должна быть новее 1.10.9');
+  assert.ok(up.compareVersions('1.9', '1.10') < 0, '1.9 должна быть старше 1.10');
+  assert.equal(up.compareVersions('emberkeeper-v1.10.2', '1.10.2'), 0, 'тег релиза = версия приложения');
+  assert.equal(up.isNewer('1.10.2', '1.10.2'), false, 'та же версия не новая');
+  assert.equal(up.isNewer('1.11.0', '1.10.2'), true, '1.11.0 новее');
+  assert.equal(up.humanSize(139800000), '133.3 МБ');
+});
+
+await test('обновлятор: в браузере установка запрещена, в окне — через свой сервер', async () => {
+  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  // контекст без сервера: fetch упадёт → браузерный режим
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  const ctx = await up.appContext();
+  globalThis.fetch = realFetch;
+  assert.equal(ctx.host, false);
+  const r = await up.installUpdate({ downloadUrl: 'https://github.com/x/y.exe', latest: '1.11.0' });
+  assert.equal(r.ok, false, 'в браузере установка не начинается');
+  assert.match(r.error, /настольн|вручную/i);
+});
+
+await test('сервер: команда обновления закрыта секретом окна и белым списком ссылок', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  assert.match(src, /x-host-token/, 'нет проверки секрета окна');
+  assert.match(src, /!HOST_MODE \|\| !HOST_TOKEN/, 'режим хоста не проверяется');
+  assert.match(src, /официального релиза/, 'нет проверки, что релиз наш');
+  assert.match(src, /--apply-update/, 'обновлятор не запускается');
+  assert.match(src, /\/api\/context/, 'нет эндпоинта контекста');
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

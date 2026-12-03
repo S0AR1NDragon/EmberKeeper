@@ -12,6 +12,7 @@ import path from 'node:path';
 import os from 'node:os';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -27,6 +28,10 @@ const flag = (name) => ARGV.includes(name);
 const PORT = Number((flag('--port') && ARGV[ARGV.indexOf('--port') + 1]) || process.env.PORT || 8080);
 const QUIET = flag('--quiet');          // без баннера: вывод читает приложение
 const OPEN_PLAYER = flag('--open-player'); // ярлык «EmberKeeper Player» для телефонов
+// настольная оболочка передаёт --host и свой секрет: только она может
+// запускать установку обновления на этой машине
+const HOST_MODE = flag('--host');
+const HOST_TOKEN = (flag('--token') && ARGV[ARGV.indexOf('--token') + 1]) || '';
 const MAX_PLAYERS = LIMITS.players;
 const BODY_CAP = LIMITS.bodyBytes;
 
@@ -70,8 +75,25 @@ const server = http.createServer((req, res) => {
       });
       req.on('end', () => {
         if (over) return;
+        if (url.pathname === '/api/update') {
+          if (!HOST_MODE || !HOST_TOKEN || req.headers['x-host-token'] !== HOST_TOKEN) {
+            res.writeHead(403, { 'content-type': 'application/json; charset=utf-8' });
+            res.end(JSON.stringify({ ok: false, error: 'обновление доступно только в приложении' }));
+            return;
+          }
+          handleUpdate(body, res);
+          return;
+        }
         if (!ROOM.http(req.method, url, body, res)) notFound(res);
       });
+      return;
+    }
+    if (url.pathname === '/api/context') {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+      res.end(JSON.stringify({
+        app: 'emberkeeper', version: VERSION, host: HOST_MODE,
+        platform: process.platform, arch: process.arch, canUpdate: HOST_MODE && process.platform === 'win32',
+      }));
       return;
     }
     if (url.pathname === '/api/info') {
@@ -105,6 +127,37 @@ const server = http.createServer((req, res) => {
   }
   sendFile(res, target);
 });
+
+// ---------------- обновление приложения ----------------
+// Просто запускаем свой же EmberKeeper.exe с флагом --apply-update: он сам
+// скачает новый установщик, проверит его и переустановит поверх, сохранив данные.
+function handleUpdate(body, res) {
+  let plan = {};
+  try { plan = JSON.parse(body || '{}') || {}; } catch { plan = {}; }
+  const exe = process.execPath;                       // это встроенный node.exe
+  const launcher = path.join(path.dirname(exe), 'EmberKeeper.exe');
+  const reply = (code, obj) => {
+    res.writeHead(code, { 'content-type': 'application/json; charset=utf-8' });
+    res.end(JSON.stringify(obj));
+  };
+  if (process.platform !== 'win32') return reply(400, { ok: false, error: 'обновление поддерживается в Windows' });
+  if (!fs.existsSync(launcher)) return reply(400, { ok: false, error: 'рядом нет EmberKeeper.exe — обновитесь вручную' });
+  const link = String(plan.url || '');
+  if (!/^https:\/\/github\.com\/S0AR1NDragon\/EmberKeeper\/releases\/download\/[\w.\-]+\/[\w.\-]+\.exe$/i.test(link)) {
+    return reply(400, { ok: false, error: 'ссылка на установщик не с официального релиза' });
+  }
+  try {
+    const args = ['--apply-update', `--update-url=${plan.url}`, `--update-sha256=${plan.sha256 || ''}`, `--update-version=${plan.version || ''}`];
+    const child = spawn(launcher, args, { detached: true, stdio: 'ignore', cwd: path.dirname(launcher) });
+    child.unref();
+    console.log('обновление: передан запуск ' + launcher + ' ' + args.join(' '));
+    reply(200, { ok: true, started: true });
+    // сервер должен освободить порт, чтобы приложение перезапустилось чисто
+    setTimeout(() => process.exit(0), 1200);
+  } catch (e) {
+    reply(500, { ok: false, error: String(e?.message || e) });
+  }
+}
 
 function notFound(res) {
   res.writeHead(404, { 'content-type': 'application/json; charset=utf-8' });
