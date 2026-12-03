@@ -261,7 +261,7 @@ if (xp1 > xp0) {
   fire('pointerup', x2, y2);
   await wait(80);
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
-  check('карта: перетаскивание не падает', () => errors.length === 0);
+  check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
 }
 
 /* ---------- карта: инструменты не падают ---------- */
