@@ -77,10 +77,17 @@ jobs:
       - name: Лаунчер действительно поднимает сервер (--console)
         shell: pwsh
         run: |
+          # собираем полную папку приложения: exe + файлы + node.exe, как после установки
+          $dir = 'dist/launcher-probe'
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $exe = Get-ChildItem -Recurse -Filter EmberForge.exe packaging/launcher/bin | Select-Object -First 1
           if (-not $exe) { throw "не найден собранный EmberForge.exe" }
-          Copy-Item $exe.FullName dist/win-stage/EmberForge.exe -Force -ErrorAction SilentlyContinue
-          $p = Start-Process -FilePath $exe.FullName -ArgumentList '--console' -PassThru -NoNewWindow -RedirectStandardOutput 'dist/launcher-out.txt' -RedirectStandardError 'dist/launcher-err.txt'
+          Copy-Item $exe.FullName $dir -Force
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','package.json','css','js','assets','data')) {
+            Copy-Item $item $dir -Recurse -Force
+          }
+          Copy-Item (Get-Command node).Source "$dir/node.exe" -Force
+          $p = Start-Process -FilePath "$dir/EmberForge.exe" -ArgumentList '--console' -PassThru -NoNewWindow -RedirectStandardOutput 'dist/launcher-out.txt' -RedirectStandardError 'dist/launcher-err.txt'
           Start-Sleep -Seconds 6
           $ok = $false
           for ($i = 0; $i -lt 40; $i++) {
@@ -90,8 +97,9 @@ jobs:
             } catch { Start-Sleep -Milliseconds 500 }
           }
           Write-Host '--- вывод лаунчера:'
-          Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue | Select-Object -First 6
-          Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue | Select-Object -First 12
+          Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue | Select-Object -First 8
+          Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue | Select-Object -First 15
+          if (Test-Path "$env:TEMP/emberforge-launch.log") { Get-Content "$env:TEMP/emberforge-launch.log" | Select-Object -Last 8 }
           try { Stop-Process -Id $p.Id -Force } catch {}
           if (-not $ok) { throw "лаунчер не поднял сервер" }
           Write-Host 'OK: лаунчер запустил сервер и ответил на /api/info'
