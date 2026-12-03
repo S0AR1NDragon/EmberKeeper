@@ -3,6 +3,7 @@
 // ============================================================
 
 import { el, icon, clamp, uid } from './core/util.js';
+import { dimDiagnostics, reportDim } from './core/dim.js';
 import { settings as SettingsStore, db } from './core/db.js';
 import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge } from './core/ui.js';
 import {
@@ -554,6 +555,23 @@ async function bootApp() {
       });
     }).catch(() => {});
   }
+
+  // «тёмный экран»: если что-то занижает яркость — снимаем и объясняем причину
+  try {
+    const d = dimDiagnostics();
+    if (d.fixes.length) {
+      console.warn('EmberKeeper: интерфейс затемнён', d);
+      reportDim(d);
+    }
+    window.__dimReport = d;
+    setTimeout(() => {
+      const again = dimDiagnostics();
+      if (again.fixes.length && !document.querySelector('.dim-report')) {
+        console.warn('EmberKeeper: затемнение появилось позже', again);
+        reportDim(again);
+      }
+    }, 1500);
+  } catch (e) { console.warn('диагностика яркости', e); }
 
   window.__bootStage = 'открытие раздела';
   Router.start();

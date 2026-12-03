@@ -116,6 +116,10 @@
 
 * { box-sizing: border-box; }
 html { height: 100%; }
+/* Страховка от «тёмного экрана»: ни один слой не должен приглушать весь
+   документ. Настоящее затемнение в приложении делается только через фон,
+   а не через прозрачность корня. !important — намеренно. */
+html { opacity: 1 !important; filter: none !important; }
 
 /* Своя картинка-подложка из настроек: затемняем её, чтобы текст оставался читаемым.
    ВАЖНО: селектор — только body::before. Раньше здесь стояло «html, body::before»,
@@ -715,3 +719,21 @@ html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !im
   animation: spin .7s linear infinite; margin-left: 6px;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* сообщение самодиагностики «тёмного экрана»: видно, что было не так */
+.dim-report {
+  font-family: var(--font-body);
+  animation: fade-in .2s ease;
+}
+.dim-report .btn { background: var(--panel-3); border-color: var(--line); color: var(--ink); }
+.dim-report .btn:hover { background: var(--panel-2); }
+
+/* Системный режим высокой контрастности и вынужденные цвета Windows
+   (WebView2 может включить их автоматически) ломают тёмную тему:
+   оставляем наши цвета — читаемость уже обеспечена контрастом токенов. */
+@media (forced-colors: active) {
+  html, body { background: var(--bg) !important; color: var(--ink) !important; forced-color-adjust: none; }
+  .rail, .header, .panel, .card, .modal, .drawer, .btn, .nav-item, .input, .select {
+    forced-color-adjust: none;
+  }
+}

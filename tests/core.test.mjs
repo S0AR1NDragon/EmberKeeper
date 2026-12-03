@@ -428,7 +428,9 @@ await test('«тёмный экран»: у html нет прозрачности
       const body = m[2];
       const targetsHtml = sels.includes('html') || sels.includes('body');
       if (!targetsHtml) continue;
-      assert.ok(!/(^|;)\s*opacity\s*:/i.test(body), `${f}: прозрачность на ${sels.includes('html') ? 'html' : 'body'} — ${m[1].trim().slice(0, 60)}`);
+      const op = body.match(/(?:^|;)\s*opacity\s*:\s*([\d.]+)/i);
+      assert.ok(!op || Number(op[1]) >= 1,
+        `${f}: прозрачность ${op?.[1]} на ${sels.includes('html') ? 'html' : 'body'} — ${m[1].trim().slice(0, 60)}`);
     }
   }
   const app = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
@@ -495,6 +497,45 @@ await test('обновлятор: берёт прямой адрес устан�
   assert.match(info.downloadUrl, /releases\/download\/emberkeeper-v1\.12\.0\/.*Setup-x64\.exe$/, 'ссылка должна вести на файл, а не в API');
   assert.equal(/Electron/.test(info.assetName || info.downloadUrl), false, 'Electron-сборка не должна выбираться');
   assert.equal(up.humanSize(info.sizeBytes), '133.5 МБ');
+});
+
+await test('самодиагностика яркости: находит и снимает «пелену» и прозрачность', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div class="rail"></div></body></html>`, { url: 'http://x/' });
+  const prevWindow = globalThis.window, prevDoc = globalThis.document;
+  const prevGCS = globalThis.getComputedStyle, prevW = globalThis.innerWidth, prevH = globalThis.innerHeight;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.innerWidth = 1280; globalThis.innerHeight = 800;
+
+  const doc = dom.window.document;
+  doc.documentElement.style.opacity = '0.18';
+  const veil = doc.createElement('div');
+  veil.style.cssText = 'position:fixed;inset:0;background:rgba(6,4,3,0.72);pointer-events:none;z-index:9998';
+  doc.body.append(veil);
+
+  const realGcs = dom.window.getComputedStyle.bind(dom.window);
+  globalThis.getComputedStyle = (n) => {
+    const cs = realGcs(n);
+    if (n === doc.documentElement) return { ...cs, opacity: '0.18', filter: 'none', getPropertyValue: () => '' };
+    if (n === veil) return { ...cs, position: 'fixed', pointerEvents: 'none', zIndex: '9998', backgroundColor: 'rgba(6, 4, 3, 0.72)' };
+    return cs;
+  };
+  dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 1280, height: 800, top: 0, left: 0 });
+
+  const dim = await import(path.join(ROOT, 'js/core/dim.js') + '?t=' + Date.now());
+  const d = dim.dimDiagnostics();
+  assert.ok(d.fixes.some(f => /html\.opacity/.test(f)), 'прозрачность html не найдена');
+  assert.ok(d.fixes.some(f => /слой поверх/.test(f)), 'полноэкранный слой не найден');
+
+  dim.reportDim(d);
+  assert.equal(doc.documentElement.style.opacity, '1', 'прозрачность html не снята');
+  assert.equal(veil.style.display, 'none', 'пелена не убрана');
+  assert.ok(doc.querySelector('.dim-report'), 'пользователю не показали причину');
+
+  globalThis.window = prevWindow; globalThis.document = prevDoc;
+  globalThis.getComputedStyle = prevGCS;
+  globalThis.innerWidth = prevW; globalThis.innerHeight = prevH;
 });
 
 await test('обновление не «залипает»: старый CSS не остаётся после переустановки', () => {

@@ -98,6 +98,12 @@ internal static class Program
 
         ShimCreateDir(dir);
 
+        // Без этого распаковка поверх запущенного приложения молча не могла
+        // перезаписать занятые файлы: установка «проходила», а интерфейс
+        // оставался старым. Гасим только процессы из этой папки.
+        KillRunning(dir);
+        Thread.Sleep(400);
+
         var payload = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip")
             ?? throw new InvalidOperationException("в установщике нет payload.zip — сборка неполная");
 
@@ -107,6 +113,22 @@ internal static class Program
         var exe = Path.Combine(dir, "EmberKeeper.exe");
         if (!File.Exists(exe))
             throw new InvalidOperationException("после распаковки нет EmberKeeper.exe");
+
+        // файлы могли остаться от прошлой версии, если приложение не закрылось:
+        // сверяем версию распакованного приложения с версией этого установщика
+        var installedPkg = Path.Combine(dir, "package.json");
+        if (File.Exists(installedPkg))
+        {
+            try
+            {
+                using var pkg = JsonDocument.Parse(File.ReadAllText(installedPkg));
+                var got = pkg.RootElement.TryGetProperty("version", out var vv) ? vv.GetString() : null;
+                if (!string.IsNullOrEmpty(got) && got != Version)
+                    throw new InvalidOperationException(
+                        $"в папке остались файлы {got}, ожидалась {Version}: закройте EmberKeeper и запустите установщик снова");
+            }
+            catch (JsonException) { /* нет версии в файле — не блокируем установку */ }
+        }
 
         var startMenu = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.StartMenu), "Programs");
         var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
@@ -274,7 +296,7 @@ internal static class Program
         catch (Exception ex) { Log("папка: " + ex.Message); }
     }
 
-    private static void KillRunning()
+    private static void KillRunning(string? onlyFromDir = null)
     {
         foreach (var name in new[] { "EmberKeeper", "node" })
         {
@@ -284,8 +306,13 @@ internal static class Program
                 {
                     try
                     {
-                        if (p.MainModule?.FileName?.Contains("EmberKeeper", StringComparison.OrdinalIgnoreCase) == true)
-                            p.Kill(true);
+                        var path = p.MainModule?.FileName;
+                        var ours = path?.Contains("EmberKeeper", StringComparison.OrdinalIgnoreCase) == true;
+                        // при обновлении трогаем только процессы из папки установки:
+                        // чужой node (другие программы) останавливать нельзя
+                        if (ours && onlyFromDir is not null && path is not null &&
+                            !path.StartsWith(onlyFromDir, StringComparison.OrdinalIgnoreCase)) ours = false;
+                        if (ours) p.Kill(true);
                     }
                     catch { /* нет прав на модуль — пропускаем */ }
                 }

@@ -53,6 +53,14 @@ internal static class Program
 
         _consoleMode = args.Any(a => string.Equals(a, "--console", StringComparison.OrdinalIgnoreCase));
 
+        // аварийный запуск «как в первый раз»: стираем кэш движка окна.
+        // Нужен, если после обновления остался старый CSS (тёмный экран).
+        if (args.Any(a => string.Equals(a, "--reset-cache", StringComparison.OrdinalIgnoreCase)))
+        {
+            ResetWebCache();
+            Info("кэш окна стёрт по ключу --reset-cache");
+        }
+
         // режим обновления: приложение уже закрыто (или закрывается) — ставим новую версию
         if (args.Any(a => string.Equals(a, "--apply-update", StringComparison.OrdinalIgnoreCase)))
         {
@@ -163,6 +171,28 @@ internal static class Program
             {
                 ShowFatal("Не удалось открыть приложение: " + ex2.Message +
                           "\n\nОткройте вручную: " + url);
+            }
+        }
+    }
+
+    /// <summary>Удаляет кэш WebView2 этого приложения (не трогает пароли и куки профиля).</summary>
+    private static void ResetWebCache()
+    {
+        // Папки кэша внутри профиля WebView2. Профиль (localStorage с кампаниями
+        // и настройками) не трогаем — удаляются только кэши страниц.
+        var roots = new[]
+        {
+            Path.Combine(AppContext.BaseDirectory, "EBWebView"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "EmberKeeper", "EBWebView"),
+        };
+        foreach (var root in roots)
+        {
+            if (!Directory.Exists(root)) continue;
+            foreach (var child in new[] { "Default\\Cache", "Default\\Code Cache", "Default\\GPUCache", "Default\\Service Worker", "ShaderCache", "GrShaderCache" })
+            {
+                var path = Path.Combine(root, child);
+                try { if (Directory.Exists(path)) Directory.Delete(path, recursive: true); }
+                catch (Exception ex) { Info($"кэш {child} не стёрт: {ex.Message}"); }
             }
         }
     }
