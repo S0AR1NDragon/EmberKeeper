@@ -175,6 +175,33 @@ setInterval(() => {
   }
 }, 25000).unref?.();
 
+server.on('error', (err) => {
+  // порт занят — это самая частая причина «сервер не запустился»
+  if (err && err.code === 'EADDRINUSE') {
+    if (QUIET) console.log(JSON.stringify({ ready: false, error: 'port-busy', port: PORT }));
+    console.error(`порт ${PORT} уже занят другим процессом. Закройте старый EmberForge или укажите другой порт: node server.mjs --port 8090`);
+    process.exit(2);
+  }
+  if (err && err.code === 'EACCES') {
+    if (QUIET) console.log(JSON.stringify({ ready: false, error: 'port-denied', port: PORT }));
+    console.error(`нет прав на порт ${PORT} — выберите порт выше 1024`);
+    process.exit(4);
+  }
+  console.error('ошибка сервера: ' + (err?.stack || err));
+  process.exit(3);
+});
+
+// ни одна ошибка не должна выглядеть как «упал с кодом 1» без объяснений
+process.on('uncaughtException', (err) => {
+  console.error('необработанная ошибка:\n' + (err?.stack || err));
+  if (QUIET) console.log(JSON.stringify({ ready: false, error: 'crash', message: String(err?.message || err) }));
+  process.exit(3);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('необработанный отказ промиса:\n' + (err?.stack || err));
+  process.exit(3);
+});
+
 server.listen(PORT, '0.0.0.0', () => {
   const ips = lanIPs();
   if (QUIET) {

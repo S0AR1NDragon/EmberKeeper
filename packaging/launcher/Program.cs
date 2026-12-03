@@ -29,7 +29,32 @@ internal static class Program
     private static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        _consoleMode = args.Any(a => string.Equals(a, "--console", StringComparison.OrdinalIgnoreCase));
+        if (_consoleMode)
+        {
+            // диагностический режим: всё в консоль, без окон
+            if (!HasNode())
+            {
+                ShowFatal("Node не найден: " + _nodeProblem);
+                try { Console.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
+                return;
+            }
+            if (!StartServer(AppContext.BaseDirectory, out var u))
+            {
+                ShowFatal(ServerFailureReport());
+                try { Console.WriteLine("\nНажмите Enter, чтобы закрыть…"); Console.ReadLine(); } catch { }
+                return;
+            }
+            Console.WriteLine("Сервер работает: " + u);
+            Console.WriteLine("Ctrl+C — остановить.");
+            WaitForExit();
+            StopServer();
+            return;
+        }
+
         var baseDir = AppContext.BaseDirectory;
+        WriteDebug($"запуск, папка: {baseDir}");
+        WriteDebug($"node: {NodeExe()}");
 
         if (!HasNode())
         {
@@ -44,8 +69,35 @@ internal static class Program
             return;
         }
 
-        if (!StartServer(baseDir, out var url))
+        // На компьютере уже может работать EmberForge (или его сервер остался
+        // висеть). Второй экземпляр не нужен: подключаемся к живому.
+        foreach (var port in new[] { 8080, 8081, 8082, 8083, 8084 })
         {
+            var probe = $"http://localhost:{port}/";
+            if (IsEmberForge(probe, out var livePlayers))
+            {
+                WriteDebug($"найден работающий сервер на порту {port} — подключаемся к нему");
+                try { RunWindow(probe, string.IsNullOrEmpty(livePlayers) ? null : livePlayers); }
+                catch { /* окно не открылось — идём обычным путём */ }
+                StopServer();   // свой сервер не поднимали, гасить нечего
+                return;
+            }
+        }
+
+        var started = false;
+        var url = "http://localhost:8080/";
+        for (var attempt = 0; attempt < 3 && !started; attempt++)
+        {
+            started = StartServer(baseDir, out var tryUrl);
+            if (started) { url = tryUrl; break; }
+            // порт занят — следующий свободный найдёт сам FreePort, но иногда
+            // его занимают между проверкой и стартом: пробуем ещё раз
+            if (attempt < 2) { WriteDebug($"попытка {attempt + 1} не удалась: {_serverError}"); Thread.Sleep(400); }
+        }
+        if (!started)
+        {
+            // не оставляем висеть полузапущенный node.exe
+            try { if (_server is { HasExited: false }) _server.Kill(entireProcessTree: true); } catch { }
             ShowFatal(ServerFailureReport());
             return;
         }
@@ -173,6 +225,7 @@ internal static class Program
         psi.ArgumentList.Add("--port");
         psi.ArgumentList.Add(_port.ToString());
         psi.ArgumentList.Add("--quiet");
+        WriteDebug($"старт: {NodeExe()} {serverJs} --port {_port} (cwd={baseDir})");
 
         try { _server = Process.Start(psi); }
         catch (Exception ex)
@@ -188,10 +241,11 @@ internal static class Program
         try
         {
             log = new StreamWriter(logPath, append: false) { AutoFlush = true };
+            var writer = log;   // захватываем локально: при сбое _logWriter не станет null в обработчике
             _server.OutputDataReceived += (_, e) =>
             {
                 if (e.Data is null) return;
-                log.WriteLine(e.Data);
+                try { writer.WriteLine(e.Data); } catch { }
                 if (ServerOutput.Count < 40) ServerOutput.Add(e.Data);
                 // первая строка в --quiet режиме: {"ready":true,"players":[...]}
                 if (PlayersUrl is null && e.Data.StartsWith('{') && e.Data.Contains("\"players\""))
@@ -209,7 +263,7 @@ internal static class Program
             _server.ErrorDataReceived += (_, e) =>
             {
                 if (e.Data is null) return;
-                log.WriteLine("ERR " + e.Data);
+                try { writer.WriteLine("ERR " + e.Data); } catch { }
                 if (ServerOutput.Count < 40) ServerOutput.Add("ERR " + e.Data);
             };
             _server.BeginOutputReadLine();
@@ -218,8 +272,8 @@ internal static class Program
         catch { }
         _logWriter = log;
 
-        // ждём, пока сервер ответит (до 12 с)
-        for (var i = 0; i < 120; i++)
+        // ждём, пока сервер ответит (до 20 с: холодный старт и антивирус бывают медленными)
+        for (var i = 0; i < 200; i++)
         {
             if (_server.HasExited)
             {
@@ -253,7 +307,7 @@ internal static class Program
             catch { }
             Thread.Sleep(100);
         }
-        _serverError = "Сервер не ответил за 12 секунд.";
+        _serverError = "Сервер не ответил за 20 секунд.";
         return false;
     }
 
@@ -263,7 +317,11 @@ internal static class Program
         var logPath = Path.Combine(Path.GetTempPath(), "emberforge-server.log");
         var tail = string.Join(Environment.NewLine, ServerOutput.TakeLast(12));
         if (tail.Length > 1200) tail = tail[^1200..];
+        var hint = "";
+        var blob = string.Join("\n", ServerOutput);
+        if (blob.Contains("port-busy") || blob.Contains("уже занят")) hint = "Порт занят: закройте старый EmberForge (или его node.exe) и попробуйте снова.\n\n";
         return "Не удалось запустить локальный сервер EmberForge.\n\n" +
+               hint +
                (string.IsNullOrWhiteSpace(_serverError) ? "" : _serverError + "\n\n") +
                (tail.Length > 0 ? "Вывод сервера:\n" + tail + "\n\n" : "") +
                "Лог: " + logPath + "\n\n" +
@@ -293,20 +351,56 @@ internal static class Program
         catch { StopServer(); }
     }
 
+    /// <summary>Живой ли это сервер EmberForge: /api/info отвечает и называет себя emberforge.</summary>
+    private static bool IsEmberForge(string baseUrl, out string playersUrl)
+    {
+        playersUrl = "";
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromMilliseconds(700) };
+            var body = http.GetStringAsync(baseUrl + "api/info").GetAwaiter().GetResult();
+            using var doc = System.Text.Json.JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("app", out var app) || app.GetString() != "emberforge") return false;
+            try
+            {
+                var port = new Uri(baseUrl).Port;
+                if (root.TryGetProperty("ips", out var ips) && ips.GetArrayLength() > 0)
+                {
+                    var addr = ips[0].GetProperty("address").GetString();
+                    if (!string.IsNullOrEmpty(addr)) playersUrl = $"http://{addr}:{port}/app";
+                }
+            }
+            catch { }
+            return true;
+        }
+        catch { return false; }
+    }
+
     private static int FreePort(int preferred)
     {
         for (var p = preferred; p < preferred + 40; p++)
         {
-            try
-            {
-                var listener = new TcpListener(IPAddress.Loopback, p);
-                listener.Start();
-                listener.Stop();
-                return p;
-            }
-            catch { }
+            if (IsPortFree(p)) return p;
         }
         return preferred;
+    }
+
+    /// <summary>
+    /// Свободен ли порт по-настоящему. Проверять только 127.0.0.1 нельзя:
+    /// на Windows bind на Loopback проходит, даже если порт занят процессом
+    /// на 0.0.0.0 — а сервер слушает именно 0.0.0.0.
+    /// </summary>
+    private static bool IsPortFree(int port)
+    {
+        try
+        {
+            var listener = new TcpListener(IPAddress.Any, port);
+            listener.Start();
+            listener.Stop();
+            return true;
+        }
+        catch { return false; }
     }
 
     /// <summary>node.exe рядом с приложением (кладёт установщик), иначе из PATH.</summary>
@@ -361,9 +455,27 @@ internal static class Program
     private static bool Has(string[] args, string flag) =>
         args.Any(a => string.Equals(a, flag, StringComparison.OrdinalIgnoreCase));
 
+    private static bool _consoleMode;
+
     private static void ShowFatal(string text)
     {
+        if (_consoleMode)
+        {
+            Console.Error.WriteLine(text);
+            return;
+        }
         MessageBox.Show(text, "EmberForge", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    }
+
+    /// <summary>Подробный журнал запуска: %TEMP%\emberforge-launch.log (удобно для поддержки).</summary>
+    private static void WriteDebug(string message)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(Path.GetTempPath(), "emberforge-launch.log"),
+                $"{DateTime.Now:u}  {message}{Environment.NewLine}");
+        }
+        catch { }
     }
 
     private static void Log(string message)

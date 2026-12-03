@@ -358,6 +358,23 @@ await test('13-й игрок получает отказ (проверка на 
   sockets.forEach((s) => assert.ok(s.frames.length, 'каждому подключённому ушло приветствие'));
 });
 
+await test('занятый порт объясняется, а не молча падает с кодом 1', async () => {
+  const { spawn } = await import('node:child_process');
+  const path = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+  // порт уже занят нашим сервером
+  const second = spawn(process.execPath, ['server.mjs', '--port', String(PORT), '--quiet'], {
+    cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let out = '';
+  second.stdout.on('data', (d) => { out += d.toString(); });
+  second.stderr.on('data', (d) => { out += d.toString(); });
+  const code = await new Promise((res) => second.on('exit', res));
+  assert.equal(code, 2, 'ожидался код 2 «порт занят», получен ' + code + ': ' + out.slice(0, 200));
+  assert.match(out, /port-busy|уже занят/, 'нет объяснения про занятый порт');
+});
+
 /* ---------- итог ---------- */
 
 dm.close();
