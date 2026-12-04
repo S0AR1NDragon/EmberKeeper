@@ -131,6 +131,17 @@ await test('на пустом телефоне виден экран входа,
   assert(w.document.querySelectorAll('.pa-tab').length === 5, 'должно быть пять вкладок');
 });
 
+await test('экран игрока показывает информацию о лицензии', async () => {
+  w.document.getElementById('pa-license-join').click();
+  await wait(100);
+  const modal = w.document.querySelector('.pa-modal');
+  assert(modal && /Лицензия/.test(modal.textContent), 'окно лицензии не открылось');
+  assert(/Активна/.test(modal.textContent), 'активная лицензия не показана');
+  assert(modal.textContent.includes(device), 'код устройства не показан');
+  assert(/Удалить лицензию/.test(modal.textContent), 'нет удаления лицензии');
+  modal.querySelector('.pa-modal-head button').click();
+});
+
 await test('телефон подключается по адресу и коду', async () => {
   await w.__pa.joinInfo(`127.0.0.1:${PORT}`, INVITE);
   await wait(700);

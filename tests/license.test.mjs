@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { deviceCode, verifyLicense, currentDevice, requireLicense } from '../js/core/license.js';
+import { deviceCode, verifyLicense, currentDevice, requireLicense, licenseInfo, createLicensePanel } from '../js/core/license.js';
 
 const cli = path.resolve('scripts/license-admin.mjs');
 
@@ -90,6 +90,34 @@ test('экран активации отвергает плохой ключ, с
     assert.equal(document.querySelector('.license-overlay'), null);
     await requireLicense({ enabled: true, publicKey: pub });
     assert.equal(document.querySelector('.license-overlay'), null);
+
+    const info = await licenseInfo({ enabled: true, publicKey: pub });
+    assert.equal(info.ok, true);
+    assert.equal(info.device, device);
+    localStorage.setItem('campaign-test', 'campaign remains');
+    let confirm = false, saved = false;
+    const panel = createLicensePanel({ enabled: true, publicKey: pub, confirmRemove: async () => confirm, beforeRemove: async () => { saved = true; } });
+    document.body.append(panel);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.match(panel.textContent, /Активна/);
+    assert.match(panel.textContent, /Бессрочно/);
+    assert.match(panel.textContent, /Установка браузера/);
+    assert.ok(panel.textContent.includes(device));
+    await panel.querySelector('button').onclick();
+    assert.equal(localStorage.getItem('emberkeeper.license.token'), token);
+    confirm = true;
+    const removed = panel.querySelector('button').onclick();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    assert.equal(saved, true);
+    assert.equal(localStorage.getItem('emberkeeper.license.token'), null);
+    assert.equal(localStorage.getItem('emberkeeper.license.installation'), installation);
+    assert.equal(localStorage.getItem('campaign-test'), 'campaign remains');
+    assert.ok(document.querySelector('.license-overlay'));
+    document.querySelector('.license-overlay textarea').value = token;
+    document.querySelector('.license-overlay .license-submit').click();
+    await removed;
+    assert.equal(localStorage.getItem('emberkeeper.license.token'), token);
+    assert.match(panel.textContent, /Активна/);
   } finally {
     dom.window.close();
     for (const name of names) {

@@ -14,7 +14,7 @@ import { el, clamp } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
 import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses, splitClassAttributes, classOptions } from './features/library.js';
 import { cleanArticleText } from './core/library-clean.js';
-import { requireLicense } from './core/license.js';
+import { requireLicense, createLicensePanel } from './core/license.js';
 import { rollFormula, describeRoll } from './features/dice.js';
 
 /* ================= состояние ================= */
@@ -1211,6 +1211,9 @@ async function boot() {
 
   wireJoin();
   wireTabs();
+  for (const id of ['pa-license', 'pa-license-join']) {
+    document.getElementById(id).addEventListener('click', () => openModal('Лицензия', [createLicensePanel({ beforeRemove: persist })]));
+  }
 
   if (S.code && S.host) {
     enterApp();

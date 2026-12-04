@@ -750,3 +750,10 @@ html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !im
 .license-card button:disabled { opacity: .5; cursor: not-allowed; }
 .license-card .license-submit { margin-top: 6px; background: #9b502e; color: #fff; }
 .license-card .license-error { color: #ffb8a5; min-height: 1.3em; }
+
+.license-info-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid var(--line-soft, #3b3028); font-size: 13px; }
+.license-info-row span { color: var(--muted, #aa9988); }
+.license-info-row strong { text-align: right; overflow-wrap: anywhere; }
+.license-info-note { color: var(--muted, #aa9988); font-size: 12px; line-height: 1.5; }
+.license-info-actions { margin-top: 12px; }
+@media (max-width: 450px) { .license-info-row { flex-direction: column; gap: 3px; } .license-info-row strong { text-align: left; } }

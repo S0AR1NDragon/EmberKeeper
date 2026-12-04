@@ -454,3 +454,6 @@ html, body.pa-body {
 @media (prefers-reduced-motion: reduce) {
   .pa-roll-result.pop, .pa-modal, .pa-toast, .pa-tab.pulse .ic { animation: none !important; }
 }
+
+.pa-license-button { border: 1px solid var(--line, #594735); border-radius: 8px; background: transparent; color: var(--muted, #c8b29b); padding: 6px 8px; font-size: 11px; }
+#pa-license-join { margin-top: 10px; }

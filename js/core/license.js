@@ -105,3 +105,64 @@ function activationScreen(device, problem, publicKey = LICENSE_PUBLIC_KEY) {
     card.append(title, intro, label, copyButton, keyLabel, message, submit); overlay.append(card); document.body.append(overlay);
   });
 }
+
+/** Только проверенные сведения, без отображения самого ключа. */
+export async function licenseInfo({ enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY } = {}) {
+  if (!enabled) return { enabled: false };
+  try {
+    const device = await currentDevice();
+    const token = localStorage.getItem(LICENSE_KEY) || '';
+    const result = verifyLicense(token, device, publicKey);
+    return { enabled: true, device, hasToken: !!token, ...result };
+  } catch (e) { return { enabled: true, ok: false, error: e.message }; }
+}
+
+/** Удаляет только сохранённую активацию. Код установки и кампании остаются. */
+export function removeLicense() {
+  localStorage.removeItem(LICENSE_KEY);
+  if (localStorage.getItem(LICENSE_KEY) !== null) throw new Error('Не удалось удалить лицензию из хранилища.');
+}
+
+export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY } = {}) {
+  const root = document.createElement('div');
+  root.className = 'license-info';
+  const content = document.createElement('div');
+  content.setAttribute('aria-live', 'polite');
+  const actions = document.createElement('div'); actions.className = 'license-info-actions';
+  const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn danger'; remove.textContent = 'Удалить лицензию'; remove.disabled = true;
+  actions.append(remove); root.append(content, actions);
+  const line = (label, value) => {
+    const row = document.createElement('div'); row.className = 'license-info-row';
+    const heading = document.createElement('span'); heading.textContent = label;
+    const text = document.createElement('strong'); text.textContent = value;
+    row.append(heading, text); return row;
+  };
+  async function update() {
+    content.textContent = 'Проверяем лицензию…'; remove.disabled = true;
+    const info = await licenseInfo({ enabled, publicKey });
+    if (!info.enabled) { content.textContent = 'Проверка лицензии отключена в этой сборке.'; return; }
+    if (info.error) { content.textContent = 'Не удалось проверить лицензию: ' + info.error; return; }
+    const type = { W: 'Компьютер Windows', A: 'Устройство Android', B: 'Установка браузера' }[info.device[4]] || 'Устройство';
+    const expires = info.ok && info.expires ? new Date(info.expires * 1000 - 1000).toISOString().slice(0, 10).split('-').reverse().join('.') + ' включительно (UTC)' : info.ok ? 'Бессрочно' : '—';
+    content.replaceChildren(line('Статус', info.ok ? 'Активна' : (info.hasToken ? 'Недействительна' : 'Не активирована')), line('Привязка', type), line('Код устройства', info.device), line('Срок', expires));
+    const note = document.createElement('p'); note.className = 'license-info-note';
+    note.textContent = 'Удаляется только ключ на этом устройстве. Кампании и код устройства сохранятся. Для входа потребуется повторная активация.';
+    content.append(note); remove.disabled = !info.hasToken;
+  }
+  remove.onclick = async () => {
+    if (remove.disabled) return;
+    const message = 'Удалить сохранённую лицензию? Данные кампаний сохранятся, но для продолжения потребуется повторная активация.';
+    try {
+      const confirmed = confirmRemove ? await confirmRemove(message) : globalThis.confirm(message);
+      if (!confirmed) return;
+      remove.disabled = true;
+      if (beforeRemove) await beforeRemove();
+      removeLicense();
+      // Экран появляется сразу, без перезагрузки и риска потерять несохранённые данные.
+      await requireLicense({ enabled, publicKey });
+      await update();
+    } catch (e) { await update(); const error = document.createElement('p'); error.className = 'license-error'; error.textContent = 'Не удалось удалить лицензию: ' + e.message; content.append(error); }
+  };
+  update();
+  return root;
+}

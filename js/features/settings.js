@@ -5,8 +5,9 @@
 
 import { el, icon, download, chooseFile, todayISO } from '../core/util.js';
 import { btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog, promptDialog, field, input, select, badge, segmented, emptyState } from '../core/ui.js';
-import { App, bus, deleteCampaign, createCampaign, renameCampaign, loadRegistry } from '../core/store.js';
+import { App, bus, deleteCampaign, createCampaign, renameCampaign, loadRegistry, flushAll } from '../core/store.js';
 import { db, settings as SettingsStore } from '../core/db.js';
+import { createLicensePanel } from '../core/license.js';
 
 // настройки — это SettingsStore из db.js
 const getSettings = () => SettingsStore.load();
@@ -52,7 +53,7 @@ export const applySettings = (s) => {
 
 // версия приложения: берём из package.json, чтобы не расходилась с релизом
 export const APP_VERSION = (() => {
-  try { return window.__emberVersion || '1.11.12'; } catch { return '1.11.12'; }
+  try { return window.__emberVersion || '1.11.13'; } catch { return '1.11.13'; }
 })();
 // какой движок рисует окно — важно при жалобах на отображение
 export function engineName() {
@@ -95,7 +96,7 @@ export function renderSettings(view, header) {
       el('div', {},
         el('div', { class: 'kicker', style: { marginBottom: '8px' } }, 'Разделы'),
         el('div', { class: 'stack-2', id: 'setNav' },
-          ...[['look', 'Вид и темы'], ['updates', 'Обновления'], ['campaigns', 'Кампании'], ['data', 'Данные и резервные копии'], ['about', 'О программе']].map(([id, label], i) =>
+          ...[['look', 'Вид и темы'], ['updates', 'Обновления'], ['campaigns', 'Кампании'], ['data', 'Данные и резервные копии'], ['license', 'Лицензия'], ['about', 'О программе']].map(([id, label], i) =>
             el('button', { class: 'btn' + (i === 0 ? ' primary' : ''), style: { justifyContent: 'flex-start' }, 'data-nav': id, onclick: (e) => scrollTo(id, e.currentTarget) }, label)),
         ),
       ),
@@ -253,6 +254,11 @@ export function renderSettings(view, header) {
             btn('Проверить обновление', { icon: 'refresh', size: 'sm', cls: 'primary', onClick: () => window.__openUpdater ? window.__openUpdater(null, { force: true }) : null }),
             btn('Страница релизов', { icon: 'external', size: 'sm', onClick: () => window.open('https://github.com/S0AR1NDragon/EmberKeeper/releases', '_blank') }),
           ),
+        ),
+
+        section('license', 'Лицензия'),
+        el('div', { class: 'panel', style: { padding: '16px' } },
+          createLicensePanel({ beforeRemove: flushAll, confirmRemove: (text) => confirmDialog({ title: 'Удалить лицензию?', text, danger: true, ok: 'Удалить' }) }),
         ),
 
         section('about', 'О программе'),
