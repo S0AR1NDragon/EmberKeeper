@@ -2,10 +2,11 @@
 // EmberKeeper · библиотека dnd.su: поиск, фильтры, статьи, статблоки
 // ============================================================
 
-import { el, icon, clamp, debounce } from '../core/util.js';
+import { el, icon, debounce } from '../core/util.js';
 import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { quickRoll, parseFormula } from './dice.js';
+import { cleanArticleText } from '../core/library-clean.js';
 
 export const CATS = [
   { id: 'spells', label: 'Заклинания', icon: 'sparkles' },
@@ -34,7 +35,7 @@ const library = {
   async load() {
     if (this.data) return this.data;
     if (this.loading) return this.loading;
-    this.loading = fetch('data/library.json', { cache: 'force-cache' })
+    this.loading = fetch('data/library.json', { cache: 'no-cache' })
       .then(r => { if (!r.ok) throw new Error('Не удалось загрузить библиотеку'); return r.json(); })
       .then(d => {
         this.data = d;
@@ -93,6 +94,7 @@ export function renderLibrary(view, header, opts = {}) {
     filters: {},
     selected: null,
     tab: 'main',
+    subclass: '',
   };
 
   const catNav = el('aside', { class: 'lib-cats' });
@@ -294,7 +296,7 @@ export function renderLibrary(view, header, opts = {}) {
     if (state.cat === 'items') { if (e.typ) meta.push(e.typ); if (e.rar) meta.push(e.rar); }
     if (e.at) meta.push(`источник: ${e.at}`);
     const tabs = [{ id: 'main', label: 'Описание' }];
-    if (e.subs?.length) tabs.push({ id: 'subs', label: `Подклассы (${e.subs.length})` });
+    if (state.cat !== 'classes' && e.subs?.length) tabs.push({ id: 'subs', label: `Разделы (${e.subs.length})` });
     if (state.cat === 'classes') tabs.push({ id: 'features', label: 'Умения' });
     if (e.tb?.length && state.cat !== 'classes') tabs.push({ id: 'table', label: 'Таблица' });
 
@@ -325,13 +327,14 @@ export function renderLibrary(view, header, opts = {}) {
 
   function renderEntryMain(e) {
     const wrap = el('div', { class: 'prose' });
+    const classParts = state.cat === 'classes' ? splitClassSubclasses(e, state.ed) : null;
     if (state.cat === 'items') {
       const props = [
         e.typ && ['Тип', e.typ], e.rar && ['Редкость', e.rar], e.e && ['Оригинал', e.e],
       ].filter(Boolean);
       if (props.length) wrap.append(el('div', { class: 'propbox' }, ...props.map(([k, v]) => el('div', { class: 'prop' }, el('b', {}, k), el('span', {}, v)))));
     }
-    if (state.cat === 'spells' || state.cat === 'items') {
+    if (e.p?.length) {
       const lines = (e.p || []);
       if (lines.length) {
         wrap.append(el('div', { class: 'spell-meta' }, ...lines.map(l => {
@@ -340,13 +343,24 @@ export function renderLibrary(view, header, opts = {}) {
         })));
       }
     }
-    if (e.s && state.cat === 'spells') wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
+    if (e.s && (state.cat === 'spells' || state.cat === 'feats')) wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
     if (state.cat === 'classes' && e.tb?.length) {
+      if (classParts.subclasses.length) {
+        const options = [{ value: '', label: 'Без подкласса' }, ...classParts.subclasses.map((s, i) => ({ value: String(i), label: s.name }))];
+        const selected = state.subclassKey === `${state.ed}|${e.n}` ? state.subclass : '';
+        const picker = select(options, selected, { 'aria-label': 'Подкласс или раздел', onchange: (event) => { state.subclass = event.target.value; state.subclassKey = `${state.ed}|${e.n}`; renderDetail(); } });
+        wrap.append(el('div', { class: 'class-sub-picker' }, el('label', {}, 'Подкласс или раздел'), picker));
+      }
       wrap.append(el('h3', {}, 'Развитие класса'), renderTable(classProgression(e)));
-      if (state.ed === '2014') wrap.append(el('div', { class: 'tiny faint' }, 'Офлайн-данные могут не содержать полного описания умений и подклассов.'));
+      if (!classParts.subclasses.length) wrap.append(el('div', { class: 'tiny faint' }, 'Подклассы не выделены в имеющихся данных для этого класса и редакции.'));
+      if (state.ed === '2014') wrap.append(el('div', { class: 'tiny faint' }, 'Офлайн-данные могут не содержать полного описания умений.'));
     }
-    if (e.h) wrap.append(proseHtml(state.cat === 'classes' && e.tb?.length ? removeFlattenedClassTable(e.h) : e.h));
-    if (state.cat === 'races' && e.p?.length) wrap.append(proseHtml(e.p.join('\n')));
+    if (e.h) {
+      const text = state.cat === 'classes' ? removeFlattenedClassTable(classParts.base) : e.h;
+      wrap.append(proseHtml(text));
+      const chosen = state.subclassKey === `${state.ed}|${e.n}` && state.subclass !== '' ? classParts?.subclasses[Number(state.subclass)] : null;
+      if (chosen) wrap.append(el('section', { class: 'class-subsection' }, el('h3', {}, chosen.name), proseHtml(chosen.text)));
+    }
     if (!e.h && !e.p?.length) wrap.append(el('div', { class: 'muted' }, 'Нет описания в источнике.'));
     attachInlineRolls(wrap);
     return wrap;
@@ -364,7 +378,9 @@ export function renderLibrary(view, header, opts = {}) {
   }
 
   function renderClassFeatures(host, e) {
-    const feats = parseClassFeatures(e);
+    const parts = splitClassSubclasses(e, state.ed);
+    const chosen = state.subclassKey === `${state.ed}|${e.n}` && state.subclass !== '' ? parts.subclasses[Number(state.subclass)] : null;
+    const feats = parseClassFeatures({ h: parts.base + (chosen ? '\n' + chosen.text : '') });
     if (!feats.length) { host.append(el('div', { class: 'muted' }, 'Умения не распознаны в тексте источника.')); return; }
     const byLevel = new Map();
     for (const f of feats) {
@@ -501,11 +517,11 @@ export function iconForType(t) {
 
 // текст с абзацами, списками «•» и подстановкой бросков
 export function proseHtml(text) {
-  const lines = String(text || '').split('\n');
+  const lines = cleanArticleText(text).split('\n');
   const frag = document.createDocumentFragment();
   let list = null;
-  for (const raw of lines) {
-    const line = raw.trim();
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
     if (!line) { list = null; continue; }
     if (/^[•\-–]\s?/.test(line)) {
       if (!list) { list = el('ul', { class: 'prose-list' }); frag.append(list); }
@@ -513,9 +529,25 @@ export function proseHtml(text) {
       continue;
     }
     list = null;
+    if (/^[А-ЯЁ0-9 ,«»—-]{3,90}$/.test(line) && /^\d{1,2}(?:-й|-го)?\s+уровень,?\s+умение/i.test((lines[i + 1] || '').trim())) {
+      frag.append(el('h4', { class: 'class-feature-heading' }, line));
+      continue;
+    }
+    if (/^Уровень\s+(?:[1-9]|1\d|20):\s*\S/.test(line)) {
+      frag.append(el('h4', { class: 'class-feature-heading' }, line));
+      continue;
+    }
+    if (/^Ключевые атрибуты(?:\s|$)/i.test(line)) {
+      frag.append(el('h3', { class: 'class-section-heading' }, line));
+      continue;
+    }
+    if (/^(Основная характеристика|Кость хитов|Хиты за уровень|Владение спасбросками|Владение навыками|Владение оружием|Владение инструментами|Тренированность с доспехами|Начальное снаряжение)$/i.test(line)) {
+      frag.append(el('h4', { class: 'class-attribute-heading' }, line));
+      continue;
+    }
     // заголовки вида "Умение. текст"
     const m = line.match(/^([А-ЯЁA-Z][^.!?\n]{2,60})\.\s+([\s\S]+)$/);
-    if (m && line.length > 80) {
+    if (m) {
       frag.append(el('p', { class: 'prose-p' }, el('b', {}, m[1] + '. '), inlineFormat(m[2])));
     } else {
       const italic = /^[«"—]/.test(line) && line.length < 140;
@@ -558,6 +590,24 @@ export function inlineFormat(text) {
 function attachInlineRolls(root) {
   // уже собирается через inlineFormat; оставлено для будущего
   return root;
+}
+
+// Нормализованный шаблон: base — текст класса, sections — отделённые
+// разделы исходника (в том числе подклассы и дополнительные правила).
+export function splitClassSubclasses(entry, edition) {
+  const text = String(entry.h || '');
+  const sections = Array.isArray(entry.subs) ? entry.subs : [];
+  const subclasses = sections.filter(s => s && typeof s.n === 'string' && typeof s.h === 'string' && s.h.trim())
+    .map(s => ({ name: s.n.split(/\s+Источник:/i)[0].slice(0, 120).trim(), text: s.h }));
+  let base = text;
+  // В старом экспорте 2024 все подразделы дополнительно продублированы в h.
+  // Отрезаем только при надёжном совпадении полного первого раздела.
+  if (edition === '2024' && subclasses.length) {
+    const marker = subclasses[0].text.slice(0, 100);
+    const start = marker.length >= 50 ? text.indexOf(marker) : -1;
+    if (start >= 0 && text.indexOf(marker, start + 1) < 0) base = text.slice(0, start).trimEnd();
+  }
+  return { base, subclasses };
 }
 
 /** Убирает только полный набор из 20 склеенных строк таблицы, сохраняя остальной текст. */
@@ -623,32 +673,15 @@ export function renderTable(tb) {
 
 // ---------------- умения классов ----------------
 
-const LEVEL_RE = /^(?:С\s*(\d+)\s*уровня|(\d+)(?:-?го|\.)?\s*уровн)/i;
-
 export function parseClassFeatures(entry) {
-  const text = [entry.h, ...(entry.p || [])].join('\n');
-  const feats = [];
-  const lines = text.split('\n');
-  let cur = null;
-  for (const raw of lines) {
-    const line = raw.trim();
-    if (!line) continue;
-    const m = line.match(/^([А-ЯЁA-Z][^.!?\n]{2,60})\.\s*([\s\S]*)$/);
-    if (!m) { if (cur) cur.text += '\n' + line; continue; }
-    const name = m[1];
-    const body = m[2];
-    let level = null;
-    const lm = body.match(LEVEL_RE) || name.match(LEVEL_RE);
-    if (lm) level = parseInt(lm[1] || lm[2], 10);
-    if (level == null) {
-      // ищем "на 3 уровне" в тексте
-      const lv2 = body.match(/(?:на|с)\s+(\d+)\s+уровне/i);
-      if (lv2) level = parseInt(lv2[1], 10);
-    }
-    cur = { name, text: body, level: clamp(level ?? 0, 0, 20) };
-    feats.push(cur);
-  }
-  return feats.filter(f => f.text && f.text.length > 10).slice(0, 120);
+  const text = String(entry.h || '');
+  const headings = [];
+  for (const m of text.matchAll(/^[ \t]*Уровень[ \t]+(\d{1,2}):[ \t]*(.+)$/gm)) headings.push({ index: m.index, end: m.index + m[0].length, level: Number(m[1]), name: m[2].trim() });
+  for (const m of text.matchAll(/^([А-ЯЁ0-9 ,«»—-]{3,90})\n(\d{1,2})(?:-й|-го)?[ \t]+уровень,?[ \t]+умение[^\n]*/gm)) headings.push({ index: m.index, end: m.index + m[0].length, level: Number(m[2]), name: m[1].trim() });
+  headings.sort((a, b) => a.index - b.index);
+  return headings.map((m, i) => ({ level: m.level, name: m.name,
+    text: text.slice(m.end, headings[i + 1]?.index ?? text.length).trim(),
+  })).filter(f => f.level >= 1 && f.level <= 20 && f.text);
 }
 
 export function classFeaturesByLevel(feats) {

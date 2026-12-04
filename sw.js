@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.8';
+const VERSION = 'emberkeeper-v1.11.9';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -24,6 +24,7 @@ const SHELL_FILES = [
   './css/views.css',
   './js/main.js',
   './js/core/util.js',
+  './js/core/library-clean.js',
   './js/core/db.js',
   './js/core/ui.js',
   './js/core/store.js',
@@ -88,7 +89,17 @@ self.addEventListener('install', (e) => {
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(k => !k.startsWith(VERSION)).map(k => caches.delete(k)));
+    // Переносим ранее загруженную библиотеку, чтобы обновление оболочки не
+    // лишило пользователя офлайн-доступа, если сеть временно недоступна.
+    const target = await caches.open(DATA);
+    for (const key of keys.filter(k => k !== DATA && /^emberkeeper-.*-data$/.test(k)).reverse()) {
+      const old = await caches.open(key);
+      for (const req of await old.keys()) if (!await target.match(req)) {
+        const response = await old.match(req);
+        if (response) await target.put(req, response);
+      }
+    }
+    await Promise.all(keys.filter(k => k.startsWith('emberkeeper-') && !k.startsWith(VERSION)).map(k => caches.delete(k)));
     await self.clients.claim();
   })());
 });
@@ -118,9 +129,10 @@ self.addEventListener('fetch', (event) => {
     event.respondWith((async () => {
       const cache = await caches.open(DATA);
       try {
-        const res = await fetch(req);
-        if (res.ok) cache.put(req, res.clone());
-        return res;
+        const res = await fetch(req, { cache: 'no-cache' });
+        if (res.ok) { await cache.put(req, res.clone()); return res; }
+        const hit = await cache.match(req, { ignoreSearch: true });
+        return hit || res;
       } catch {
         const hit = await cache.match(req, { ignoreSearch: true });
         if (hit) return hit;

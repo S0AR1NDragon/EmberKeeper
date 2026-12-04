@@ -908,3 +908,12 @@ textarea.autosize { resize: none; overflow: hidden; min-height: 64px; }
   flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center;
   font: 800 11px/1 var(--font-ui); color: var(--accent-ink); background: var(--gold);
 }
+
+/* Структура описаний классов и выбор подкласса. */
+.class-feature-heading { margin: 20px 0 6px; color: var(--gold); font-size: 15px; line-height: 1.35; }
+.class-section-heading { margin: 22px 0 10px; color: var(--ink); font-size: 16px; }
+.class-attribute-heading { margin: 15px 0 4px; color: var(--ink); font-size: 13.5px; }
+.class-sub-picker { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0 16px; }
+.class-sub-picker label { color: var(--muted); font-weight: 700; }
+.class-sub-picker select { max-width: 100%; }
+.class-subsection { margin-top: 24px; padding-top: 12px; border-top: 1px solid var(--line); }

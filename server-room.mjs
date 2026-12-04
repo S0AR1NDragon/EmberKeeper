@@ -177,9 +177,8 @@ export function buildExposure(campaign) {
       id: s.id, name: s.name, title: s.title || s.name, subtitle: s.subtitle || '',
       text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements : [],
     })),
-    // Карта для экрана игрока. Скрытые токены НЕ вырезаем: сервер не знает,
-    // кого видит зрение (это решает клиент по стенам), а вырезание сломало бы
-    // «краешек» — токен, видимый наполовину. На клиенте скрытые не рисуются.
+    // Явно скрытые мастером токены не отправляем; остальные клиент обрезает
+    // по полю зрения, включая частично видимые у края.
     maps: (Array.isArray(c.maps) ? c.maps : []).slice(0, 8).map((m) => ({
       id: m.id, name: m.name || 'Карта', cols: m.cols, rows: m.rows,
       gridSize: m.gridSize, feetPerCell: m.feetPerCell || 5,
@@ -193,10 +192,11 @@ export function buildExposure(campaign) {
       fog: m.fog || {},
       explored: m.explored || {},
       tokens: (Array.isArray(m.tokens) ? m.tokens : [])
+        .filter((t) => !t.hidden)
         .map((t) => ({
           id: t.id, name: t.name || '', type: t.type || 'npc',
           x: t.x, y: t.y, cells: t.cells || 1, color: t.color || '#d99b4a',
-          hp: t.hp, maxHp: t.maxHp, dead: !!t.dead,
+          hp: t.hp, maxHp: t.maxHp, dead: !!t.dead, hidden: !!t.hidden,
           visionFt: t.visionFt || 0, lightOn: !!t.lightOn, lightFt: t.lightFt || 0,
           rotation: t.rotation || 0, flipX: !!t.flipX, flipY: !!t.flipY,
           image: t.image || '',

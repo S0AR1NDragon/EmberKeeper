@@ -238,8 +238,8 @@ export function pointInPolygon(x, y, poly) {
  * в круги. covered = 1 — виден целиком, 0 < covered < 1 — только краешек
  * (на карте у него вместо имени появляется «?»), 0 — не виден вовсе.
  */
-export function sightCoverage(t, sight) {
-  if (!sight?.length) return { covered: 1, any: true };
+export function sightCoverage(t, sight, extraVisible = null) {
+  if (!sight?.length && !extraVisible) return { covered: 1, any: true };
   const half = Math.max(0.5, (t.cells || 1) / 2);
   const cx = t.x + half, cy = t.y + half;
   const r = half * 0.9;
@@ -248,7 +248,7 @@ export function sightCoverage(t, sight) {
   let hit = 0;
   for (const [dx, dy] of probes) {
     const px = cx + dx, py = cy + dy;
-    if (sight.some((s) => (s.segs ? seesPoint(s, px, py) : pointInPolygon(px, py, s.poly)))) hit++;
+    if (extraVisible?.(px, py) || sight?.some((s) => (s.segs ? seesPoint(s, px, py) : pointInPolygon(px, py, s.poly)))) hit++;
   }
   return { covered: hit / probes.length, any: hit > 0 };
 }
@@ -417,7 +417,7 @@ export function createMapRenderer(canvas, opts = {}) {
 
     // туман
     const fog = opts.fogOverride ?? docFog(doc, state.lastVis);
-    if (fog instanceof Map) {
+    if (fog instanceof Map || (fog && sight.length)) {
       // Вырезаем обзор только из отдельного слоя тумана, не из карты и токенов.
       fogCanvas ||= document.createElement('canvas');
       if (fogCanvas.width !== W) fogCanvas.width = W;
@@ -568,7 +568,7 @@ export function createMapRenderer(canvas, opts = {}) {
   /** Круги зрения всех наблюдателей на текущем кадре (мировые координаты). */
   function sightPolygons(doc) {
     const out = [];
-    if (!doc.fogOn || !doc.visionMode) return out;
+    if (!doc.fogOn) return out;
     const fpc = doc.feetPerCell || 5;
     const walls = doc.walls || [];
     const segs = visionSegments(walls);   // один раз на кадр, а не на каждого наблюдателя
@@ -577,6 +577,7 @@ export function createMapRenderer(canvas, opts = {}) {
       const isPlayer = t.type === 'player';
       const rFt = Math.max(t.lightOn ? (t.lightFt || 30) : 0, t.visionFt || 0) + (isPlayer ? (doc.playerLight || 0) : 0);
       if (!(isPlayer || t.lightOn || t.visionFt)) continue;
+      if (!doc.visionMode && !rFt) continue;
       // При отсутствии настроенного радиуса герой видит на 30 футов,
       // иначе стандартный токен (0 футов) фактически видит лишь себя.
       const radius = Math.max(1, (rFt || (isPlayer ? 30 : 0)) / fpc);
@@ -597,7 +598,7 @@ export function createMapRenderer(canvas, opts = {}) {
   }
 
   /** Обрезать рисунок ровно видимым полем (пересечение всех кругов). */
-  function clipToSight(gx, gy, g, sight) {
+  function clipToSight(gx, gy, g, sight, doc) {
     const screen = sightToScreen(sight, gx, gy, g);
     if (!screen.length) return;
     ctx.beginPath();
@@ -607,6 +608,10 @@ export function createMapRenderer(canvas, opts = {}) {
       ctx.moveTo(s.pts[0].x, s.pts[0].y);
       for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i].x, s.pts[i].y);
       ctx.closePath();
+    }
+    // В ручном режиме ранее открытые клетки тоже остаются видимыми.
+    if (!doc.visionMode) for (let c = 0; c < doc.cols; c++) for (let r = 0; r < doc.rows; r++) {
+      if (doc.fog?.[keyOf(c, r)]) ctx.rect(gx(c), gy(r), g, g);
     }
     ctx.clip('nonzero');
   }
@@ -620,13 +625,14 @@ export function createMapRenderer(canvas, opts = {}) {
       if (r < 1) continue;
       const selected = state.sel?.type === 'token' && state.sel.id === t.id;
       // токен целиком в тумане — не рисуем вовсе (никто его не видит)
-      const cover = sight?.length ? sightCoverage(t, sight) : { covered: 1, any: true };
+      const manualVisible = !doc.visionMode ? (x, y) => !!doc.fog?.[keyOf(Math.floor(x), Math.floor(y))] : null;
+      const cover = sight?.length ? sightCoverage(t, sight, manualVisible) : { covered: 1, any: true };
       if (sight?.length && !cover.any) continue;
       ctx.save();
       // токен частично в поле зрения: рисуется только видимый краешек,
       // и на этом краешке появляется вопросительный знак — «кто-то есть, но кто — не ясно»
       const partial = sight?.length && cover.covered < 0.999;
-      if (partial) clipToSight(gx, gy, g, sight);
+      if (partial) clipToSight(gx, gy, g, sight, doc);
       // аура
       if (t.auraOn) {
         ctx.strokeStyle = hexA(t.auraColor || '#70a3a2', 0.55);
@@ -750,7 +756,7 @@ export function createMapRenderer(canvas, opts = {}) {
   // ---------- туман ----------
   function docFog(doc, visOverride) {
     if (!doc.fogOn) return null;
-    if (!doc.visionMode) return doc.fog; // маска открытого тумана
+    if (!doc.visionMode) return doc.fog || {}; // маска открытого тумана
     // В режиме зрения рисуем непрерывные круги, даже если explored ещё пуст:
     // раньше туман «включался» только после первого пересчёта клеток.
     return visOverride || new Map();
@@ -762,7 +768,7 @@ export function createMapRenderer(canvas, opts = {}) {
     if (fog instanceof Map) {
       // ВИДИМОСТЬ ПО ЛЮДЯМ: тьма сплошным слоем, из неё вырезаются круги зрения.
       // Круги непрерывные (со стенами) — край ровный, а не «лесенкой» по клеткам.
-      const W2 = gx(cols), H2 = gy(rows);
+      const W2 = cols * g, H2 = rows * g;
       ctx.fillStyle = 'rgba(8,6,5,.94)';
       ctx.fillRect(gx(0) - g, gy(0) - g, W2 + g * 2, H2 + g * 2);
       const seen = new Map();          // что уже открывали раньше — рисуем полупрозрачным
@@ -777,6 +783,17 @@ export function createMapRenderer(canvas, opts = {}) {
         }
         ctx.restore();
       }
+    } else if (fog && typeof fog === 'object') {
+      // ручная маска: {fog: {клетка: true}} — открытые клетки
+      for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
+        const hidden = !doc.fog?.[keyOf(c, r)];
+        if (!hidden) continue;
+        const wasSeen = doc.explored?.[keyOf(c, r)];
+        ctx.fillStyle = wasSeen && opts.asPlayer ? 'rgba(8,6,5,.62)' : 'rgba(8,6,5,.94)';
+        ctx.fillRect(gx(c), gy(r), g + 0.6, g + 0.6);
+      }
+    }
+    if (fog instanceof Map || (fog && state.sight?.length)) {
       // вырезаем освещённые/видимые области
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
@@ -796,15 +813,6 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.fill('nonzero');
       }
       ctx.restore();
-    } else if (fog && typeof fog === 'object') {
-      // ручная маска: {fog: {клетка: true}} — открытые клетки
-      for (let c = 0; c < cols; c++) for (let r = 0; r < rows; r++) {
-        const hidden = !doc.fog?.[keyOf(c, r)];
-        if (!hidden) continue;
-        const wasSeen = doc.explored?.[keyOf(c, r)];
-        ctx.fillStyle = wasSeen && opts.asPlayer ? 'rgba(8,6,5,.62)' : 'rgba(8,6,5,.94)';
-        ctx.fillRect(gx(c), gy(r), g + 0.6, g + 0.6);
-      }
     }
     ctx.restore();
     // сетка поверх тумана

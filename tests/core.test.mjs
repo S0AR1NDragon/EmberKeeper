@@ -715,7 +715,7 @@ await test('сеть: карта уходит игрокам, но без зам
       id: 'm1', name: 'Подземелье', cols: 20, rows: 14, gridSize: 40, feetPerCell: 5,
       fogOn: true, visionMode: true, playerLight: 27, walls: [{ x1: 1, y1: 1, x2: 5, y2: 1, kind: 'wall' }],
       fog: { '1,1': true }, explored: { '2,2': true },
-      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', x: 3, y: 3, cells: 1, hidden: false }],
+      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', x: 3, y: 3, cells: 1, hidden: false }, { id: 'secret', name: 'Тайный', type: 'npc', x: 4, y: 3, cells: 1, hidden: true, visionFt: 60 }],
       props: [{ id: 'p1', x: 1, y: 1 }],
       notes: 'секрет мастера',
       templates: [{ id: 'tm1', kind: 'circle', x: 2, y: 2, sizeFt: 20, hidden: false }],
@@ -822,6 +822,45 @@ await test('зрение вырезается из слоя тумана, а н�
   } finally { Object.assign(globalThis, old); }
 });
 
+await test('ночное зрение открывает ручной туман у мастера и игрока, но не проходит сквозь стены', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    const ops = { main: [], fog: [] };
+    function context(name) {
+      return new Proxy({}, { get(t, p) {
+        if (p in t) return t[p];
+        if (p === 'createRadialGradient') return () => ({ addColorStop() {} });
+        return (...args) => { ops[name].push([p, ...args]); };
+      }, set(t, p, value) { t[p] = value; ops[name].push(['set', p, value]); return true; } });
+    }
+    const main = context('main'), fog = context('fog');
+    const layer = { width: 0, height: 0, getContext: () => fog };
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {}, createElement: () => layer };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const { createMapRenderer, seesPoint, sightCoverage } = await import('../js/features/map.js');
+    for (const asPlayer of [false, true]) {
+      ops.main.length = 0; ops.fog.length = 0;
+      const canvas = { getContext: () => main, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+      const doc = { cols: 20, rows: 20, gridSize: 40, feetPerCell: 5, fogOn: true, visionMode: false, fog: { '15,15': true }, gridVisible: false, layers: { tokens: false }, tokens: [{ id: 'hero', type: 'player', x: 2, y: 2, cells: 1, visionFt: 30 }], walls: [{ kind: 'wall', x1: 5, y1: 0, x2: 5, y2: 10 }], props: [], templates: [], lights: [] };
+      const renderer = createMapRenderer(canvas, { doc, asPlayer, view: { zoom: 1, ox: 0, oy: 0 } });
+      assert.equal(renderer.state.sight[0].radius, 6);
+      assert.equal(seesPoint(renderer.state.sight[0], 4, 2.5), true);
+      assert.equal(seesPoint(renderer.state.sight[0], 7, 2.5), false);
+      assert.ok(ops.fog.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+      assert.ok(!ops.main.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+      assert.equal(sightCoverage({ x: 15, y: 15, cells: 1 }, renderer.state.sight, (x, y) => x >= 15 && x < 16 && y >= 15 && y < 16).covered, 1);
+      doc.tokens[0].x = 6; renderer.paint();
+      assert.equal(seesPoint(renderer.state.sight[0], 7, 2.5), true);
+      doc.tokens[0].visionFt = 0; renderer.paint();
+      assert.equal(renderer.state.sight.length, 0);
+      renderer.destroy();
+    }
+  } finally { Object.assign(globalThis, old); }
+});
+
 await test('классы: таблицы сохраняют 20 уровней и корректные шапки', async () => {
   const { classProgression, removeFlattenedClassTable } = await import('../js/features/library.js');
   const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
@@ -869,6 +908,128 @@ await test('кости в описании: кнопка бросает цело
     assert.equal(dice.rollHistory()[0].formula, '2d6+1d4+3');
     assert.ok(dice.rollHistory()[0].total >= 6 && dice.rollHistory()[0].total <= 19);
   } finally { Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('подклассы 2024: проверенные границы и сохранение умений', async () => {
+  const { splitClassSubclasses, parseClassFeatures } = await import('../js/features/library.js');
+  const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  for (const name of ['Воин', 'Варвар', 'Артефактор']) {
+    const entry = db.editions['2024'].classes.find(e => e.n === name);
+    const parts = splitClassSubclasses(entry, '2024');
+    assert.equal(parts.subclasses.length, 6, name);
+    assert.ok(parseClassFeatures({ h: parts.base }).some(x => x.level === 20));
+    assert.ok(!parts.base.includes(parts.subclasses[0].text.slice(0, 40)));
+    for (const sub of parts.subclasses) assert.ok(parseClassFeatures({ h: sub.text }).length, `${name}: ${sub.name}`);
+  }
+  for (const entry of db.editions['2024'].classes) {
+    const parsed = splitClassSubclasses(entry, '2024');
+    assert.ok(parsed.subclasses.length > 0, entry.n);
+    assert.ok(parsed.base.length < entry.h.length, `${entry.n}: базовый текст отделён от подклассов`);
+  }
+  const fighter = db.editions['2024'].classes.find(e => e.n === 'Воин');
+  const parts = splitClassSubclasses(fighter, '2024');
+  const master = parts.subclasses.find(s => s.name === 'Мастер боя');
+  assert.match(master.text, /Боевое превосходство/);
+  assert.doesNotMatch(master.text, /Связь с оружием/);
+  const barbarian = db.editions['2014'].classes.find(e => e.n === 'Варвар');
+  const oldParts = splitClassSubclasses(barbarian, '2014');
+  assert.ok(oldParts.subclasses.some(s => s.name === 'Путь берсерка'));
+  const berserker = oldParts.subclasses.find(s => s.name === 'Путь берсерка');
+  assert.ok(parseClassFeatures({ h: berserker.text }).some(f => f.level === 3));
+  const modified = { ...fighter, h: 'Изменённый текст' };
+  assert.equal(splitClassSubclasses(modified, '2024').base, modified.h);
+});
+
+await test('страница класса: выбор подкласса и заголовки уровней', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    const fighterButton = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === 'Воин');
+    fighterButton.click();
+    const picker = view.querySelector('select[aria-label="Подкласс или раздел"]');
+    assert.ok(picker);
+    assert.ok(view.querySelector('.class-feature-heading'));
+    assert.ok(!view.textContent.includes('Боевое превосходство'));
+    picker.value = '0'; picker.dispatchEvent(new dom.window.Event('change'));
+    assert.match(view.querySelector('.class-subsection').textContent, /Боевое превосходство/);
+    assert.doesNotMatch(view.querySelector('.class-subsection').textContent, /Связь с оружием/);
+    const picker2 = view.querySelector('select[aria-label="Подкласс или раздел"]');
+    picker2.value = '1'; picker2.dispatchEvent(new dom.window.Event('change'));
+    assert.match(view.querySelector('.class-subsection').textContent, /Связь с оружием/);
+    assert.doesNotMatch(view.querySelector('.class-subsection').textContent, /Боевое превосходство/);
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('импорт шаблона классов: валидация и сохранение других редакций', async () => {
+  const { mergeClassTemplate } = await import('../scripts/import-class-template.mjs');
+  const data = { editions: { '2014': { classes: [{ n: 'Другой' }] }, '2024': { classes: [{ n: 'Пример класса', h: 'старый текст' }], spells: [{ n: 'Заклинание' }] } } };
+  const template = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/class-import-template.json'), 'utf8'));
+  const result = mergeClassTemplate(data, template);
+  assert.equal(result.editions['2024'].classes[0].subs[0].n, 'Пример подкласса');
+  assert.equal(result.editions['2024'].spells[0].n, 'Заклинание');
+  assert.equal(result.editions['2014'].classes[0].n, 'Другой');
+  assert.equal(data.editions['2024'].classes[0].h, 'старый текст');
+  assert.throws(() => mergeClassTemplate(data, { ...template, edition: '2020' }));
+  assert.throws(() => mergeClassTemplate(data, { ...template, classes: [{ ...template.classes[0], sections: [{ name: 'Ошибка' }] }] }));
+});
+
+await test('библиотека: все статьи проверены на служебные хвосты и пустые описания', () => {
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const noise = /document\.addEventListener\(['"]DOMContentLoaded|window\.commentsAccess\s*=|const\s+COMPENDIUM\s*=|<script\b|<!--[\s\S]*?-->/i;
+  for (const [ed, cats] of Object.entries(data.editions)) for (const [cat, entries] of Object.entries(cats)) {
+    for (const entry of entries) {
+      assert.doesNotMatch(JSON.stringify(entry), noise, `${ed}: ${cat}: ${entry.n}`);
+      if (cat !== 'bestiary') assert.ok(entry.h?.trim(), `${ed}: ${cat}: ${entry.n} — нет описания`);
+    }
+  }
+  for (const m of Object.values(data.monsters)) assert.doesNotMatch(JSON.stringify(m), noise, m.n);
+  const aasimar = data.editions['2024'].races.find(e => e.n === 'Аасимар');
+  assert.match(aasimar.h, /Небесное откровение/);
+  assert.match(aasimar.h, /Аасимары — это смертные/);
+});
+
+await test('очистка импорта удаляет код, не удаляя игровые правила', async () => {
+  const { cleanArticleText } = await import('../js/core/library-clean.js');
+  assert.equal(cleanArticleText('До<script>опасный код()</script>После<!-- сайт -->'), 'ДоПосле');
+  const trailer = "document.addEventListener('DOMContentLoaded', () => {}); window.commentsAccess = {}; Комментарии\nwindow.gallery_access = 'user';";
+  assert.equal(cleanArticleText('Умение. Игровой текст.\n\n' + trailer), 'Умение. Игровой текст.');
+  assert.equal(cleanArticleText('Правила о комментариях и галерее остаются.'), 'Правила о комментариях и галерее остаются.');
+});
+
+await test('образцы статей: метаданные, текст и броски', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    for (const [cat, name, expected] of [['spells', 'Адское возмездие', 'Время сотворения'], ['items', 'Адамантиновый доспех', 'Рекомендованная стоимость'], ['feats', 'Аберрантная метка', 'Аберрантная стойкость'], ['races', 'Аасимар', 'Небесное откровение'], ['backgrounds', 'Аберрантный наследник', 'Характеристики']]) {
+      const view = document.querySelector('#view');
+      mod.renderLibrary(view, document.querySelector('#header'), { cat, edition: '2024' });
+      await Promise.resolve();
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === name);
+      assert.ok(button, name); button.click();
+      const detail = view.querySelector('.detail');
+      assert.match(detail.textContent, new RegExp(expected));
+      if (cat === 'spells' || cat === 'feats') assert.ok(detail.querySelector('.rollcode'), name);
+      if (cat === 'feats') assert.match(detail.textContent, /Требован|Черта/i);
+      assert.doesNotMatch(detail.textContent, /document\.addEventListener|const COMPENDIUM/);
+    }
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
 });
 
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);

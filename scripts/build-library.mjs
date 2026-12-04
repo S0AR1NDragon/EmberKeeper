@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import { cleanArticleText } from '../js/core/library-clean.js';
 
 const __dirname = path.dirname(url.fileURLToPath(import.meta.url));
 const root = path.resolve(__dirname, '..');
@@ -35,7 +36,7 @@ const ENTITIES = {
 
 function cleanText(raw) {
   if (raw == null) return '';
-  let s = String(raw);
+  let s = cleanArticleText(raw);
   s = s.replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>/gi, '\n').replace(/<\/li>/gi, '\n').replace(/<li>/gi, '• ');
   for (const [k, v] of Object.entries(ENTITIES)) s = s.split(k).join(v);
   s = s.replace(/<[^>]{1,120}>/g, '');
@@ -331,7 +332,11 @@ for (const ed of EDITIONS) {
       if (e.cr) entry.cr = cleanText(e.cr);
       if (e.mt) entry.mt = cleanText(e.mt);
       if (e.at) entry.at = e.at;
-      if (e.subs?.length) entry.subs = e.subs.map(s => ({ n: cleanText(s.n), h: cleanText(s.h) }));
+      // Оба варианта источника: dnd.su использует `sub`, старые экспорты — `subs`.
+      const sections = Array.isArray(e.subs) && e.subs.length ? e.subs : e.sub;
+      if (Array.isArray(sections) && sections.length) entry.subs = sections
+        .filter(s => s && typeof s.n === 'string' && typeof s.h === 'string')
+        .map(s => ({ n: cleanText(s.n), h: cleanText(s.h) }));
 
       if (cat === 'bestiary') {
         const key = ed + '|' + entry.n;

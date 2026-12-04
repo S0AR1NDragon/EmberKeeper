@@ -9,6 +9,12 @@
 
 ---
 
+## Что нового в 1.11.9
+
+- Ночное зрение и свет открывают ручной туман, а не только туман в режиме «Зрение по свету»; обзор ограничен стенами и обновляется при перемещении на экране мастера и игрока.
+- Восстановлены имеющиеся в исходных данных разделы классов, добавлен выбор раздела в библиотеке и приложении игрока. Полнота исходных данных и переключение таблицы подкласса пока не гарантированы.
+- Статьи библиотеки очищены от обнаруженных служебных хвостов сайта; характеристики черт и других категорий показываются в общем шаблоне. Добавлен шаблон импорта классов и проверка входных данных.
+
 ## Что нового в 1.11.8
 
 - **Таблицы классов** показываются по уровням вместо склеенного текста. Для правил 2024 в таблицу добавлены названия умений, найденные в описании. Данные о подклассах и полные описания некоторых классов 2014 ещё требуют восстановления.
@@ -58,14 +64,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.8](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.8).
+Готовые сборки — в [релизе EmberKeeper 1.11.9](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.9).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.8-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.8/EmberKeeper-1.11.8-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.8-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.8/EmberKeeper-1.11.8-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.8-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.8/EmberKeeper-1.11.8-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.8-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.8/EmberKeeper-1.11.8-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.9-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.9/EmberKeeper-1.11.9-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.9-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.9/EmberKeeper-1.11.9-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.9-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.9/EmberKeeper-1.11.9-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.9-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.9/EmberKeeper-1.11.9-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».

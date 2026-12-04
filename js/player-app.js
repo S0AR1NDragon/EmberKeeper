@@ -12,7 +12,8 @@
 import { db } from './core/db.js';
 import { el, clamp } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
-import { diceExpressions, classProgression, removeFlattenedClassTable } from './features/library.js';
+import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses } from './features/library.js';
+import { cleanArticleText } from './core/library-clean.js';
 import { rollFormula, describeRoll } from './features/dice.js';
 
 /* ================= состояние ================= */
@@ -1024,8 +1025,31 @@ function openLibEntry(cat, entry) {
       el('tbody', {}, ...rows.map(row => el('tr', {}, ...row.map(v => el('td', {}, playerLibraryText(v)))))),
     )));
   }
-  const body = [ ...(entry.p || []), cat === 'classes' && entry.tb?.length ? removeFlattenedClassTable(entry.h) : (entry.h || entry.text || entry.desc || '') ].filter(Boolean).join('\n\n');
-  content.push(el('div', { class: 'pa-letter', style: { whiteSpace: 'pre-wrap' } }, playerLibraryText(body || 'Описание отсутствует в офлайн-библиотеке.')));
+  const partsClass = cat === 'classes' ? splitClassSubclasses(entry, S.lib?.ed || '2014') : null;
+  const body = [ ...(entry.p || []), entry.s, partsClass ? removeFlattenedClassTable(partsClass.base) : (entry.h || entry.text || entry.desc || '') ].filter(Boolean).join('\n\n');
+  function formatted(text) {
+    const host = el('div', { class: 'pa-letter' });
+    for (const raw of cleanArticleText(text).split('\n')) {
+      const line = raw.trim();
+      if (!line) continue;
+      const heading = /^Уровень\s+\d{1,2}:/.test(line);
+      host.append(el(heading ? 'h4' : 'p', heading ? { class: 'class-feature-heading' } : {}, playerLibraryText(line)));
+    }
+    return host;
+  }
+  if (partsClass?.subclasses.length) {
+    const subHost = el('div');
+    const picker = el('select', { class: 'input', 'aria-label': 'Подкласс или раздел' },
+      el('option', { value: '' }, 'Без подкласса'),
+      ...partsClass.subclasses.map((s, i) => el('option', { value: String(i) }, s.name)));
+    picker.addEventListener('change', () => {
+      const selected = picker.value === '' ? null : partsClass.subclasses[Number(picker.value)];
+      subHost.replaceChildren(...(selected ? [el('h3', {}, selected.name), formatted(selected.text)] : []));
+    });
+    content.unshift(el('div', { class: 'class-sub-picker' }, el('label', {}, 'Подкласс или раздел'), picker));
+    content.push(formatted(body || 'Описание отсутствует в офлайн-библиотеке.'), subHost);
+  } else content.push(formatted(body || 'Описание отсутствует в офлайн-библиотеке.'));
+
   openModal(entry.n || entry.name || 'Статья', [el('div', { class: 'pa-muted' }, parts.join(' · ')), ...content]);
 }
 
