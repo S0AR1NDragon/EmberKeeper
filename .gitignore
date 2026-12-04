@@ -14,3 +14,7 @@ packaging/android/shell/android/
 packaging/android/shell/node_modules/
 packaging/windows/payload.zip
 packaging/electron/node_modules/
+
+# Секреты лицензирования никогда не добавлять в репозиторий
+*.pem
+*.key

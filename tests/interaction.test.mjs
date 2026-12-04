@@ -6,12 +6,21 @@
 // ============================================================
 
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import { createPrivateKey, sign } from 'node:crypto';
+import { deviceCode } from '../js/core/license.js';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+// Отдельный процесс с тестовым публичным ключом, без изменения клиентской конфигурации.
+if (!process.env.EMBERKEEPER_TEST_LICENSE_LOADER) {
+  const result = spawnSync(process.execPath, ['--experimental-loader', path.join(ROOT, 'tests/license-test-loader.mjs'), fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, EMBERKEEPER_TEST_LICENSE_LOADER: '1' } });
+  process.exit(result.status ?? 1);
+}
 const require = createRequire(import.meta.url);
 const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
@@ -55,6 +64,13 @@ for (const g of ['window', 'document', 'navigator', 'location', 'history', 'loca
   }
 }
 globalThis.self = window;
+const testJwk = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/license-test-key.json'), 'utf8'));
+const installation = '0123456789abcdef0123456789abcdef';
+window.localStorage.setItem('emberkeeper.license.installation', installation);
+const device = deviceCode('B', installation);
+const prefix = 'EKL1.' + Buffer.from(JSON.stringify({ v: 1, product: 'EmberKeeper', device })).toString('base64url');
+const signature = sign('sha256', Buffer.from(prefix), { key: createPrivateKey({ key: testJwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }).toString('base64url');
+window.localStorage.setItem('emberkeeper.license.token', prefix + '.' + signature);
 
 /* ---------- статический сервер для fetch ---------- */
 const MIME = { '.json': 'application/json', '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
@@ -85,7 +101,8 @@ const sessions = await import(url('js/features/sessions.js'));
 const mapMod = await import(url('js/features/map.js'));
 
 const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
-for (let i = 0; i < 60 && !App.c; i++) await wait(100);
+for (let i = 0; i < 60 && !window.document.body.dataset.booted; i++) await wait(100);
+await wait(500); // дать начальному маршруту завершить отрисовку
 
 let pass = 0, fail = 0;
 const failed = [];

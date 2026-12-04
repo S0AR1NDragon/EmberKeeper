@@ -29,6 +29,12 @@ jobs:
       - name: Неразрешённые идентификаторы
         run: node scripts/scopecheck.mjs
 
+      - name: Проверка лицензирования
+        run: node --test tests/license.test.mjs tests/license-manager.test.mjs
+
+      - name: Тесты приложения игрока
+        run: node tests/player-app.test.mjs
+
       - name: Тесты ядра
         run: node tests/core.test.mjs
 

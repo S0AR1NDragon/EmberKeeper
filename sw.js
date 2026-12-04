@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.11';
+const VERSION = 'emberkeeper-v1.11.12-license';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -25,6 +25,9 @@ const SHELL_FILES = [
   './js/main.js',
   './js/core/util.js',
   './js/core/library-clean.js',
+  './js/core/license.js',
+  './js/core/license-config.js',
+  './js/vendor/license-crypto.js',
   './js/core/db.js',
   './js/core/ui.js',
   './js/core/store.js',
@@ -161,13 +164,15 @@ self.addEventListener('fetch', (event) => {
   if (req.mode === 'navigate' || /\.html$/.test(url.pathname) || url.pathname.endsWith('/')) {
     event.respondWith((async () => {
       const cache = await caches.open(SHELL);
-      const key = './index.html';
+      const isPlayer = url.pathname.endsWith('/player.html');
+      const isApp = url.pathname.endsWith('/app.html') || url.pathname.endsWith('/app') || url.pathname.endsWith('/play');
+      const key = isPlayer ? './player.html' : isApp ? './app.html' : './index.html';
       try {
         const res = await fetch(req);
-        if (res.ok && !url.pathname.endsWith('player.html')) cache.put(key, res.clone());
+        if (res.ok) cache.put(key, res.clone());
         return res;
       } catch {
-        const hit = await cache.match(url.pathname.endsWith('player.html') ? './player.html' : key);
+        const hit = await cache.match(key);
         if (hit) return hit;
         return new Response('<!doctype html><meta charset="utf-8"><body style="background:#0b0806;color:#e9c894;font-family:sans-serif;display:grid;place-items:center;height:100vh;margin:0"><div style="text-align:center"><div style="font-size:40px">🔥</div><h1>EmberKeeper</h1><p>Нет сети, а оболочка ещё не сохранена.<br>Подключитесь один раз — дальше всё работает офлайн.</p></div></body>', { headers: { 'content-type': 'text/html; charset=utf-8' }, status: 200 });
       }

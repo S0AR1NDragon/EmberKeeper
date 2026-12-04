@@ -153,6 +153,7 @@ internal static class Program
     /// <summary>Открывает окно приложения; если WebView2 не завёлся — системный браузер.</summary>
     private static void OpenUi(string url, string? playersUrl)
     {
+        url += "?licenseDesktop=1"; // не переключать Windows на браузерный код при сбое API
         try
         {
             Info($"открываю окно: {url}");

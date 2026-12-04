@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { webcrypto } from 'node:crypto';
+import { JSDOM } from 'jsdom';
+import { IDBFactory } from 'fake-indexeddb';
+import { verifyLicense, deviceCode } from '../js/core/license.js';
+
+test('окно выдаёт проверяемую лицензию и сохраняет историю', async () => {
+  const html = fs.readFileSync('tools/license-manager/index.html', 'utf8');
+  const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://local.invalid/' });
+  const w = dom.window;
+  Object.defineProperty(w, 'crypto', { value: webcrypto });
+  Object.defineProperty(w, 'indexedDB', { value: new IDBFactory() });
+  w.TextEncoder = TextEncoder; w.confirm = () => true;
+  w.eval(html.match(/<script>([\s\S]*)<\/script>/)[1]);
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await w.document.querySelector('#create').onclick();
+  assert.equal(w.document.querySelector('#keyStatus').textContent, 'Настроен');
+  const device = deviceCode('W', 'example');
+  w.document.querySelector('#name').value = 'Алиса';
+  w.document.querySelector('#device').value = device;
+  await w.document.querySelector('#issue').onclick();
+  assert.equal(w.document.querySelector('#count').textContent, '1');
+  assert.match(w.document.querySelector('#entries').textContent, /Алиса/);
+  const database = await new Promise((resolve, reject) => { const r=w.indexedDB.open('emberkeeper-license-manager');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error); });
+  const read = key => new Promise((resolve,reject)=>{const r=database.transaction('data').objectStore('data').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+  const [record] = await read('records'), jwk = await read('privateJwk');
+  const publicKey='04'+Buffer.from(jwk.x,'base64url').toString('hex')+Buffer.from(jwk.y,'base64url').toString('hex');
+  assert.equal(verifyLicense(record.token, device, publicKey).ok, true);
+  w.document.querySelector('#search').value = 'нет такого'; w.document.querySelector('#search').oninput();
+  assert.match(w.document.querySelector('#entries').textContent, /Ничего не найдено/);
+  database.close(); dom.window.close();
+});

@@ -11,6 +11,7 @@ import {
   newLight, createCampaign, loadRegistry, flushAll,
 } from './core/store.js';
 import { Router, route } from './core/router.js';
+import { requireLicense } from './core/license.js';
 
 // модели для библиотеки/карты
 window.__emberModel = {
@@ -456,8 +457,6 @@ function armBootWatchdog() {
     showHelp('Сбой загрузки: ' + (e.reason?.message || String(e.reason)));
   });
 }
-armBootWatchdog();
-
 // кнопка «проверить обновление»: модуль окна грузим по требованию
 async function checkUpdatesNow() {
   try {
@@ -472,6 +471,8 @@ async function checkUpdatesNow() {
 }
 
 async function bootApp() {
+  await requireLicense();
+  armBootWatchdog();
   const t0 = performance.now();
   // версия приложения — с сервера, чтобы «О программе» не расходилось с релизом
   fetch('api/info', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null))

@@ -153,7 +153,7 @@ function createWindow() {
     if (input.control && input.shift && input.key.toLowerCase() === 'i') { win.webContents.toggleDevTools(); event.preventDefault(); }
   });
 
-  win.loadURL(baseUrl);
+  win.loadURL(baseUrl + (process.platform === 'win32' ? '?licenseDesktop=1' : ''));
 }
 
 function buildMenu(playersUrl) {

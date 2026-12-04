@@ -42,6 +42,7 @@ cat > "$SHELL_DIR/package.json" <<'JSON'
     "@capacitor/android": "7.6.11",
     "@capacitor/app": "7.1.2",
     "@capacitor/core": "7.6.11",
+    "@capacitor/device": "7.0.4",
     "@capacitor/status-bar": "7.0.6"
   },
   "devDependencies": {

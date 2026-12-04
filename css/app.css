@@ -737,3 +737,16 @@ html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !im
     forced-color-adjust: none;
   }
 }
+
+/* Офлайн-активация: общий экран для мастера, игрока и зеркала. */
+.license-overlay { position: fixed; inset: 0; z-index: 100000; display: grid; place-items: center; overflow: auto; padding: 20px; background: radial-gradient(ellipse at 50% 0, #382218, #0b0806 65%); color: #f4e9db; }
+.license-card { width: min(100%, 520px); padding: 30px; border: 1px solid #493c30; border-radius: 18px; background: #17110e; box-shadow: 0 18px 70px #0009; }
+.license-card h1 { margin: 0 0 12px; font-family: var(--font-display, serif); font-size: 27px; }
+.license-card p { color: #d4c0a9; line-height: 1.5; }
+.license-card label { display: block; margin: 18px 0 8px; color: #d5b996; font-weight: 700; }
+.license-card input, .license-card textarea { display: block; width: 100%; margin-top: 8px; padding: 12px; border: 1px solid #594735; border-radius: 9px; color: #f4e9db; background: #0b0806; font: 13px/1.5 monospace; overflow-wrap: anywhere; }
+.license-card textarea { resize: vertical; }
+.license-card button { padding: 9px 14px; border: 1px solid #685038; border-radius: 9px; color: #f6d39d; background: #302219; font: inherit; cursor: pointer; }
+.license-card button:disabled { opacity: .5; cursor: not-allowed; }
+.license-card .license-submit { margin-top: 6px; background: #9b502e; color: #fff; }
+.license-card .license-error { color: #ffb8a5; min-height: 1.3em; }

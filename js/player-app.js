@@ -14,6 +14,7 @@ import { el, clamp } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
 import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses, splitClassAttributes, classOptions } from './features/library.js';
 import { cleanArticleText } from './core/library-clean.js';
+import { requireLicense } from './core/license.js';
 import { rollFormula, describeRoll } from './features/dice.js';
 
 /* ================= состояние ================= */
@@ -1177,6 +1178,7 @@ function openJoin() {
 }
 
 async function boot() {
+  await requireLicense();
   // локальные данные: лист и очередь правок
   try {
     const saved = await db.get(KEY.sheet);

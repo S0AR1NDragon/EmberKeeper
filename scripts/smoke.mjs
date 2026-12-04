@@ -8,6 +8,9 @@
 // ============================================================
 
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import { createPrivateKey, sign } from 'node:crypto';
+import { deviceCode } from '../js/core/license.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
@@ -15,6 +18,11 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+if (!process.env.EMBERKEEPER_TEST_LICENSE_LOADER) {
+  const result = spawnSync(process.execPath, ['--experimental-loader', path.join(ROOT, 'tests/license-test-loader.mjs'), fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, EMBERKEEPER_TEST_LICENSE_LOADER: '1' } });
+  process.exit(result.status ?? 1);
+}
+
 // зависимости смоука не входят в проект: ищем их в /tmp/lint или в локальном node_modules
 const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
@@ -87,6 +95,14 @@ for (const g of GLOBALS) {
   }
 }
 globalThis.self = window;
+const testJwk = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/license-test-key.json'), 'utf8'));
+const installation = '0123456789abcdef0123456789abcdef';
+window.localStorage.setItem('emberkeeper.license.installation', installation);
+const device = deviceCode('B', installation);
+const prefix = 'EKL1.' + Buffer.from(JSON.stringify({ v: 1, product: 'EmberKeeper', device })).toString('base64url');
+const signature = sign('sha256', Buffer.from(prefix), { key: createPrivateKey({ key: testJwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }).toString('base64url');
+window.localStorage.setItem('emberkeeper.license.token', prefix + '.' + signature);
+
 
 const errors = [];        // всё, что улетело в console.error
 const fatal = [];         // только ошибки, не связанные с загрузкой ресурсов
@@ -110,7 +126,7 @@ const routerMod = await import(url('js/core/router.js'));
 // main.js сам вызывает boot() — подождём
 for (let i = 0; i < 80; i++) {
   await wait(100);
-  if (window.EmberKeeper && App?.c) break;
+  if (window.EmberKeeper && window.document.body.dataset.booted) break;
 }
 
 const results = [];

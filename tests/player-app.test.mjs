@@ -10,12 +10,21 @@
 // ============================================================
 
 import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
 import { spawn } from 'node:child_process';
+import { createPrivateKey, sign } from 'node:crypto';
+import { deviceCode } from '../js/core/license.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+// Отдельный процесс с тестовым публичным ключом, без изменения клиентской конфигурации.
+if (!process.env.EMBERKEEPER_TEST_LICENSE_LOADER) {
+  const result = spawnSync(process.execPath, ['--experimental-loader', path.join(ROOT, 'tests/license-test-loader.mjs'), fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, EMBERKEEPER_TEST_LICENSE_LOADER: '1' } });
+  process.exit(result.status ?? 1);
+}
 const require = createRequire(import.meta.url);
 const LIBS = process.env.EMBERKEEPER_TEST_DEPS
   || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
@@ -101,6 +110,16 @@ for (const g of ['window', 'document', 'navigator', 'location', 'localStorage', 
   }
 }
 globalThis.self = w;
+
+// Тестовый ключ подставляется только загрузчиком license-test-loader.mjs.
+// Приложение проходит реальную проверку подписи, не отключая защиту.
+const testJwk = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/license-test-key.json'), 'utf8'));
+const installation = '0123456789abcdef0123456789abcdef';
+w.localStorage.setItem('emberkeeper.license.installation', installation);
+const device = deviceCode('B', installation);
+const prefix = 'EKL1.' + Buffer.from(JSON.stringify({ v: 1, product: 'EmberKeeper', device })).toString('base64url');
+const signature = sign('sha256', Buffer.from(prefix), { key: createPrivateKey({ key: testJwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }).toString('base64url');
+w.localStorage.setItem('emberkeeper.license.token', prefix + '.' + signature);
 
 await import(pathToFileURL(path.join(ROOT, 'js/player-app.js')).href);
 await wait(250);

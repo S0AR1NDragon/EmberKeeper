@@ -12,7 +12,8 @@ import path from 'node:path';
 import os from 'node:os';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -109,6 +110,21 @@ const server = http.createServer((req, res) => {
         }
         if (!ROOM.http(req.method, url, body, res)) notFound(res);
       });
+      return;
+    }
+    if (url.pathname === '/api/license-device') {
+      // Код выдаётся только локальному настольному окну, не игрокам по LAN.
+      res.setHeader('cache-control', 'no-store');
+      res.setHeader('content-type', 'application/json; charset=utf-8');
+      if (!HOST_MODE || !isLocalRequest(req)) { res.writeHead(403); res.end(JSON.stringify({ error: 'local only' })); return; }
+      if (process.platform !== 'win32') { res.writeHead(200); res.end(JSON.stringify({ kind: 'other' })); return; }
+      try {
+        const output = execFileSync('reg.exe', ['query', 'HKLM\\SOFTWARE\\Microsoft\\Cryptography', '/v', 'MachineGuid', '/reg:64'], { encoding: 'utf8', windowsHide: true, timeout: 4000 });
+        const guid = output.match(/MachineGuid\s+REG_\w+\s+([0-9a-f-]+)/i)?.[1]?.toLowerCase();
+        if (!guid) throw new Error('MachineGuid missing');
+        const digest = createHash('sha256').update('EmberKeeper device v1:W:' + guid).digest('hex').slice(0, 32).toUpperCase();
+        res.writeHead(200); res.end(JSON.stringify({ kind: 'windows', code: `EK1-W-${digest}` }));
+      } catch { res.writeHead(200); res.end(JSON.stringify({ kind: 'windows', code: null })); }
       return;
     }
     if (url.pathname === '/api/context') {

@@ -18,13 +18,13 @@ on:
       version:
         description: 'Версия (например 1.0.0)'
         required: false
-        default: '1.11.11'
+        default: '1.11.12'
 
 permissions:
   contents: write
 
 env:
-  APP_VERSION: ${{ github.event.inputs.version || '1.11.11' }}
+  APP_VERSION: ${{ github.event.inputs.version || '1.11.12' }}
 
 jobs:
   # ---------------------------------------------------------------- Windows
@@ -89,7 +89,7 @@ jobs:
             foreach ($port in 8080..8084) {
               try {
                 $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/info" -UseBasicParsing -TimeoutSec 1
-                if ($r.StatusCode -eq 200 -and $r.Content -match 'emberkeeper') { $ok = $true; Write-Host "порт ${port}: $($r.Content)" }
+                if ($r.StatusCode -eq 200 -and $r.Content -match 'emberkeeper') { $ok = $true; $foundPort = $port; Write-Host "порт ${port}: $($r.Content)"; break }
               } catch { }
             }
             if ($ok) { break }
@@ -98,6 +98,11 @@ jobs:
           Write-Host '=== stderr:'; Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue
           Write-Host '=== журнал:'; Get-Content "$env:TEMP/emberkeeper-launch.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
           Write-Host '=== сервер:'; Get-Content "$env:TEMP/emberkeeper-server.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          if ($ok) {
+            $device = Invoke-RestMethod -Uri "http://127.0.0.1:$foundPort/api/license-device" -UseBasicParsing -TimeoutSec 8
+            if ($device.kind -ne 'windows' -or $device.code -notmatch '^EK1-W-[0-9A-F]{32}$') { throw 'Не получен код Windows из API лицензирования' }
+            Write-Host 'OK: локальный API выдаёт код Windows'
+          }
           try { Stop-Process -Id $p.Id -Force } catch {}
           Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
           if (-not $ok) { throw "лаунчер не поднял сервер (подробности выше)" }

@@ -64,7 +64,7 @@ try {
     if (Test-Path $payloadStage) { Remove-Item $payloadStage -Recurse -Force }
     New-Item -ItemType Directory -Force -Path $payloadStage | Out-Null
 
-    $include = @("index.html", "player.html", "manifest.json", "sw.js", "server.mjs",
+    $include = @("index.html", "player.html", "app.html", "manifest.json", "manifest-player.json", "sw.js", "server.mjs", "server-room.mjs", "package.json",
                  "css", "js", "assets", "data", "README.md", "LICENSE")
     foreach ($item in $include) {
         $src = Join-Path $root $item
@@ -96,7 +96,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "сборка лаунчера не удалась" }
 
         # приложение внутрь папки лаунчера
-        foreach ($item in @("index.html", "player.html", "manifest.json", "sw.js", "server.mjs", "css", "js", "assets", "data")) {
+        foreach ($item in @("index.html", "player.html", "app.html", "manifest.json", "manifest-player.json", "sw.js", "server.mjs", "server-room.mjs", "package.json", "css", "js", "assets", "data")) {
             Copy-Item (Join-Path $root $item) (Join-Path $winStage $item) -Recurse -Force
         }
         Copy-Item (Join-Path $root "assets/img/logo.ico") (Join-Path $winStage "app.ico") -Force

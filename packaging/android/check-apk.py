@@ -17,6 +17,9 @@ from pathlib import Path
 REQUIRED = {
     "разметка": "assets/public/index.html",
     "модули js": "assets/public/js/main.js",
+    "активация": "assets/public/js/core/license.js",
+    "ключ проверки": "assets/public/js/core/license-config.js",
+    "криптография": "assets/public/js/vendor/license-crypto.js",
     "стили": "assets/public/css/app.css",
     "библиотека": "assets/public/data/library.json",
     "иконки": "assets/public/assets/img/logo-512.png",
@@ -68,6 +71,20 @@ def main(argv: list[str]) -> int:
                 else:
                     print(f"  ✗ {label}: нет {path}")
                     ok = False
+
+        plugins = next((n for n in names if n.endswith("assets/capacitor.plugins.json")), None)
+        if not plugins or b'com.capacitorjs.plugins.device.DevicePlugin' not in z.read(plugins):
+            print("  ✗ Android Device plugin не включён в APK")
+            ok = False
+        else:
+            print("  ✓ Android Device plugin включён")
+        config = next((n for n in names if n.endswith("assets/public/js/core/license-config.js")), None)
+        if not config or b'LICENSE_ENABLED = true' not in z.read(config):
+            print("  ✗ активация не включена")
+            ok = False
+        if any(n.lower().endswith(('.pem', '.key')) for n in names):
+            print("  ✗ в APK обнаружен файл ключа")
+            ok = False
 
         lib = next((n for n in names if n.endswith("data/library.json")), None)
         if lib:
