@@ -12,6 +12,8 @@
 import { db } from './core/db.js';
 import { el, clamp } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
+import { diceExpressions, classProgression, removeFlattenedClassTable } from './features/library.js';
+import { rollFormula, describeRoll } from './features/dice.js';
 
 /* ================= состояние ================= */
 
@@ -983,22 +985,48 @@ function renderLibrary(main) {
   }
 }
 
+function playerLibraryText(text) {
+  text = String(text || '');
+  const span = el('span');
+  let last = 0;
+  for (const item of diceExpressions(text)) {
+    span.append(text.slice(last, item.index));
+    span.append(el('button', { type: 'button', class: 'rollcode', title: 'Бросить ' + item.text,
+      onclick: () => {
+        const result = rollFormula(item.formula);
+        if (!result) return;
+        const rolls = result.parts.filter(p => p.type === 'dice').flatMap(p => p.rolls);
+        const label = 'Библиотека';
+        S.lastRoll = { total: result.total, formula: result.formula, label, at: Date.now() };
+        send({ type: 'dice', formula: result.formula, total: result.total, rolls, label });
+        S.dice.push({ from: S.me?.name || 'Я', formula: result.formula, total: result.total, rolls, label, at: Date.now(), self: true });
+        if (S.dice.length > 60) S.dice.shift();
+        toast(`${result.formula} = ${result.total} · ${describeRoll(result)}`, 'ok');
+      },
+    }, item.text));
+    last = item.index + item.text.length;
+  }
+  span.append(text.slice(last));
+  return span;
+}
+
 function openLibEntry(cat, entry) {
   const parts = [];
-  if (entry.lvl) parts.push(`Круг ${entry.lvl}`);
-  if (entry.school) parts.push(entry.school);
+  if (entry.lvl != null) parts.push(entry.lvl ? `Круг ${entry.lvl}` : 'Заговор');
+  if (entry.sch) parts.push(entry.sch);
   if (entry.cr) parts.push(`ОП ${entry.cr}`);
-  if (entry.type) parts.push(entry.type);
-  openModal(entry.n || entry.name || 'Статья', [
-    el('div', { class: 'pa-muted' }, parts.filter(Boolean).join(' · ')),
-    el('div', { class: 'pa-letter' }, entry.text || entry.desc || ''),
-    cat === 'spells' ? el('button', {
-      class: 'btn primary', onclick: () => {
-        rollDice(1, 20, { bonus: 0, label: entry.n });
-        closeModal();
-      },
-    }, 'Бросить d20 на заклинание') : null,
-  ]);
+  if (entry.typ) parts.push(entry.typ);
+  const content = [];
+  if (cat === 'classes' && entry.tb?.length) {
+    const [head, ...rows] = classProgression(entry);
+    content.push(el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
+      el('thead', {}, el('tr', {}, ...head.map(v => el('th', {}, v)))),
+      el('tbody', {}, ...rows.map(row => el('tr', {}, ...row.map(v => el('td', {}, playerLibraryText(v)))))),
+    )));
+  }
+  const body = [ ...(entry.p || []), cat === 'classes' && entry.tb?.length ? removeFlattenedClassTable(entry.h) : (entry.h || entry.text || entry.desc || '') ].filter(Boolean).join('\n\n');
+  content.push(el('div', { class: 'pa-letter', style: { whiteSpace: 'pre-wrap' } }, playerLibraryText(body || 'Описание отсутствует в офлайн-библиотеке.')));
+  openModal(entry.n || entry.name || 'Статья', [el('div', { class: 'pa-muted' }, parts.join(' · ')), ...content]);
 }
 
 /* ================= чат ================= */

@@ -783,5 +783,93 @@ await test('фон карты масштабируется вместе с се�
   } finally { Object.assign(globalThis, old); }
 });
 
+await test('зрение вырезается из слоя тумана, а не из карты; обычный герой видит на 30 футов', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    const ops = { main: [], fog: [] };
+    function context(name) {
+      return new Proxy({}, {
+        get(t, p) {
+          if (p in t) return t[p];
+          if (p === 'createRadialGradient') return () => ({ addColorStop() {} });
+          return (...args) => { ops[name].push([p, ...args]); };
+        },
+        set(t, p, value) { t[p] = value; ops[name].push(['set', p, value]); return true; },
+      });
+    }
+    const main = context('main'), fog = context('fog');
+    const layer = { width: 0, height: 0, getContext: () => fog };
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {}, createElement: () => layer };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const canvas = { getContext: () => main, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+    const doc = { cols: 20, rows: 20, gridSize: 64, feetPerCell: 5, fogOn: true, visionMode: true, gridVisible: false, layers: { tokens: false }, tokens: [{ id: 'hero', type: 'player', x: 3, y: 3, cells: 1, visionFt: 0 }], walls: [], props: [], templates: [], lights: [] };
+    const { createMapRenderer, seesPoint } = await import('../js/features/map.js');
+    const renderer = createMapRenderer(canvas, { doc, view: { zoom: 1, ox: 0, oy: 0 } });
+    assert.equal(renderer.state.sight[0].radius, 6);
+    assert.ok(seesPoint(renderer.state.sight[0], 8, 3.5));
+    assert.ok(ops.fog.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+    assert.ok(!ops.main.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+    assert.ok(ops.main.some(x => x[0] === 'drawImage' && x[1] === layer));
+    doc.walls.push({ kind: 'wall', x1: 5, y1: 0, x2: 5, y2: 10 });
+    renderer.paint();
+    assert.equal(seesPoint(renderer.state.sight[0], 8, 3.5), false);
+    doc.tokens[0].x = 6; renderer.paint();
+    assert.equal(seesPoint(renderer.state.sight[0], 8, 3.5), true);
+    renderer.destroy();
+  } finally { Object.assign(globalThis, old); }
+});
+
+await test('классы: таблицы сохраняют 20 уровней и корректные шапки', async () => {
+  const { classProgression, removeFlattenedClassTable } = await import('../js/features/library.js');
+  const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  for (const ed of ['2014', '2024']) for (const entry of db.editions[ed].classes) {
+    const table = classProgression(entry);
+    assert.equal(table.length, 21, `${ed} ${entry.n}: 20 уровней`);
+    assert.equal(table[0].length, table[1].length, `${ed} ${entry.n}: шапка соответствует строкам`);
+    for (let level = 1; level <= 20; level++) assert.equal(Number(table[level][0]), level);
+    const cleaned = removeFlattenedClassTable(entry.h);
+    assert.ok(!cleaned.includes('1+2') || !entry.h.includes('20+6') || !/^УровеньБонус/m.test(entry.h), `${ed} ${entry.n}: склеенная таблица`);
+  }
+  const wizard = db.editions['2014'].classes.find(e => e.n === 'Волшебник');
+  const head = classProgression(wizard)[0];
+  assert.deepEqual(head.slice(-9), Array.from({length: 9}, (_, i) => `Ячейки: ${i+1}`));
+  const fighter = db.editions['2024'].classes.find(e => e.n === 'Воин');
+  assert.match(classProgression(fighter)[1][2], /Второе дыхание/);
+  assert.match(removeFlattenedClassTable(fighter.h), /Владение спасбросками/);
+  assert.match(removeFlattenedClassTable(fighter.h), /Уровень 20: Три дополнительные атаки/);
+});
+
+await test('кости в тексте: одна кнопка на полную формулу и правильная сумма', async () => {
+  const { diceExpressions } = await import('../js/features/library.js');
+  const found = diceExpressions('Урон 3d6, затем (5 + 2к6 + 1d4 − 3) и 1d8.');
+  assert.deepEqual(found.map(x => x.formula), ['3d6', '5+2d6+1d4-3', '1d8']);
+  const result = dice.rollFormula(found[1].formula, { rng: () => 0 });
+  assert.equal(result.total, 5 + 2 + 1 - 3);
+  assert.equal(result.parts.filter(p => p.type === 'dice').length, 2);
+  assert.equal(diceExpressions('урон 4d6kh3')[0].formula, '4d6kh3');
+  assert.equal(diceExpressions('10 футов и 5 единиц').length, 0);
+});
+
+await test('кости в описании: кнопка бросает целое выражение', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><div id="layer-toasts"></div>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const { inlineFormat } = await import('../js/features/library.js');
+    const node = inlineFormat('урон 2d6 + 1d4 + 3');
+    const buttons = node.querySelectorAll('button.rollcode');
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].textContent, '2d6 + 1d4 + 3');
+    dice.clearHistory();
+    buttons[0].click();
+    assert.equal(dice.rollHistory()[0].formula, '2d6+1d4+3');
+    assert.ok(dice.rollHistory()[0].total >= 6 && dice.rollHistory()[0].total <= 19);
+  } finally { Object.assign(globalThis, old); dom.window.close(); }
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

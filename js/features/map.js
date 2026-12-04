@@ -201,10 +201,9 @@ export function visionField({ ox, oy, radius, walls = [], rays = 240 }) {
     dists.push(best);
     pts.push({ x: ox + dx * best, y: oy + dy * best });
   }
-  // центр наблюдателя — вершина полигона: без неё проверка «точка внутри»
-  // на удалённых участках ошибается (полигон-«бублик» не содержит середину)
-  const drawPts = pts.length ? [{ x: ox, y: oy }, ...pts] : [{ x: ox, y: oy }];
-  return { pts: drawPts, ox, oy, radius, angles: sorted, dists };
+  // Замыкаем внешний контур, не ведя линию через центр: иначе в круге
+  // появляется тёмный клин между первым и последним лучом.
+  return { pts, ox, oy, radius, angles: sorted, dists };
 }
 
 /**
@@ -259,7 +258,8 @@ export function sightCoverage(t, sight) {
 // ============================================================
 
 export function createMapRenderer(canvas, opts = {}) {
-  const ctx = canvas.getContext('2d');
+  let ctx = canvas.getContext('2d');
+  let fogCanvas = null;
   const state = {
     doc: opts.doc || null,
     dpr: window.devicePixelRatio || 1,
@@ -417,7 +417,23 @@ export function createMapRenderer(canvas, opts = {}) {
 
     // туман
     const fog = opts.fogOverride ?? docFog(doc, state.lastVis);
-    if (fog) drawFog(doc, gridX, gridY, g, fog);
+    if (fog instanceof Map) {
+      // Вырезаем обзор только из отдельного слоя тумана, не из карты и токенов.
+      fogCanvas ||= document.createElement('canvas');
+      if (fogCanvas.width !== W) fogCanvas.width = W;
+      if (fogCanvas.height !== H) fogCanvas.height = H;
+      const mainCtx = ctx;
+      ctx = fogCanvas.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ctx.scale(dpr, dpr);
+      try { drawFog(doc, gridX, gridY, g, fog); }
+      finally { ctx = mainCtx; }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(fogCanvas, 0, 0);
+      ctx.restore();
+    } else if (fog) drawFog(doc, gridX, gridY, g, fog);
 
     // линейка / сборка стены / выделение
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
@@ -561,8 +577,10 @@ export function createMapRenderer(canvas, opts = {}) {
       const isPlayer = t.type === 'player';
       const rFt = Math.max(t.lightOn ? (t.lightFt || 30) : 0, t.visionFt || 0) + (isPlayer ? (doc.playerLight || 0) : 0);
       if (!(isPlayer || t.lightOn || t.visionFt)) continue;
-      const radius = Math.max(1, (rFt || (doc.playerLight || 0)) / fpc);
-      const ox = t.x + t.cells / 2, oy = t.y + t.cells / 2;
+      // При отсутствии настроенного радиуса герой видит на 30 футов,
+      // иначе стандартный токен (0 футов) фактически видит лишь себя.
+      const radius = Math.max(1, (rFt || (isPlayer ? 30 : 0)) / fpc);
+      const ox = t.x + (t.cells || 1) / 2, oy = t.y + (t.cells || 1) / 2;
       const field = visionField({ ox, oy, radius, walls, rays: 200 });
       out.push({ id: t.id, x: ox, y: oy, radius, poly: field.pts, segs });
     }
@@ -765,9 +783,8 @@ export function createMapRenderer(canvas, opts = {}) {
       const sight = state.sight || [];
       for (const sn of sight) {
         const sc = sightToScreen([sn], gx, gy, g)[0];
-        // маленькое смягчение у самой кромки (около 8% радиуса), чтобы край
-        // не был «мыльным»: всё, что ближе 92% радиуса, открыто полностью
-        const feather = Math.max(1, Math.min(14, sc.sr * 0.08));
+        // Сглаживание только у самой кромки, не по всей области зрения.
+        const feather = Math.min(2, sc.sr);
         const grad = ctx.createRadialGradient(sc.sx, sc.sy, Math.max(0, sc.sr - feather), sc.sx, sc.sy, sc.sr);
         grad.addColorStop(0, 'rgba(0,0,0,1)');
         grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -777,20 +794,6 @@ export function createMapRenderer(canvas, opts = {}) {
         for (let i = 1; i < sc.pts.length; i++) ctx.lineTo(sc.pts[i].x, sc.pts[i].y);
         ctx.closePath();
         ctx.fill('nonzero');
-      }
-      ctx.restore();
-      // мягкая тень по краю круга
-      ctx.save();
-      ctx.globalAlpha = 0.18;
-      ctx.strokeStyle = '#000';
-      ctx.lineWidth = Math.max(2, g * 0.1);
-      for (const sn of sight) {
-        const sc = sightToScreen([sn], gx, gy, g)[0];
-        ctx.beginPath();      // отдельный путь на каждый круг
-        ctx.moveTo(sc.pts[0].x, sc.pts[0].y);
-        for (let i = 1; i < sc.pts.length; i++) ctx.lineTo(sc.pts[i].x, sc.pts[i].y);
-        ctx.closePath();
-        ctx.stroke();
       }
       ctx.restore();
     } else if (fog && typeof fog === 'object') {

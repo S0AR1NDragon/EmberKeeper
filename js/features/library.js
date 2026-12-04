@@ -5,7 +5,7 @@
 import { el, icon, clamp, debounce } from '../core/util.js';
 import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
-import { quickRoll } from './dice.js';
+import { quickRoll, parseFormula } from './dice.js';
 
 export const CATS = [
   { id: 'spells', label: 'Заклинания', icon: 'sparkles' },
@@ -296,7 +296,7 @@ export function renderLibrary(view, header, opts = {}) {
     const tabs = [{ id: 'main', label: 'Описание' }];
     if (e.subs?.length) tabs.push({ id: 'subs', label: `Подклассы (${e.subs.length})` });
     if (state.cat === 'classes') tabs.push({ id: 'features', label: 'Умения' });
-    if (e.tb?.length) tabs.push({ id: 'table', label: 'Таблица' });
+    if (e.tb?.length && state.cat !== 'classes') tabs.push({ id: 'table', label: 'Таблица' });
 
     const head = el('div', { class: 'detail-head' },
       el('div', {},
@@ -336,12 +336,16 @@ export function renderLibrary(view, header, opts = {}) {
       if (lines.length) {
         wrap.append(el('div', { class: 'spell-meta' }, ...lines.map(l => {
           const m = l.match(/^([^:]{2,40}):\s*([\s\S]*)$/);
-          return m ? el('div', { class: 'sm' }, el('b', {}, m[1]), ': ', m[2]) : el('div', { class: 'sm' }, l);
+          return m ? el('div', { class: 'sm' }, el('b', {}, m[1]), ': ', inlineFormat(m[2])) : el('div', { class: 'sm' }, inlineFormat(l));
         })));
       }
     }
     if (e.s && state.cat === 'spells') wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
-    if (e.h) wrap.append(proseHtml(e.h));
+    if (state.cat === 'classes' && e.tb?.length) {
+      wrap.append(el('h3', {}, 'Развитие класса'), renderTable(classProgression(e)));
+      if (state.ed === '2014') wrap.append(el('div', { class: 'tiny faint' }, 'Офлайн-данные могут не содержать полного описания умений и подклассов.'));
+    }
+    if (e.h) wrap.append(proseHtml(state.cat === 'classes' && e.tb?.length ? removeFlattenedClassTable(e.h) : e.h));
     if (state.cat === 'races' && e.p?.length) wrap.append(proseHtml(e.p.join('\n')));
     if (!e.h && !e.p?.length) wrap.append(el('div', { class: 'muted' }, 'Нет описания в источнике.'));
     attachInlineRolls(wrap);
@@ -439,7 +443,7 @@ export function renderLibrary(view, header, opts = {}) {
         if (!it.n && (!it.h || it.h.length < 3)) continue;
         actions.append(el('div', { class: 'action-row' },
           it.n ? el('b', {}, it.n + '. ') : null,
-          el('span', {}, it.h || ''),
+          inlineFormat(it.h || ''),
           it.h && /атак|урон|спасброс/i.test(it.h) ? el('button', {
             class: 'btn sm ghost', title: 'Бросить из текста',
             onclick: () => autoRoll(it.h),
@@ -458,10 +462,10 @@ export function renderLibrary(view, header, opts = {}) {
   }
 
   function stat(k, v) {
-    return el('div', { class: 'mstat' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, String(v)));
+    return el('div', { class: 'mstat' }, el('div', { class: 'k' }, k), el('div', { class: 'v' }, inlineFormat(String(v))));
   }
   function extra(k, v) {
-    return el('div', { class: 'xrow' }, el('b', {}, k + ': '), el('span', {}, v));
+    return el('div', { class: 'xrow' }, el('b', {}, k + ': '), inlineFormat(v));
   }
 
   boot();
@@ -521,15 +525,31 @@ export function proseHtml(text) {
   return frag;
 }
 
-function inlineFormat(text) {
+// Выделяем целиком суммы и разности, содержащие хотя бы один бросок.
+export function diceExpressions(text) {
+  const term = '(?:\\d*[dк]\\d+(?:kh\\d+|kl\\d+)?|\\d+)';
+  const re = new RegExp(`(?<![\\p{L}\\p{N}_])${term}(?:[ \\t]*[+−-][ \\t]*${term})*(?![\\p{L}\\p{N}_])`, 'giu');
+  const out = [];
+  for (const match of String(text || '').matchAll(re)) {
+    const value = match[0];
+    if (!/[dк]\d/i.test(value)) continue;
+    const formula = value.replace(/к/gi, 'd').replace(/−/g, '-').replace(/\s/g, '');
+    if (parseFormula(formula)) out.push({ index: match.index, text: value, formula });
+  }
+  return out;
+}
+
+export function inlineFormat(text) {
+  text = String(text ?? '');
   const span = el('span');
-  // выделяем броски 1к6+2 / 2d6 + 3
-  const re = /(\d+[кd]\d+(?:\s*[+-]\s*\d+)?)/gi;
-  let last = 0, m;
-  while ((m = re.exec(text))) {
-    if (m.index > last) span.append(text.slice(last, m.index));
-    span.append(el('code', { class: 'rollcode', title: 'Бросить', onclick: (e) => { e.stopPropagation(); quickRoll(m[1].replace(/к/g, 'd').replace(/\s/g, '')); } }, m[1]));
-    last = re.lastIndex;
+  let last = 0;
+  for (const item of diceExpressions(text)) {
+    if (item.index > last) span.append(text.slice(last, item.index));
+    span.append(el('button', { type: 'button', class: 'rollcode', title: 'Бросить ' + item.text,
+      'aria-label': 'Бросить ' + item.text,
+      onclick: (event) => { event.stopPropagation(); quickRoll(item.formula); },
+    }, item.text));
+    last = item.index + item.text.length;
   }
   span.append(text.slice(last));
   return span;
@@ -540,13 +560,63 @@ function attachInlineRolls(root) {
   return root;
 }
 
+/** Убирает только полный набор из 20 склеенных строк таблицы, сохраняя остальной текст. */
+export function removeFlattenedClassTable(text) {
+  const lines = String(text || '').split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^1\+2/.test(lines[i])) continue;
+    let end = i, level = 1;
+    while (end < lines.length && level <= 20 && new RegExp('^' + level + '\\+[2-6]').test(lines[end])) { end++; level++; }
+    if (level !== 21) continue;
+    let header = i - 1;
+    while (header >= 0 && i - header <= 5 && !/^УровеньБонус/.test(lines[header])) header--;
+    if (header < 0 || i - header > 5) header = i;
+    lines.splice(header, end - header);
+    break;
+  }
+  return lines.join('\n');
+}
+
+/** Нормализует многострочную шапку и добавляет только явно указанные умения 2024. */
+export function classProgression(entry) {
+  const tb = entry.tb || [];
+  const rowIndex = tb.findIndex(row => Array.isArray(row) && String(row[0]) === '1');
+  if (rowIndex < 1) return tb;
+  const rows = tb.slice(rowIndex).map(row => [...row]);
+  const width = rows[0].length;
+  const labels = tb.slice(0, rowIndex).flat().filter(x => String(x).trim());
+  let header = labels;
+  if (labels.length === width + 1) {
+    const label = labels.findIndex(x => /ячейки заклинаний на уровень/i.test(x));
+    if (label >= 0) header = [...labels.slice(0, label), ...labels.slice(label + 1).map(x => `Ячейки: ${x}`)];
+  }
+  header = Array.from({ length: width }, (_, i) => header[i] || `Столбец ${i + 1}`);
+  const featureCol = header.findIndex(x => /классовые умения/i.test(x));
+  if (featureCol >= 0) {
+    const features = new Map();
+    let last = 0;
+    for (const m of String(entry.h || '').matchAll(/^Уровень (\d+):\s*(.+)$/gm)) {
+      const level = Number(m[1]);
+      if (level < last || level < 1 || level > 20) break;
+      last = level;
+      if (!features.has(level)) features.set(level, []);
+      features.get(level).push(m[2].trim());
+    }
+    for (const row of rows) {
+      const names = features.get(Number(row[0]));
+      if (!row[featureCol] && names?.length) row[featureCol] = names.join(', ');
+    }
+  }
+  return [header, ...rows];
+}
+
 export function renderTable(tb) {
   if (!tb?.length) return el('div');
   const wrap = el('div', { class: 'table-wrap' });
   const table = el('table', { class: 'table' });
   const [head, ...rows] = tb;
   if (head) table.append(el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))));
-  table.append(el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, c))))));
+  table.append(el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, inlineFormat(c)))))));
   wrap.append(table);
   return wrap;
 }

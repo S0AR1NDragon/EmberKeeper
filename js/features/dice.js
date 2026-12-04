@@ -43,7 +43,9 @@ export function parseFormula(raw) {
   const terms = [];
   let m, lastIndex = 0;
   TOKEN_RE.lastIndex = 0;
-  const cleaned = text.replace(/\s+/g, '');
+  let cleaned = text.replace(/\s+/g, '');
+  // Константа перед костями тоже должна войти в сумму: 3+2d6.
+  if (/^\d+(?=[+-])/.test(cleaned)) cleaned = '+' + cleaned;
   if (!/^[+-]?(\d*d(\d+|%)|(\d*d(\d+|%))(kh|kl)\d*|\d+)([+-](\d*d(\d+|%)|\d+))*$/i.test(cleaned)) return null;
 
   while ((m = TOKEN_RE.exec(cleaned)) !== null) {
