@@ -3,6 +3,7 @@ name: check
 on:
   push:
     branches: ['**']
+    paths-ignore: ['license-revocations.json']
   pull_request:
   workflow_dispatch:
 

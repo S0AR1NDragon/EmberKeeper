@@ -11,6 +11,7 @@ name: build installers
 on:
   push:
     branches: ['**']
+    paths-ignore: ['license-revocations.json']
     tags: ['v*', 'emberkeeper-v*']
   pull_request:
   workflow_dispatch:
