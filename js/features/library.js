@@ -13,7 +13,7 @@ export const CATS = [
   { id: 'items', label: 'Предметы', icon: 'chest' },
   { id: 'feats', label: 'Черты', icon: 'star' },
   { id: 'classes', label: 'Классы', icon: 'shield' },
-  { id: 'races', label: 'Виды', icon: 'leaf' },
+  { id: 'races', label: 'Виды', icon: 'user' },
   { id: 'backgrounds', label: 'Предыстории', icon: 'scroll' },
   { id: 'bestiary', label: 'Бестиарий', icon: 'skull' },
 ];
@@ -97,15 +97,26 @@ export function renderLibrary(view, header, opts = {}) {
     subclass: '',
   };
 
-  const catNav = el('aside', { class: 'lib-cats' });
+  const catNav = el('nav', { class: 'lib-cats', 'aria-label': 'Разделы библиотеки' });
   const filtersHost = el('div', { class: 'lib-filters' });
+  const search = el('input', {
+    class: 'input lib-search-input', type: 'search', 'aria-label': 'Поиск по библиотеке',
+    placeholder: 'Название или текст…', value: state.q,
+    oninput: debounce(e => { state.q = e.target.value.trim(); renderList(); }, 160),
+  });
+  const listHeader = el('div', { class: 'lib-list-header' });
+  const backButton = el('button', { class: 'lib-back', onclick: () => { page.classList.remove('is-reading'); listHost.focus(); } },
+    icon('chevron-left'), 'К списку');
   const listHost = el('div', { class: 'lib-list', tabindex: '0' });
   const detailHost = el('section', { class: 'lib-detail' });
 
   const layout = el('div', { class: 'lib-layout' },
     catNav,
-    el('div', { class: 'lib-mid' }, filtersHost, listHost),
-    detailHost,
+    el('div', { class: 'lib-mid' },
+      listHeader,
+      el('div', { class: 'lib-search' }, el('div', { class: 'searchbox' }, icon('search'), search)),
+      filtersHost, listHost),
+    el('div', { class: 'lib-reading' }, backButton, detailHost),
   );
   const page = el('div', { class: 'page lib-page' }, layout);
   view.replaceChildren(page);
@@ -119,17 +130,10 @@ export function renderLibrary(view, header, opts = {}) {
     el('div', { class: 'crumb' },
       el('span', { class: 'k' }, 'Библиотека'),
       icon('chevron-right', 'i', { width: '12px', height: '12px' }),
-      el('span', { class: 'v' }, 'правила и бестиарий'),
+      el('span', { class: 'v' }, 'Ваш справочник'),
     ),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
-      el('div', { class: 'searchbox' },
-        icon('search'),
-        el('input', {
-          class: 'input', placeholder: 'Поиск по названию и тексту…', value: state.q,
-          oninput: debounce(e => { state.q = e.target.value.trim(); renderList(); }, 160),
-        }),
-      ),
       edSeg,
     ),
   );
@@ -154,17 +158,15 @@ export function renderLibrary(view, header, opts = {}) {
     const counts = {};
     for (const c of CATS) counts[c.id] = library.list(state.ed, c.id).length;
     catNav.replaceChildren(
-      el('div', { class: 'kicker', style: { padding: '0 8px 8px' } }, 'Разделы'),
       ...CATS.map(c => el('button', {
         class: 'lib-cat' + (state.cat === c.id ? ' on' : ''),
-        onclick: () => { state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; detailHost.scrollTop = 0; renderCatNav(); renderList(); renderDetail(); },
+        'aria-current': state.cat === c.id ? 'page' : null,
+        onclick: () => { page.classList.remove('is-reading'); state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; detailHost.scrollTop = 0; renderCatNav(); renderList(); renderDetail(); },
       },
         icon(c.icon),
         el('span', { class: 'l' }, c.label),
         el('span', { class: 'n' }, String(counts[c.id])),
       )),
-      el('div', { class: 'divider' }),
-      el('div', { class: 'tiny faint', style: { padding: '0 8px' } }, `данные dnd.su · ${state.ed}`),
     );
   }
 
@@ -237,12 +239,13 @@ export function renderLibrary(view, header, opts = {}) {
       mk('ОП', 'cr', ['0-0.25', '0.25-1', '1-3', '3-5', '5-10', '10-17', '17-31'].map(s => s));
     }
     const count = currentList().length;
-    filtersHost.replaceChildren(
-      el('div', { class: 'row between', style: { gap: '6px' } },
-        el('div', { class: 'row tight', style: { flex: 1, flexWrap: 'wrap' } }, ...row.childNodes),
-        el('span', { class: 'tiny faint nowrap' }, `${count} шт.`),
-      ),
-    );
+    const category = CATS.find(c => c.id === state.cat);
+    listHeader.replaceChildren(el('div', {},
+      el('span', { class: 'lib-list-eyebrow' }, 'РАЗДЕЛ СПРАВОЧНИКА'),
+      el('div', { class: 'lib-list-title' }, category?.label || 'Статьи'),
+      el('span', { class: 'lib-list-count' }, `${count} записей · ${state.ed}`)));
+    filtersHost.replaceChildren(...row.childNodes);
+    filtersHost.hidden = !filtersHost.childNodes.length;
   }
 
   function renderList() {
@@ -251,13 +254,16 @@ export function renderLibrary(view, header, opts = {}) {
     const CAP = 400;
     const shown = list.slice(0, CAP);
     if (!list.length) {
+      state.selected = null; renderDetail();
       listHost.replaceChildren(emptyState({ icon: 'search', title: 'Ничего не найдено', text: 'Измените запрос или сбросьте фильтры.' }));
       return;
     }
+    if (!shown.some(e => e.n === state.selected)) { state.selected = shown[0]?.n || null; state.tab = 'main'; detailHost.scrollTop = 0; renderDetail(); }
     listHost.replaceChildren(...[
       ...shown.map(e => el('button', {
         class: 'lib-item' + (state.selected === e.n ? ' on' : ''),
-        onclick: () => { state.selected = e.n; state.tab = 'main'; detailHost.scrollTop = 0; renderList(); renderDetail(); },
+        'aria-current': state.selected === e.n ? 'true' : null,
+        onclick: () => { state.selected = e.n; state.tab = 'main'; detailHost.scrollTop = 0; page.classList.add('is-reading'); renderList(); renderDetail(); },
       },
         el('div', { class: 't' }, e.n),
         el('div', { class: 's' },
@@ -375,7 +381,13 @@ export function renderLibrary(view, header, opts = {}) {
     }
     if (e.s && (state.cat === 'spells' || state.cat === 'feats')) wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
     if (state.cat === 'classes' && e.tb?.length) {
-      wrap.append(el('h3', {}, 'Развитие класса'), renderTable(classProgression(e, selectedClassSection(e)), { classTable: true }));
+      const progression = renderTable(classProgression(e, selectedClassSection(e)), { classTable: true });
+      const scrollTable = delta => progression.scrollBy({ left: delta, behavior: 'smooth' });
+      wrap.append(el('div', { class: 'class-table-heading' }, el('h3', {}, 'Развитие класса'),
+        el('div', { class: 'class-table-tools' },
+          el('span', { class: 'class-table-hint' }, 'Все 20 уровней · таблицу можно прокручивать'),
+          el('button', { class: 'class-table-arrow', 'aria-label': 'Прокрутить таблицу влево', onclick: () => scrollTable(-300) }, icon('chevron-left')),
+          el('button', { class: 'class-table-arrow', 'aria-label': 'Прокрутить таблицу вправо', onclick: () => scrollTable(300) }, icon('chevron-right')))), progression);
       if (!classParts.subclasses.length) wrap.append(el('div', { class: 'tiny faint' }, 'Подклассы не выделены в имеющихся данных для этого класса и редакции.'));
       if (state.ed === '2014') wrap.append(el('div', { class: 'tiny faint' }, 'Офлайн-данные могут не содержать полного описания умений.'));
     }

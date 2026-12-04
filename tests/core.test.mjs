@@ -972,6 +972,46 @@ await test('страница класса: выбор подкласса и за
   } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
 });
 
+await test('библиотека: поиск, категории, возврат к списку и прокрутка таблицы', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    assert.equal(view.querySelectorAll('.lib-cats .lib-cat').length, 7);
+    assert.equal(view.querySelector('.lib-cats .on').textContent.includes('Классы'), true);
+    const search = view.querySelector('input[aria-label="Поиск по библиотеке"]');
+    search.value = 'Колдун'; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.ok([...view.querySelectorAll('.lib-item')].some(x => x.querySelector('.t')?.textContent === 'Колдун'));
+    [...view.querySelectorAll('.lib-item')].find(x => x.querySelector('.t')?.textContent === 'Колдун').click();
+    assert.ok(view.querySelector('.lib-page').classList.contains('is-reading'));
+    assert.match(view.querySelector('.detail-title').textContent, /Колдун/);
+    const table = view.querySelector('.class-table-wrap');
+    let amount = null; table.scrollBy = opts => { amount = opts.left; };
+    view.querySelector('button[aria-label="Прокрутить таблицу вправо"]').click();
+    assert.equal(amount, 300);
+    view.querySelector('.lib-back').click();
+    assert.ok(!view.querySelector('.lib-page').classList.contains('is-reading'));
+    search.value = 'несуществующий запрос 73495'; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.match(view.querySelector('.lib-list').textContent, /Ничего не найдено/);
+    assert.ok(!view.querySelector('.detail-title'), 'скрыта не соответствующая поиску статья');
+    search.value = ''; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    [...view.querySelectorAll('.lib-cats button')].find(x => x.textContent.includes('Предметы')).click();
+    assert.match(view.querySelector('.lib-list-title').textContent, /Предметы/);
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
 await test('все классы 2024 используют общий шаблон атрибутов, таблицы и подклассов', async () => {
   const { JSDOM } = await import('jsdom');
   const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
