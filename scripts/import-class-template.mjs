@@ -24,7 +24,19 @@ export function normalizeClassTemplate(record) {
   if (subs.some(x => !x.h)) fail(`${n}: раздел не содержит текста статьи`);
   if (new Set(subs.map(x => x.n)).size !== subs.length) fail(`${n}: одинаковые имена разделов`);
   const source = string(record.source, 'source', true);
-  return { n, e, s: '', h, p: source ? [`Источник: ${source}`] : [], tb: record.progression, subs };
+  const options = record.options == null ? [] : record.options;
+  if (!Array.isArray(options)) fail(`${n}: options — массив вкладок`);
+  const normalizedOptions = options.map((o, i) => {
+    const name = string(o?.name, `${n}: options[${i}].name`).trim();
+    if (o.kind !== 'table' && o.kind !== 'options') fail(`${n}: options[${i}].kind — table или options`);
+    if (!Array.isArray(o.items) || !o.items.length) fail(`${n}: options[${i}].items — непустой массив`);
+    const items = o.items.map((item, j) => ({ n: string(item?.name, `${name}: items[${j}].name`), h: cleanArticleText(string(item?.text, `${name}: items[${j}].text`)) }));
+    if (items.some(item => !item.h)) fail(`${name}: пустой текст`);
+    const columns = o.kind === 'table' ? o.columns : undefined;
+    if (o.kind === 'table' && (!Array.isArray(columns) || columns.length !== 2 || columns.some(x => typeof x !== 'string' || !x.trim()))) fail(`${name}: columns — два заголовка таблицы`);
+    return { name, kind: o.kind, ...(columns ? { columns } : {}), items };
+  });
+  return { n, e, s: '', h, p: source ? [`Источник: ${source}`] : [], tb: record.progression, subs, ...(normalizedOptions.length ? { options: normalizedOptions } : {}) };
 }
 
 export function mergeClassTemplate(library, input) {

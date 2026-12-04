@@ -112,7 +112,7 @@ export function renderLibrary(view, header, opts = {}) {
 
   const edSeg = segmented([{ id: '2014', label: '2014' }, { id: '2024', label: '2024' }], {
     value: state.ed,
-    onPick: (v) => { state.ed = v; state.selected = null; renderList(); renderCatNav(); renderDetail(); },
+    onPick: (v) => { state.ed = v; state.selected = null; state.tab = 'main'; detailHost.scrollTop = 0; renderList(); renderCatNav(); renderDetail(); },
   });
 
   header.replaceChildren(
@@ -157,7 +157,7 @@ export function renderLibrary(view, header, opts = {}) {
       el('div', { class: 'kicker', style: { padding: '0 8px 8px' } }, 'Разделы'),
       ...CATS.map(c => el('button', {
         class: 'lib-cat' + (state.cat === c.id ? ' on' : ''),
-        onclick: () => { state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; renderCatNav(); renderList(); renderDetail(); },
+        onclick: () => { state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; detailHost.scrollTop = 0; renderCatNav(); renderList(); renderDetail(); },
       },
         icon(c.icon),
         el('span', { class: 'l' }, c.label),
@@ -257,7 +257,7 @@ export function renderLibrary(view, header, opts = {}) {
     listHost.replaceChildren(...[
       ...shown.map(e => el('button', {
         class: 'lib-item' + (state.selected === e.n ? ' on' : ''),
-        onclick: () => { state.selected = e.n; state.tab = 'main'; renderList(); renderDetail(); },
+        onclick: () => { state.selected = e.n; state.tab = 'main'; detailHost.scrollTop = 0; renderList(); renderDetail(); },
       },
         el('div', { class: 't' }, e.n),
         el('div', { class: 's' },
@@ -297,7 +297,10 @@ export function renderLibrary(view, header, opts = {}) {
     if (e.at) meta.push(`источник: ${e.at}`);
     const tabs = [{ id: 'main', label: 'Описание' }];
     if (state.cat !== 'classes' && e.subs?.length) tabs.push({ id: 'subs', label: `Разделы (${e.subs.length})` });
-    if (state.cat === 'classes') tabs.push({ id: 'features', label: 'Умения' });
+    if (state.cat === 'classes') {
+      tabs.push({ id: 'features', label: 'Умения' });
+      classOptions(e, state.ed).forEach((option, i) => tabs.push({ id: `option-${i}`, label: option.name }));
+    }
     if (e.tb?.length && state.cat !== 'classes') tabs.push({ id: 'table', label: 'Таблица' });
 
     const head = el('div', { class: 'detail-head' },
@@ -310,19 +313,46 @@ export function renderLibrary(view, header, opts = {}) {
       iconBtn('copy', 'Скопировать', () => copy(e.n), 'ghost'),
     );
 
-    const tabbar = el('div', { class: 'seg', style: { margin: '14px 0 4px' } },
+    const tabbar = el('div', { class: 'seg lib-tabs', style: { margin: '14px 0 4px' }, 'aria-label': 'Разделы статьи' },
       ...tabs.map(t => el('button', {
         class: state.tab === t.id ? 'on' : '', onclick: () => { state.tab = t.id; renderDetail(); },
       }, t.label)),
     );
 
     const bodyHost = el('div', { class: 'detail-body' });
-    if (state.tab === 'subs') renderSubs(bodyHost, e);
+    if (state.tab.startsWith('option-') && state.cat === 'classes') renderClassOption(bodyHost, classOptions(e, state.ed)[Number(state.tab.slice(7))]);
+    else if (state.tab === 'subs') renderSubs(bodyHost, e);
     else if (state.tab === 'features') renderClassFeatures(bodyHost, e);
     else if (state.tab === 'table') bodyHost.append(renderTable(e.tb));
     else bodyHost.append(renderEntryMain(e));
 
-    detailHost.append(el('div', { class: 'detail' }, head, tabbar, bodyHost));
+    const picker = state.cat === 'classes' ? renderClassPicker(e) : null;
+    detailHost.append(el('div', { class: 'detail' + (state.cat === 'classes' ? ' class-detail' : '') }, head, tabbar, picker, bodyHost));
+  }
+
+  function selectedClassSection(e) {
+    const parts = splitClassSubclasses(e, state.ed);
+    return state.subclassKey === `${state.ed}|${e.n}` && state.subclass !== '' ? parts.subclasses[Number(state.subclass)] : null;
+  }
+
+  function renderClassPicker(e) {
+    const parts = splitClassSubclasses(e, state.ed);
+    if (!parts.subclasses.length) return null;
+    const options = [{ value: '', label: 'Без подкласса' }, ...parts.subclasses.map((s, i) => ({ value: String(i), label: s.name }))];
+    const selected = state.subclassKey === `${state.ed}|${e.n}` ? state.subclass : '';
+    const picker = select(options, selected, { 'aria-label': 'Подкласс или раздел', onchange: event => {
+      state.subclass = event.target.value; state.subclassKey = `${state.ed}|${e.n}`; renderDetail();
+    } });
+    return el('div', { class: 'class-sub-picker' }, el('label', {}, 'Подкласс или раздел'), picker);
+  }
+
+  function renderClassOption(host, option) {
+    if (!option) return;
+    const wrap = el('div', { class: 'prose class-option-content' }, el('h3', {}, option.name));
+    if (option.text) wrap.append(proseHtml(option.text));
+    else if (option.kind === 'table') wrap.append(renderTable([option.columns || ['Бросок', 'Эффект'], ...option.items.map(item => [item.n, item.h])]));
+    else for (const item of option.items || []) wrap.append(el('details', { class: 'sub-card' }, el('summary', {}, el('b', {}, item.n)), proseHtml(item.h)));
+    host.append(wrap);
   }
 
   function renderEntryMain(e) {
@@ -345,19 +375,20 @@ export function renderLibrary(view, header, opts = {}) {
     }
     if (e.s && (state.cat === 'spells' || state.cat === 'feats')) wrap.append(el('div', { class: 'badge gold', style: { marginBottom: '10px' } }, e.s));
     if (state.cat === 'classes' && e.tb?.length) {
-      if (classParts.subclasses.length) {
-        const options = [{ value: '', label: 'Без подкласса' }, ...classParts.subclasses.map((s, i) => ({ value: String(i), label: s.name }))];
-        const selected = state.subclassKey === `${state.ed}|${e.n}` ? state.subclass : '';
-        const picker = select(options, selected, { 'aria-label': 'Подкласс или раздел', onchange: (event) => { state.subclass = event.target.value; state.subclassKey = `${state.ed}|${e.n}`; renderDetail(); } });
-        wrap.append(el('div', { class: 'class-sub-picker' }, el('label', {}, 'Подкласс или раздел'), picker));
-      }
-      wrap.append(el('h3', {}, 'Развитие класса'), renderTable(classProgression(e)));
+      wrap.append(el('h3', {}, 'Развитие класса'), renderTable(classProgression(e, selectedClassSection(e)), { classTable: true }));
       if (!classParts.subclasses.length) wrap.append(el('div', { class: 'tiny faint' }, 'Подклассы не выделены в имеющихся данных для этого класса и редакции.'));
       if (state.ed === '2014') wrap.append(el('div', { class: 'tiny faint' }, 'Офлайн-данные могут не содержать полного описания умений.'));
     }
     if (e.h) {
       const text = state.cat === 'classes' ? removeFlattenedClassTable(classParts.base) : e.h;
-      wrap.append(proseHtml(text));
+      const formatted = state.cat === 'classes' ? splitClassAttributes(text, state.ed) : { before: text, attributes: [] };
+      if (state.cat === 'classes' && !formatted.attributes.length) wrap.append(el('div', { class: 'tiny faint' }, 'Ключевые атрибуты не выделены в имеющихся данных этой редакции.'));
+      wrap.append(proseHtml(formatted.before));
+      if (formatted.attributes.length) {
+        wrap.append(el('h3', { class: 'class-section-heading' }, formatted.title));
+        wrap.append(el('div', { class: 'class-attributes' }, ...formatted.attributes.map(field => el('div', { class: 'class-attribute' }, el('b', {}, field.name), el('div', {}, ...field.value.split('\n').map((line, i) => el('div', {}, inlineFormat(line))))))));
+        wrap.append(proseHtml(formatted.after));
+      }
       const chosen = state.subclassKey === `${state.ed}|${e.n}` && state.subclass !== '' ? classParts?.subclasses[Number(state.subclass)] : null;
       if (chosen) wrap.append(el('section', { class: 'class-subsection' }, el('h3', {}, chosen.name), proseHtml(chosen.text)));
     }
@@ -379,7 +410,7 @@ export function renderLibrary(view, header, opts = {}) {
 
   function renderClassFeatures(host, e) {
     const parts = splitClassSubclasses(e, state.ed);
-    const chosen = state.subclassKey === `${state.ed}|${e.n}` && state.subclass !== '' ? parts.subclasses[Number(state.subclass)] : null;
+    const chosen = selectedClassSection(e);
     const feats = parseClassFeatures({ h: parts.base + (chosen ? '\n' + chosen.text : '') });
     if (!feats.length) { host.append(el('div', { class: 'muted' }, 'Умения не распознаны в тексте источника.')); return; }
     const byLevel = new Map();
@@ -529,7 +560,7 @@ export function proseHtml(text) {
       continue;
     }
     list = null;
-    if (/^[А-ЯЁ0-9 ,«»—-]{3,90}$/.test(line) && /^\d{1,2}(?:-й|-го)?\s+уровень,?\s+умение/i.test((lines[i + 1] || '').trim())) {
+    if ((/^[А-ЯЁ0-9 ,«»—-]{3,90}$/.test(line) && (i === 0 || !lines[i - 1].trim())) || (/^[А-ЯЁA-Z][^\n]{1,100}$/.test(line) && /^\d{1,2}(?:-й|-го)?\s+уровень,?\s+(?:опциональное\s+)?умение/i.test((lines[i + 1] || '').trim()))) {
       frag.append(el('h4', { class: 'class-feature-heading' }, line));
       continue;
     }
@@ -565,6 +596,11 @@ export function diceExpressions(text) {
   for (const match of String(text || '').matchAll(re)) {
     const value = match[0];
     if (!/[dк]\d/i.test(value)) continue;
+    // Не создаём кнопку для части выражения с переменными, умножением,
+    // делением или другой операцией, которую движок бросков не вычисляет.
+    const before = String(text).slice(0, match.index);
+    const after = String(text).slice(match.index + value.length);
+    if (/[\p{L}\p{N})][ \t]*[+−*/×÷-][ \t]*$/u.test(before) || /^[ \t]*[+−*/×÷-][ \t]*[\p{L}\p{N}(]/u.test(after)) continue;
     const formula = value.replace(/к/gi, 'd').replace(/−/g, '-').replace(/\s/g, '');
     if (parseFormula(formula)) out.push({ index: match.index, text: value, formula });
   }
@@ -594,10 +630,14 @@ function attachInlineRolls(root) {
 
 // Нормализованный шаблон: base — текст класса, sections — отделённые
 // разделы исходника (в том числе подклассы и дополнительные правила).
+function isSupplementaryClassSection(name) {
+  return /^(?:Углублённая предыстория|Боевые стили|Таинственные воззвания|Инфузии изобретателя)/i.test(name || '');
+}
+
 export function splitClassSubclasses(entry, edition) {
   const text = String(entry.h || '');
   const sections = Array.isArray(entry.subs) ? entry.subs : [];
-  const subclasses = sections.filter(s => s && typeof s.n === 'string' && typeof s.h === 'string' && s.h.trim())
+  const subclasses = sections.filter(s => s && typeof s.n === 'string' && typeof s.h === 'string' && s.h.trim() && !isSupplementaryClassSection(s.n))
     .map(s => ({ name: s.n.split(/\s+Источник:/i)[0].slice(0, 120).trim(), text: s.h }));
   let base = text;
   // В старом экспорте 2024 все подразделы дополнительно продублированы в h.
@@ -608,6 +648,69 @@ export function splitClassSubclasses(entry, edition) {
     if (start >= 0 && text.indexOf(marker, start + 1) < 0) base = text.slice(0, start).trimEnd();
   }
   return { base, subclasses };
+}
+
+// Структура атрибутов в обеих редакциях. При неизвестном формате возвращаем
+// исходный текст без изменений, чтобы не потерять новые поля при обновлении.
+export function splitClassAttributes(text, edition) {
+  text = String(text || '');
+  const fallback = { before: text, title: '', attributes: [], after: '' };
+  if (edition === '2014') {
+    const block = /^ХИТЫ\n([\s\S]*?)^ВЛАДЕНИЕ\n([\s\S]*?)^СНАРЯЖЕНИЕ\n([\s\S]*?)(?=^[А-ЯЁA-Z][^\n]{1,100}\n\d{1,2}(?:-й|-го)?[ \t]+уровень,?[ \t]+(?:опциональное[ \t]+)?умение)/m.exec(text);
+    if (!block) return fallback;
+    const fields = [];
+    for (const line of (block[1] + block[2]).trim().split('\n')) {
+      if (!line.trim()) continue;
+      const field = line.match(/^([^:]{2,50}):\s*(.+)$/);
+      if (!field) {
+        fields.push({ name: 'Дополнительные сведения', value: line.trim() });
+      } else fields.push({ name: field[1].trim(), value: field[2].trim() });
+    }
+    const equipment = block[3].trim();
+    if (!equipment || !fields.some(x => /^Кость хитов$/i.test(x.name)) || !fields.some(x => /^Спасброски$/i.test(x.name)) || !fields.some(x => /^Навыки$/i.test(x.name))) return fallback;
+    fields.push({ name: 'Начальное снаряжение', value: equipment });
+    return { before: text.slice(0, block.index), title: 'Ключевые атрибуты', attributes: fields, after: text.slice(block.index + block[0].length) };
+  }
+  if (edition !== '2024') return fallback;
+  const match = /^Ключевые атрибуты[^\n]*\n([\s\S]*?)(?=^Уровень\s+1:)/m.exec(text);
+  if (!match) return { before: text, title: '', attributes: [], after: '' };
+  const heading = /^Ключевые атрибуты[^\n]*/.exec(match[0])[0];
+  const labels = /^(Основная характеристика|Кость хитов|Хиты за уровень|Владение спасбросками|Владение навыками|Владение оружием|Владение инструментами|Тренированность с доспехами|Начальное снаряжение)$/gm;
+  const fields = [...match[1].matchAll(labels)];
+  const attributes = fields.map((field, i) => ({ name: field[1], value: match[1].slice(field.index + field[0].length, fields[i + 1]?.index ?? match[1].length).trim() }));
+  if (match[1].slice(0, fields[0]?.index ?? 0).trim() || !attributes.some(x => x.name === 'Основная характеристика') || !attributes.some(x => x.name === 'Начальное снаряжение') || attributes.some(x => !x.value)) {
+    return { before: text, title: '', attributes: [], after: '' };
+  }
+  return { before: text.slice(0, match.index), title: heading, attributes, after: text.slice(match.index + match[0].length) };
+}
+
+// Разделы старого экспорта, где варианты уже присутствуют внутри h.
+// Границы проверяются целиком; при их отсутствии исходный текст не меняется.
+export function classOptions(entry, edition) {
+  const options = Array.isArray(entry.options) ? [...entry.options] : [];
+  if (edition !== '2014') return options;
+  for (const section of entry.subs || []) if (isSupplementaryClassSection(section.n) && section.h?.trim()) {
+    options.push({ name: section.n, text: section.h });
+  }
+  const ranges = {
+    'Колдун': ['Воззвания', '\nТаинственные воззвания\nИсточник:', '\nПотусторонние покровители\n'],
+    'Чародей': ['Метамагия', '\nАккуратное заклинание\n', '\nУВЕЛИЧЕНИЕ ХАРАКТЕРИСТИК\n4-й уровень'],
+    'Изобретатель': ['Инфузии', '\nИнфузии изобретателя\n', '\nСпециализации изобретателя\n'],
+  };
+  const range = ranges[entry.n];
+  if (range && !options.some(o => o.name === range[0])) {
+    const text = String(entry.h || '');
+    const start = text.indexOf(range[1]);
+    const end = start < 0 ? -1 : text.indexOf(range[2], start + range[1].length);
+    if (start >= 0 && end > start) {
+      let section = text.slice(start, end).trim();
+      // Исключительно служебные элементы фильтра сайта, не правила.
+      section = section.replace(/\nСортировка:• По уровню\n• По названию\n\nИсточники:• PH\n• XGE\n• TCE\n\nДоговор:• Клинок\n• Гримуар\n• Цепь\n• Талисман\n/g, '\n');
+      section = section.replace(/\nСортировка: • По уровню\n• По названию\n/g, '\n');
+      options.push({ name: range[0], text: section });
+    }
+  }
+  return options;
 }
 
 /** Убирает только полный набор из 20 склеенных строк таблицы, сохраняя остальной текст. */
@@ -628,7 +731,7 @@ export function removeFlattenedClassTable(text) {
 }
 
 /** Нормализует многострочную шапку и добавляет только явно указанные умения 2024. */
-export function classProgression(entry) {
+export function classProgression(entry, selected = null) {
   const tb = entry.tb || [];
   const rowIndex = tb.findIndex(row => Array.isArray(row) && String(row[0]) === '1');
   if (rowIndex < 1) return tb;
@@ -657,16 +760,33 @@ export function classProgression(entry) {
       if (!row[featureCol] && names?.length) row[featureCol] = names.join(', ');
     }
   }
+  const col = header.findIndex(x => /умения/i.test(x));
+  if (selected && col >= 0) {
+    const byLevel = new Map();
+    for (const feature of parseClassFeatures({ h: selected.text })) {
+      if (!byLevel.has(feature.level)) byLevel.set(feature.level, []);
+      byLevel.get(feature.level).push(feature.name);
+    }
+    for (const row of rows) {
+      const names = byLevel.get(Number(row[0]));
+      if (!names?.length) continue;
+      const existing = String(row[col] || '');
+      row[col] = /Умение подкласса/i.test(existing)
+        ? existing.replace(/Умение подкласса/gi, names.join(', '))
+        : [existing.replace(/^[-—]$/, ''), ...names].filter(Boolean).join(', ');
+    }
+  }
   return [header, ...rows];
 }
 
-export function renderTable(tb) {
+export function renderTable(tb, { classTable = false } = {}) {
   if (!tb?.length) return el('div');
-  const wrap = el('div', { class: 'table-wrap' });
-  const table = el('table', { class: 'table' });
+  const wrap = el('div', { class: 'table-wrap' + (classTable ? ' class-table-wrap' : ''), tabindex: '0', 'aria-label': classTable ? 'Таблица развития класса, прокручивается горизонтально' : 'Таблица' });
+  const table = el('table', { class: 'table' + (classTable ? ' class-table' : '') });
   const [head, ...rows] = tb;
-  if (head) table.append(el('thead', {}, el('tr', {}, ...head.map(h => el('th', {}, h)))));
-  table.append(el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map(c => el('td', {}, inlineFormat(c)))))));
+  const featureIndex = classTable ? head.findIndex(h => /умения/i.test(h)) : -1;
+  if (head) table.append(el('thead', {}, el('tr', {}, ...head.map((h, i) => el('th', { class: i === featureIndex ? 'class-table-features' : '' }, h)))));
+  table.append(el('tbody', {}, ...rows.map(r => el('tr', {}, ...r.map((c, i) => el('td', { class: i === featureIndex ? 'class-table-features' : '' }, inlineFormat(c || (classTable ? '—' : ''))))))));
   wrap.append(table);
   return wrap;
 }
@@ -677,7 +797,7 @@ export function parseClassFeatures(entry) {
   const text = String(entry.h || '');
   const headings = [];
   for (const m of text.matchAll(/^[ \t]*Уровень[ \t]+(\d{1,2}):[ \t]*(.+)$/gm)) headings.push({ index: m.index, end: m.index + m[0].length, level: Number(m[1]), name: m[2].trim() });
-  for (const m of text.matchAll(/^([А-ЯЁ0-9 ,«»—-]{3,90})\n(\d{1,2})(?:-й|-го)?[ \t]+уровень,?[ \t]+умение[^\n]*/gm)) headings.push({ index: m.index, end: m.index + m[0].length, level: Number(m[2]), name: m[1].trim() });
+  for (const m of text.matchAll(/^([А-ЯЁA-Z][^\n]{1,100})\n(\d{1,2})(?:-й|-го)?[ \t]+уровень,?[ \t]+(?:опциональное[ \t]+)?умение[^\n]*/gm)) headings.push({ index: m.index, end: m.index + m[0].length, level: Number(m[2]), name: m[1].trim() });
   headings.sort((a, b) => a.index - b.index);
   return headings.map((m, i) => ({ level: m.level, name: m.name,
     text: text.slice(m.end, headings[i + 1]?.index ?? text.length).trim(),

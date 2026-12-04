@@ -12,7 +12,7 @@
 import { db } from './core/db.js';
 import { el, clamp } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
-import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses } from './features/library.js';
+import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses, splitClassAttributes, classOptions } from './features/library.js';
 import { cleanArticleText } from './core/library-clean.js';
 import { rollFormula, describeRoll } from './features/dice.js';
 
@@ -1018,25 +1018,44 @@ function openLibEntry(cat, entry) {
   if (entry.cr) parts.push(`ОП ${entry.cr}`);
   if (entry.typ) parts.push(entry.typ);
   const content = [];
-  if (cat === 'classes' && entry.tb?.length) {
-    const [head, ...rows] = classProgression(entry);
-    content.push(el('div', { class: 'table-wrap' }, el('table', { class: 'table' },
-      el('thead', {}, el('tr', {}, ...head.map(v => el('th', {}, v)))),
-      el('tbody', {}, ...rows.map(row => el('tr', {}, ...row.map(v => el('td', {}, playerLibraryText(v)))))),
+  const tableHost = el('div');
+  function drawProgression(section = null) {
+    if (!entry.tb?.length) return;
+    const [head, ...rows] = classProgression(entry, section);
+    const featureIndex = head.findIndex(h => /умения/i.test(h));
+    tableHost.replaceChildren(el('div', { class: 'table-wrap class-table-wrap', tabindex: '0' }, el('table', { class: 'table class-table' },
+      el('thead', {}, el('tr', {}, ...head.map((v, i) => el('th', { class: i === featureIndex ? 'class-table-features' : '' }, v)))),
+      el('tbody', {}, ...rows.map(row => el('tr', {}, ...row.map((v, i) => el('td', { class: i === featureIndex ? 'class-table-features' : '' }, playerLibraryText(v || '—')))))),
     )));
   }
+  if (cat === 'classes' && entry.tb?.length) { drawProgression(); content.push(tableHost); }
   const partsClass = cat === 'classes' ? splitClassSubclasses(entry, S.lib?.ed || '2014') : null;
   const body = [ ...(entry.p || []), entry.s, partsClass ? removeFlattenedClassTable(partsClass.base) : (entry.h || entry.text || entry.desc || '') ].filter(Boolean).join('\n\n');
   function formatted(text) {
     const host = el('div', { class: 'pa-letter' });
-    for (const raw of cleanArticleText(text).split('\n')) {
-      const line = raw.trim();
+    const lines = cleanArticleText(text).split('\n');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i].trim();
       if (!line) continue;
-      const heading = /^Уровень\s+\d{1,2}:/.test(line);
+      const heading = /^Уровень\s+\d{1,2}:/.test(line) || (/^[А-ЯЁA-Z][^\n]{1,100}$/.test(line) && /^\d{1,2}(?:-й|-го)?\s+уровень,?\s+(?:опциональное\s+)?умение/i.test((lines[i + 1] || '').trim()));
       host.append(el(heading ? 'h4' : 'p', heading ? { class: 'class-feature-heading' } : {}, playerLibraryText(line)));
     }
     return host;
   }
+  function formattedClassBody(text) {
+    const parsed = splitClassAttributes(text, S.lib?.ed || '2014');
+    const host = el('div');
+    if (!parsed.attributes.length) host.append(el('div', { class: 'tiny faint' }, 'Ключевые атрибуты не выделены в имеющихся данных этой редакции.'));
+    host.append(formatted(parsed.before));
+    if (parsed.attributes.length) {
+      host.append(el('h3', { class: 'class-section-heading' }, parsed.title));
+      host.append(el('div', { class: 'class-attributes' }, ...parsed.attributes.map(field => el('div', { class: 'class-attribute' },
+        el('b', {}, field.name), el('div', {}, ...field.value.split('\n').map(line => el('div', {}, playerLibraryText(line))))))));
+      host.append(formatted(parsed.after));
+    }
+    return host;
+  }
+  const renderBody = partsClass ? formattedClassBody : formatted;
   if (partsClass?.subclasses.length) {
     const subHost = el('div');
     const picker = el('select', { class: 'input', 'aria-label': 'Подкласс или раздел' },
@@ -1045,11 +1064,30 @@ function openLibEntry(cat, entry) {
     picker.addEventListener('change', () => {
       const selected = picker.value === '' ? null : partsClass.subclasses[Number(picker.value)];
       subHost.replaceChildren(...(selected ? [el('h3', {}, selected.name), formatted(selected.text)] : []));
+      drawProgression(selected);
     });
     content.unshift(el('div', { class: 'class-sub-picker' }, el('label', {}, 'Подкласс или раздел'), picker));
-    content.push(formatted(body || 'Описание отсутствует в офлайн-библиотеке.'), subHost);
-  } else content.push(formatted(body || 'Описание отсутствует в офлайн-библиотеке.'));
+    content.push(renderBody(body || 'Описание отсутствует в офлайн-библиотеке.'), subHost);
+  } else content.push(renderBody(body || 'Описание отсутствует в офлайн-библиотеке.'));
 
+  if (cat === 'classes') {
+    const options = classOptions(entry, S.lib?.ed || '2014');
+    if (options.length) {
+      const optionHost = el('div');
+      const selector = el('select', { class: 'input', 'aria-label': 'Дополнительные разделы класса' },
+        el('option', { value: '' }, 'Дополнительные разделы'),
+        ...options.map((option, i) => el('option', { value: String(i) }, option.name)));
+      selector.addEventListener('change', () => {
+        const option = selector.value === '' ? null : options[Number(selector.value)];
+        optionHost.replaceChildren();
+        if (!option) return;
+        optionHost.append(el('h3', {}, option.name));
+        if (option.text) optionHost.append(formatted(option.text));
+        else for (const item of option.items || []) optionHost.append(el('details', { class: 'sub-card' }, el('summary', {}, item.n), formatted(item.h)));
+      });
+      content.push(el('div', { class: 'class-sub-picker' }, selector), optionHost);
+    }
+  }
   openModal(entry.n || entry.name || 'Статья', [el('div', { class: 'pa-muted' }, parts.join(' · ')), ...content]);
 }
 

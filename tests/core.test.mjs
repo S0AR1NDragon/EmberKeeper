@@ -890,6 +890,8 @@ await test('кости в тексте: одна кнопка на полную 
   assert.equal(result.parts.filter(p => p.type === 'dice').length, 2);
   assert.equal(diceExpressions('урон 4d6kh3')[0].formula, '4d6kh3');
   assert.equal(diceExpressions('10 футов и 5 единиц').length, 0);
+  assert.equal(diceExpressions('5к4×10 зм и 3к4 × 10 зм').length, 0);
+  assert.equal(diceExpressions('1к8 + модификатор').length, 0);
 });
 
 await test('кости в описании: кнопка бросает целое выражение', async () => {
@@ -967,6 +969,132 @@ await test('страница класса: выбор подкласса и за
     picker2.value = '1'; picker2.dispatchEvent(new dom.window.Event('change'));
     assert.match(view.querySelector('.class-subsection').textContent, /Связь с оружием/);
     assert.doesNotMatch(view.querySelector('.class-subsection').textContent, /Боевое превосходство/);
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('все классы 2024 используют общий шаблон атрибутов, таблицы и подклассов', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    for (const entry of data.editions['2024'].classes) {
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === entry.n);
+      assert.ok(button, entry.n); button.click();
+      assert.equal(view.querySelectorAll('.class-table tbody tr').length, 20, entry.n);
+      assert.ok(view.querySelector('select[aria-label="Подкласс или раздел"]'), entry.n);
+      assert.ok(view.querySelectorAll('.class-attribute').length >= 8, entry.n);
+      const attributes = view.querySelector('.class-attributes').textContent;
+      assert.match(attributes, /Владение спасбросками/);
+      assert.match(attributes, /Начальное снаряжение/);
+      assert.ok(view.querySelector('.class-attributes .rollcode'), entry.n);
+      assert.match(view.querySelector('.detail-body').textContent, /Уровень 1:/);
+      assert.ok(!view.querySelector('.class-subsection'), entry.n);
+    }
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('все классы 2014 используют тот же шаблон, отсутствующие сведения не выдуманы', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2014' });
+    await Promise.resolve();
+    for (const entry of data.editions['2014'].classes) {
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === entry.n);
+      assert.ok(button, entry.n); button.click();
+      assert.equal(view.querySelectorAll('.class-table tbody tr').length, 20, entry.n);
+      const attrs = view.querySelector('.class-attributes');
+      if (attrs) {
+        assert.match(attrs.textContent, /Спасброски/, entry.n);
+        assert.match(attrs.textContent, /Начальное снаряжение/, entry.n);
+        assert.ok(attrs.querySelector('.rollcode'), entry.n);
+      } else assert.match(view.querySelector('.detail-body').textContent, /Ключевые атрибуты не выделены/, entry.n);
+      assert.ok([...view.querySelectorAll('.lib-tabs button')].some(n => n.textContent === 'Умения'));
+    }
+    const artificer = data.editions['2014'].classes.find(e => e.n === 'Изобретатель');
+    const attr = mod.splitClassAttributes(mod.removeFlattenedClassTable(artificer.h), '2014');
+    assert.ok(attr.attributes.some(x => /огнестрельное оружие/.test(x.value)), 'дополнительные правила сохранены');
+    const monk = data.editions['2014'].classes.find(e => e.n === 'Монах');
+    assert.ok(mod.parseClassFeatures(monk).some(f => f.name === 'Боевые искусства' && f.level === 1));
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('атрибуты класса: безопасный fallback для неизвестного шаблона', async () => {
+  const { splitClassAttributes } = await import('../js/features/library.js');
+  const input = 'Ключевые атрибуты класса\nНеизвестное поле\nЗначение\nУровень 1: Умение\nОписание';
+  assert.equal(splitClassAttributes(input, '2024').before, input);
+  assert.equal(splitClassAttributes(input, '2014').before, input);
+});
+
+await test('классовые разделы сохранены по редакциям и не содержат мусор', async () => {
+  const { classOptions } = await import('../js/features/library.js');
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const get = (ed, n) => classOptions(data.editions[ed].classes.find(e => e.n === n), ed);
+  assert.ok(get('2024', 'Колдун').find(o => o.name === 'Воззвания').items.some(i => i.n === 'Мучительный взрыв'));
+  const meta = get('2024', 'Чародей').find(o => o.name === 'Метамагия');
+  assert.ok(meta.items.some(i => i.n === 'Ускоренное заклинание'));
+  assert.doesNotMatch(meta.items.find(i => i.n === 'Ускоренное заклинание').h, /Всплесков дикой магии/);
+  const shots = get('2024', 'Воин').find(o => o.name === 'Чародейные выстрелы');
+  assert.ok(get('2024', 'Воин').some(o => o.name === 'Боевые приёмы'));
+  assert.doesNotMatch(shots.items.find(i => i.n === 'Лозовой боеприпас').h, /Заготовленный выстрел|<span|commentsAccess/);
+  assert.match(get('2014', 'Колдун').find(o => o.name === 'Воззвания').text, /ВЕДЬМАЧИЙ ВЗОР/);
+  assert.match(get('2014', 'Чародей').find(o => o.name === 'Метамагия').text, /Удвоенное заклинание/);
+  assert.match(get('2014', 'Изобретатель').find(o => o.name === 'Инфузии').text, /ВОЗВРАЩАЮЩЕЕСЯ ОРУЖИЕ/);
+});
+
+await test('таблица класса учитывает выбранный подкласс без изменения исходника', async () => {
+  const { classProgression, splitClassSubclasses } = await import('../js/features/library.js');
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const entry = data.editions['2024'].classes.find(e => e.n === 'Воин');
+  const before = JSON.stringify(entry.tb);
+  const parts = splitClassSubclasses(entry, '2024');
+  const master = classProgression(entry, parts.subclasses.find(s => s.name === 'Мастер боя'));
+  const knight = classProgression(entry, parts.subclasses.find(s => s.name === 'Мистический рыцарь'));
+  assert.match(master[3][2], /Боевое превосходство/);
+  assert.doesNotMatch(master[3][2], /Связь с оружием/);
+  assert.match(knight[3][2], /Связь с оружием/);
+  assert.equal(JSON.stringify(entry.tb), before);
+});
+
+await test('вкладки вариантов класса открываются и сохраняют броски', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === 'Чародей').click();
+    const tab = [...view.querySelectorAll('.lib-tabs button')].find(n => n.textContent === 'Метамагия');
+    assert.ok(tab); tab.click();
+    assert.match(view.querySelector('.class-option-content').textContent, /Ускоренное заклинание/);
+    const diceTab = [...view.querySelectorAll('.lib-tabs button')].find(n => n.textContent === 'Дикая магия');
+    diceTab.click();
+    assert.ok(view.querySelector('.class-option-content .rollcode'));
+    assert.ok(view.querySelector('select[aria-label="Подкласс или раздел"]'));
   } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
 });
 

@@ -311,6 +311,10 @@ const load = (ed, cat) => {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return []; }
 };
 
+// Дополнительные списки классов хранятся отдельно от статей.
+const optionsPath = path.join(SRC, 'class-options.json');
+const classOptions = fs.existsSync(optionsPath) ? JSON.parse(fs.readFileSync(optionsPath, 'utf8')) : [];
+
 for (const ed of EDITIONS) {
   out.editions[ed] = { bestiary: [] };
   counts[ed] = {};
@@ -337,6 +341,13 @@ for (const ed of EDITIONS) {
       if (Array.isArray(sections) && sections.length) entry.subs = sections
         .filter(s => s && typeof s.n === 'string' && typeof s.h === 'string')
         .map(s => ({ n: cleanText(s.n), h: cleanText(s.h) }));
+      if (cat === 'classes') {
+        const options = classOptions.filter(o => String(o.edition) === ed && o.cls === e.n && Array.isArray(o.items));
+        if (options.length) entry.options = options.map(o => ({ name: cleanText(o.tab), kind: o.kind === 'table' ? 'table' : 'options',
+          ...(Array.isArray(o.columns) ? { columns: cleanList(o.columns) } : {}),
+          items: o.items.filter(i => i && typeof i.n === 'string' && typeof i.h === 'string').map(i => ({ n: cleanText(i.n), h: cleanText(i.h) })) }));
+      }
+
 
       if (cat === 'bestiary') {
         const key = ed + '|' + entry.n;
