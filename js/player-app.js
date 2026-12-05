@@ -15,7 +15,9 @@ import { createMapRenderer } from './features/map.js';
 import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses, splitClassAttributes, classOptions } from './features/library.js';
 import { cleanArticleText } from './core/library-clean.js';
 import { requireLicense, createLicensePanel } from './core/license.js';
-import { rollFormula, describeRoll } from './features/dice.js';
+import { rollFormula, describeRoll, diceSoundControl, diceAppearanceControl } from './features/dice.js';
+import { loadDiceAppearance } from './core/dice-styles.js';
+import { diceFromResult, showDiceRoll, rollId } from './core/dice-visual.js';
 
 /* ================= состояние ================= */
 
@@ -307,6 +309,7 @@ function onMessage(msg) {
       break;
 
     case 'dice':
+      showDiceRoll(msg);
       S.dice.push(msg);
       if (S.dice.length > 60) S.dice.shift();
       if (S.tab === 'dice') renderActive();
@@ -688,7 +691,9 @@ function rollDice(count, sides, { bonus = 0, label = '' } = {}) {
   const total = rolls.reduce((a, b) => a + b, 0) + bonus;
   const formula = `${count}к${sides}${bonus ? signed(bonus) : ''}`;
   S.lastRoll = { total, formula, label, at: Date.now() };
-  send({ type: 'dice', formula, total, rolls, label });
+  const msg = { type: 'dice', id: rollId(), formula, total, rolls, label, dice: diceFromResult({ parts: [{ type: 'dice', sides, rolls }] }), appearance: loadDiceAppearance() };
+  showDiceRoll({ ...msg, from: S.me?.name || 'Я' });
+  send(msg);
   S.dice.push({ from: S.me?.name || 'Я', formula, total, rolls, label, at: Date.now(), self: true });
   if (S.dice.length > 60) S.dice.shift();
   animateRoll(total);
@@ -750,6 +755,8 @@ function renderDice(main) {
       el('div', { class: 'pa-roll-label' }, 'последний бросок'),
     ),
 
+    diceSoundControl(),
+    diceAppearanceControl(),
     el('div', { class: 'pa-dice-grid' },
       ...[4, 6, 8, 10, 12, 20, 100].map((s) => el('button', {
         class: 'pa-die', onclick: () => rollDice(1, s),
@@ -1012,7 +1019,9 @@ function playerLibraryText(text) {
         const rolls = result.parts.filter(p => p.type === 'dice').flatMap(p => p.rolls);
         const label = 'Библиотека';
         S.lastRoll = { total: result.total, formula: result.formula, label, at: Date.now() };
-        send({ type: 'dice', formula: result.formula, total: result.total, rolls, label });
+        const msg = { type: 'dice', id: rollId(), formula: result.formula, total: result.total, rolls, label, dice: diceFromResult(result), appearance: loadDiceAppearance() };
+        showDiceRoll({ ...msg, from: S.me?.name || 'Я' });
+        send(msg);
         S.dice.push({ from: S.me?.name || 'Я', formula: result.formula, total: result.total, rolls, label, at: Date.now(), self: true });
         if (S.dice.length > 60) S.dice.shift();
         toast(`${result.formula} = ${result.total} · ${describeRoll(result)}`, 'ok');

@@ -6,6 +6,8 @@
 import { el, icon, clamp, randInt } from '../core/util.js';
 import { openModal, toast, btn } from '../core/ui.js';
 import { bus } from '../core/store.js';
+import { diceFromResult, showDiceRoll, rollId, diceSoundEnabled, setDiceSoundEnabled } from '../core/dice-visual.js';
+import { DICE_MODELS, DICE_MATERIALS, DICE_TEXTURES, loadDiceAppearance, saveDiceAppearance } from '../core/dice-styles.js';
 
 const HISTORY_MAX = 60;
 let history = [];
@@ -17,6 +19,68 @@ export function pushHistory(entry) {
   history.unshift(entry);
   if (history.length > HISTORY_MAX) history.length = HISTORY_MAX;
   bus.emit('dice:history', entry);
+}
+
+const SHARED_DICE_KEY = 'emberkeeper.dice.public';
+export function diceShared() { try { return localStorage.getItem(SHARED_DICE_KEY) === '1'; } catch { return false; } }
+export function diceVisibilityControl() {
+  const check = el('input', { type: 'checkbox', checked: diceShared(), onchange: e => {
+    try { localStorage.setItem(SHARED_DICE_KEY, e.target.checked ? '1' : '0'); } catch {}
+    document.querySelectorAll('[data-dice-visibility]').forEach(input => { input.checked = e.target.checked; });
+  }, 'data-dice-visibility': '1' });
+  return el('label', { class: 'dice3d-setting' }, check, ' Показывать броски мастера игрокам');
+}
+export function diceSoundControl() {
+  const check = el('input', { type: 'checkbox', checked: diceSoundEnabled(), onchange: e => {
+    setDiceSoundEnabled(e.target.checked);
+    document.querySelectorAll('[data-dice-sound]').forEach(input => { input.checked = e.target.checked; });
+  }, 'data-dice-sound': '1' });
+  return el('label', { class: 'dice3d-setting' }, check, ' Звук броска кубиков');
+}
+export function diceAppearanceControl() {
+  let selected = loadDiceAppearance();
+  const choices = el('div', { class: 'dice-model-choices' });
+  const material = el('select', { class: 'input', 'aria-label': 'Материал кубиков' }, ...Object.entries(DICE_MATERIALS).map(([id, item]) => el('option', { value: id }, item.name)));
+  material.value = selected.material;
+  const textures = el('div', { class: 'dice-texture-choices', 'aria-label': 'Текстура кубиков' });
+  const color = el('input', { type: 'color', value: selected.color, 'aria-label': 'Цвет кубиков' });
+  const refresh = () => choices.replaceChildren(...Object.entries(DICE_MODELS).map(([id, item]) => el('button', {
+    type: 'button', class: 'dice-model-choice' + (selected.model === id ? ' selected' : ''),
+    'aria-pressed': selected.model === id ? 'true' : 'false',
+    onclick: () => { selected = saveDiceAppearance({ ...selected, model: id }); refresh(); },
+  }, el('span', { class: { sharp: 'dice-model-icon dice-model-sharp', soft: 'dice-model-icon dice-model-soft', faceted: 'dice-model-icon dice-model-faceted' }[id], style: { backgroundColor: selected.color } }, '20'),
+  el('span', {}, el('strong', {}, item.name), el('small', {}, item.description)))));
+  const refreshTextures = () => textures.replaceChildren(...Object.entries(DICE_TEXTURES).map(([id, item]) => el('button', {
+    type: 'button', class: 'dice-texture-choice' + (selected.texture === id ? ' selected' : ''),
+    'aria-pressed': selected.texture === id ? 'true' : 'false', title: item.name, 'data-dice-texture': id,
+    onclick: () => { selected = saveDiceAppearance({ ...selected, texture: id }); refreshTextures(); },
+  }, el('span', { class: 'dice-texture-swatch', style: { backgroundColor: selected.color, backgroundImage: item.preview } }), el('span', {}, item.name))));
+  material.addEventListener('change', () => { selected = saveDiceAppearance({ ...selected, material: material.value }); });
+  color.addEventListener('input', () => { selected = saveDiceAppearance({ ...selected, color: color.value }); refresh(); refreshTextures(); });
+  refresh(); refreshTextures();
+  return el('details', { class: 'dice-style-panel' },
+    el('summary', {}, 'Оформление кубиков'),
+    // Keep the picker usable if an older cached app.css is still on screen.
+    el('style', {}, `.dice-texture-title{font-size:12px;color:var(--muted,#aaa);margin:10px 0 6px}
+.dice-texture-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(95px,1fr));gap:6px;margin-bottom:12px}
+.dice-texture-choice{display:flex;flex-direction:column;gap:5px;align-items:center;justify-content:center;min-height:64px;padding:6px 3px;border:1px solid var(--line-soft,#55483c);border-radius:9px;background:var(--panel,#211b16);color:var(--text,#eee);font-size:10px;cursor:pointer}
+.dice-texture-choice.selected{border-color:var(--accent,#df985d);box-shadow:inset 0 0 0 1px var(--accent,#df985d)}
+.dice-texture-choice:focus-visible{outline:2px solid var(--accent,#df985d);outline-offset:2px}
+.dice-texture-swatch{display:block;width:42px;height:30px;border-radius:8px;border:1px solid #ffffff70;box-shadow:inset 0 2px 4px #fff6,inset 0 -3px 5px #0006}`), choices,
+    el('div', { class: 'dice-style-options' }, el('label', {}, 'Материал', material), el('label', {}, 'Цвет', color)),
+    el('div', { class: 'dice-texture-title' }, 'Текстура'), textures,
+    el('button', { type: 'button', class: 'btn sm soft', onclick: () => showDiceRoll({ id: rollId(), from: 'Образец', formula: 'd20 + d6 + d4', total: 24, dice: [{ sides: 20, value: 15 }, { sides: 6, value: 6 }, { sides: 4, value: 3 }], appearance: selected }) }, 'Показать пробный бросок'),
+    el('div', { class: 'tiny muted' }, 'У каждого набора своя форма и шрифт. Оформление ваших публичных бросков увидят участники стола.'),
+  );
+}
+
+export function presentRoll(r, label = '') {
+  const dice = diceFromResult(r);
+  if (!dice.length) return;
+  const msg = { type: 'dice', id: rollId(), from: 'Мастер', formula: r.formula, total: r.total, label, dice, appearance: loadDiceAppearance() };
+  showDiceRoll(msg);
+  if (!diceShared()) return;
+  import('./table.js').then(({ liveBus }) => liveBus().send(msg)).catch(() => {});
 }
 
 // ---------------- парсер ----------------
@@ -72,6 +136,11 @@ export function parseFormula(raw) {
 export function rollFormula(raw, { rng = Math.random } = {}) {
   const f = parseFormula(raw);
   if (!f) return null;
+  if (f.mode === 'adv' || f.mode === 'dis') {
+    const first = rollFormula(f.cleaned, { rng }), second = rollFormula(f.cleaned, { rng });
+    const winner = f.mode === 'adv' ? (first.total >= second.total ? first : second) : (first.total <= second.total ? first : second);
+    return { formula: f.raw, parts: [...winner.parts, { type: 'mode', mode: f.mode, hi: first, lo: second }], total: winner.total, mode: f.mode, modeRolls: [first, second] };
+  }
   const parts = [];
   let total = 0;
   for (const t of f.terms) {
@@ -93,29 +162,7 @@ export function rollFormula(raw, { rng = Math.random } = {}) {
     parts.push({ ...t, rolls, kept, dropped, subtotal: t.sign * sum });
   }
 
-  if (f.mode === 'adv' || f.mode === 'dis') {
-    const hi = rollDie(f), lo = rollDie(f);
-    const chosen = (f.mode === 'adv' ? Math.max(hi.total, lo.total) : Math.min(hi.total, lo.total));
-    parts.push({ type: 'mode', mode: f.mode, hi, lo });
-    return { formula: f.raw, parts, total: chosen, mode: f.mode, modeRolls: [hi, lo] };
-  }
   return { formula: f.raw, parts, total, mode: 'normal' };
-}
-
-function rollDie(f) {
-  const copy = { terms: f.terms.map(t => ({ ...t })), mode: 'normal' };
-  const parts = [];
-  let total = 0;
-  for (const t of copy.terms) {
-    if (t.type === 'mod') { total += t.sign * t.value; continue; }
-    let rolls = Array.from({ length: t.count }, () => 1 + Math.floor(Math.random() * t.sides));
-    if (t.select === 'kh') rolls = [...rolls].sort((a, b) => b - a).slice(0, t.keep);
-    if (t.select === 'kl') rolls = [...rolls].sort((a, b) => a - b).slice(0, t.keep);
-    const sum = rolls.reduce((a, b) => a + b, 0);
-    total += t.sign * sum;
-    parts.push({ ...t, rolls, subtotal: t.sign * sum });
-  }
-  return { total, parts };
 }
 
 export function describeRoll(r) {
@@ -130,6 +177,25 @@ export function describeRoll(r) {
     return `${sign}${dice}d${p.sides}`;
   });
   return bits.join(' ');
+}
+
+// Render exactly the rolls that contributed to the displayed result.
+function diceFaceRow(r) {
+  const row = el('div', { class: 'dice-faces' });
+  const groups = r.modeRolls || [r];
+  const winner = r.modeRolls ? (r.mode === 'dis' ? (groups[0].total <= groups[1].total ? 0 : 1) : (groups[0].total >= groups[1].total ? 0 : 1)) : -1;
+  for (let groupIndex = 0; groupIndex < groups.length; groupIndex++) {
+    for (const p of groups[groupIndex].parts || []) {
+      if (p.type !== 'dice') continue;
+      const kept = [...(p.kept || p.rolls)];
+      p.rolls.forEach((value, index) => {
+        const keptIndex = kept.indexOf(value), keep = keptIndex >= 0 && (winner < 0 || groupIndex === winner);
+        if (keptIndex >= 0) kept.splice(keptIndex, 1);
+        row.append(el('span', { class: 'die d' + p.sides + (keep ? '' : ' dropped') + (p.sides === 20 ? ' d20' : '') + (p.sides === 20 && value === 20 && keep ? ' crit' : ''), style: { animationDelay: `${index * 30}ms` } }, String(value)));
+      });
+    }
+  }
+  return row;
 }
 
 // ---------------- предустановки ----------------
@@ -167,6 +233,7 @@ export function openDiceTray({ preset = '', title = 'Кости', onResult = nul
     const r = rollFormula(val);
     if (!r) { toast('Не понял формулу. Примеры: d20, 2d6+3, 4d6kh3, d20 adv', { type: 'warn' }); return; }
     showResult(r);
+    presentRoll(r);
     if (onResult) onResult(r);
   };
 
@@ -186,27 +253,10 @@ export function openDiceTray({ preset = '', title = 'Кости', onResult = nul
       el('div', { class: 'dice-detail' }, describeRoll(r)),
     );
 
-    // крупные кости
-    const diceRow = el('div', { class: 'dice-faces' });
-    for (const p of r.parts) {
-      if (p.type !== 'dice') continue;
-      p.rolls.forEach((v, i) => {
-        const kept = p.kept?.includes(v) || p.kept?.length === p.rolls.length;
-        diceRow.append(el('span', { class: 'die' + (kept ? '' : ' dropped'), style: { animationDelay: (i * 30) + 'ms' } }, String(v)));
-      });
-    }
-    if (r.modeRolls) {
-      const [hi, lo] = r.modeRolls;
-      [hi, lo].forEach((x, i) => {
-        const isWinner = x === r.parts[r.parts.length - 1]?.[r.mode === 'adv' ? 'hi' : 'lo'];
-        diceRow.append(el('span', { class: 'die d20' + (isWinner ? ' crit' : ' dropped'), style: { animationDelay: (i * 60) + 'ms' } }, String(x.total)));
-      });
-    }
+    const diceRow = diceFaceRow(r);
     resultHost.replaceChildren(card, diceRow);
     pushHistory({ formula: r.formula, total: r.total, mode: r.mode, at: Date.now(), detail: describeRoll(r) });
     renderLog();
-    // мелкий звук
-    try { click(660 + Math.min(300, r.total * 6)); } catch {}
   };
 
   const renderLog = () => {
@@ -233,6 +283,9 @@ export function openDiceTray({ preset = '', title = 'Кости', onResult = nul
       el('button', { class: 'btn primary lg', type: 'button', onclick: () => doRoll(), style: { padding: '0 22px' } }, icon('dice'), 'Бросить'),
       inputEl,
     ),
+    diceVisibilityControl(),
+    diceSoundControl(),
+    diceAppearanceControl(),
     formulas,
     quick,
     resultHost,
@@ -260,32 +313,13 @@ export function openDiceTray({ preset = '', title = 'Кости', onResult = nul
   return trayRef;
 }
 
-// звук щелчка без ассетов
-let audioCtx = null;
-function click(freq = 720) {
-  if (!(awaitSound())) return;
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const t = audioCtx.currentTime;
-    const o = audioCtx.createOscillator();
-    const g = audioCtx.createGain();
-    o.type = 'triangle';
-    o.frequency.setValueAtTime(freq, t);
-    o.frequency.exponentialRampToValueAtTime(freq * 1.7, t + 0.05);
-    g.gain.setValueAtTime(0.05, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
-    o.connect(g).connect(audioCtx.destination);
-    o.start(t); o.stop(t + 0.13);
-  } catch {}
-}
-function awaitSound() { try { return !localStorage.getItem('emberkeeper.sound.off'); } catch { return true; } }
-
 // ---------------- быстрые броски без окна ----------------
 
 export function quickRoll(formula, flavor = '') {
   const r = rollFormula(formula);
   if (!r) { toast('Плохая формула: ' + formula, { type: 'warn' }); return null; }
   pushHistory({ formula: r.formula, total: r.total, mode: r.mode, at: Date.now(), detail: describeRoll(r), flavor });
+  presentRoll(r, flavor);
   toast(`${flavor ? flavor + ': ' : ''}${r.formula} → ${r.total}`, { type: 'ok', ms: 2600 });
   return r;
 }
@@ -318,14 +352,7 @@ export function renderDice(view, header) {
 
   const showResult = (r) => {
     if (!r) return;
-    const diceRow = el('div', { class: 'dice-faces' });
-    for (const p of r.parts) {
-      if (p.type !== 'dice') continue;
-      p.rolls.forEach((v, i) => {
-        const kept = p.kept?.includes(v) || p.kept?.length === p.rolls.length;
-        diceRow.append(el('span', { class: 'die d' + p.sides + (kept ? '' : ' dropped') + (p.sides === 20 ? ' d20' : '') + (p.sides === 20 && v === 20 ? ' crit' : '') }, String(v)));
-      });
-    }
+    const diceRow = diceFaceRow(r);
     resultHost.replaceChildren(
       el('div', { class: 'dice-formula' }, r.formula),
       el('div', { class: 'dice-total' + (r.mode !== 'normal' ? ' ' + r.mode : '') },
@@ -337,7 +364,6 @@ export function renderDice(view, header) {
     );
     pushHistory({ formula: r.formula, total: r.total, mode: r.mode, at: Date.now(), detail: describeRoll(r) });
     drawLog();
-    try { click(660 + Math.min(300, r.total * 6)); } catch {}
   };
 
   const doRoll = (f) => {
@@ -345,6 +371,7 @@ export function renderDice(view, header) {
     if (!r) return toast('Не понял формулу. Примеры: d20, 2d6+3, 4d6kh3, d20 adv', { type: 'warn' });
     inputEl.value = f ?? inputEl.value;
     showResult(r);
+    presentRoll(r);
   };
 
   left.append(
@@ -359,6 +386,9 @@ export function renderDice(view, header) {
         el('button', { class: 'btn sm soft', onclick: () => doRoll('2d20kl1') }, 'помеха'),
         el('button', { class: 'btn sm ghost', onclick: () => doRoll('4d6kh3') }, '4d6kh3'),
       ),
+      diceVisibilityControl(),
+      diceSoundControl(),
+      diceAppearanceControl(),
       el('div', { class: 'divider' }),
       resultHost,
       el('div', { style: { marginTop: '10px' } }, statsHost),

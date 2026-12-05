@@ -8,6 +8,7 @@ import { el, clamp } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, seesPoint, keyOf } from './map.js';
+import { showDiceRoll } from '../core/dice-visual.js';
 
 const STAGE_KEY = 'emberkeeper.stage';
 
@@ -66,6 +67,7 @@ export function renderPlayer(view, header) {
     }
     if (msg?.type === 'state') { onMessage({ type: 'stage', payload: msg.payload }); }
     if (msg?.type === 'flash') flash(msg.payload);
+    if (msg?.type === 'dice') showDiceRoll(msg);
   }
   bc?.addEventListener('message', e => onMessage(e.data));
   window.addEventListener('storage', (e) => {

@@ -9,6 +9,8 @@
 // ============================================================
 
 import crypto from 'node:crypto';
+import { normalizeDiceAppearance } from './js/core/dice-styles.js';
+import { validVisualDice } from './js/core/dice-data.js';
 
 export const LIMITS = {
   players: 12,
@@ -427,6 +429,9 @@ export class Room {
           from: client.name || (client.role === 'dm' ? 'Мастер' : 'Игрок'),
           heroId: client.heroId || null,
           formula, total,
+          id: String(msg.id || '').slice(0, 80),
+          appearance: normalizeDiceAppearance(msg.appearance),
+          dice: validVisualDice(msg.dice),
           rolls: Array.isArray(msg.rolls) ? msg.rolls.slice(0, 40) : [],
           label: String(msg.label || '').slice(0, 80),
           at: Date.now(),

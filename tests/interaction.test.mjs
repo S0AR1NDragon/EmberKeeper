@@ -839,6 +839,95 @@ check('демо: у связей есть типы', () => {
   await App.loadCampaign(previousId); await deleteCampaign(a); await deleteCampaign(b); await deleteCampaign('lost-test'); await flushAll();
 }
 
+/* ---------- публичные и скрытые броски ---------- */
+{
+  const dice3d = await import(url('js/features/dice.js'));
+  const oldLive = window.__emberLive;
+  const sent = [];
+  window.__emberLive = { send: msg => sent.push(msg) };
+  localStorage.removeItem('emberkeeper.dice.public');
+  const control = dice3d.diceVisibilityControl();
+  const input = control.querySelector('input');
+  check('3D: броски мастера скрыты по умолчанию', () => !input.checked && !dice3d.diceShared());
+  dice3d.presentRoll(dice3d.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 30));
+  check('3D: скрытый бросок не отправляется игрокам', () => sent.length === 0);
+  input.checked = true; input.dispatchEvent(new window.Event('change'));
+  dice3d.presentRoll(dice3d.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 50));
+  check('3D: публичный бросок передаёт результат и грань', () => sent.length === 1 && sent[0].dice[0].value === 1 && sent[0].total === 1);
+  window.__emberLive = oldLive;
+  localStorage.removeItem('emberkeeper.dice.public');
+}
+
+/* ---------- 3D-броски и звуки ---------- */
+{
+  const visual = await import(url('js/core/dice-visual.js'));
+  const priorContext = globalThis.AudioContext, priorFetch = globalThis.fetch;
+  const sources = [];
+  class FakeAudioContext {
+    constructor() { this.state = 'running'; this.destination = {}; }
+    decodeAudioData() { return Promise.resolve({}); }
+    createGain() { return { gain: { value: 0 }, connect() {}, disconnect() {} }; }
+    createBufferSource() {
+      const source = { started: false, stopped: false, connect() {}, start() { this.started = true; }, stop() { this.stopped = true; } };
+      sources.push(source); return source;
+    }
+  }
+  globalThis.AudioContext = FakeAudioContext;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+  visual.setDiceSoundEnabled(true);
+  visual.showDiceRoll({ id: 'old-3d-roll', dice: [{ sides: 6, value: 2 }], total: 2, formula: 'd6' });
+  await new Promise(r => setTimeout(r, 5));
+  const oldOverlay = document.querySelector('.dice3d-overlay');
+  check('3D: реальный звук запускается для броска', () => sources.length === 1 && sources[0].started);
+  visual.showDiceRoll({ id: 'new-3d-roll', dice: [{ sides: 4, value: 3 }], total: 3, formula: 'd4' });
+  await new Promise(r => setTimeout(r, 5));
+  check('3D: новый бросок сразу убирает предыдущий и останавливает звук', () => !oldOverlay.isConnected && document.querySelectorAll('.dice3d-overlay').length === 1 && sources[0].stopped && sources[1].started);
+  const current = document.querySelector('.dice3d-overlay');
+  visual.showDiceRoll({ id: 'new-3d-roll', dice: [{ sides: 4, value: 3 }], total: 3, formula: 'd4' });
+  check('3D: повторная доставка броска не удаляет текущие кости', () => current.isConnected && document.querySelectorAll('.dice3d-overlay').length === 1 && sources.length === 2);
+  visual.setDiceSoundEnabled(false);
+  check('3D: звук можно отключить', () => sources[1].stopped && !visual.diceSoundEnabled());
+  visual.showDiceRoll({ id: 'muted-3d-roll', dice: [{ sides: 8, value: 4 }], total: 4, formula: 'd8' });
+  await new Promise(r => setTimeout(r, 5));
+  check('3D: при отключённом звуке новая запись не запускается', () => sources.length === 2);
+  visual.clearDiceRoll(); visual.setDiceSoundEnabled(true);
+  if (priorContext === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = priorContext;
+  globalThis.fetch = priorFetch;
+}
+
+/* ---------- оформление кубиков ---------- */
+{
+  const diceFeature = await import(url('js/features/dice.js'));
+  const styles = await import(url('js/core/dice-styles.js'));
+  localStorage.removeItem('emberkeeper.dice.appearance');
+  const ui = diceFeature.diceAppearanceControl(); document.body.append(ui);
+  const choices = ui.querySelectorAll('.dice-model-choice');
+  check('стили костей: доступны три готовые формы', () => choices.length === 3);
+  choices[2].click();
+  const material = ui.querySelector('select');
+  material.value = 'transparent'; material.dispatchEvent(new window.Event('change'));
+  const textureChoices = ui.querySelectorAll('.dice-texture-choice');
+  check('стили костей: доступны восемь текстур', () => textureChoices.length === 8);
+  check('стили костей: кнопки текстуры доступны даже со старой таблицей стилей', () => ui.querySelector('style')?.textContent.includes('.dice-texture-choice') && textureChoices[3].dataset.diceTexture === 'glitter');
+  textureChoices[3].click();
+  check('стили костей: выбранная текстура визуально отмечена', () => ui.querySelector('[data-dice-texture="glitter"]').getAttribute('aria-pressed') === 'true');
+  const color = ui.querySelector('input[type="color"]');
+  color.value = '#8d32c9'; color.dispatchEvent(new window.Event('input'));
+  check('стили костей: выбор набора, материала и цвета сохраняется', () => {
+    const a = styles.loadDiceAppearance(); return a.model === 'faceted' && a.material === 'transparent' && a.color === '#8d32c9' && a.texture === 'glitter';
+  });
+  const sent = [], previous = window.__emberLive;
+  window.__emberLive = { send: msg => sent.push(msg) };
+  localStorage.setItem('emberkeeper.dice.public', '1');
+  diceFeature.presentRoll(diceFeature.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 30));
+  check('стили костей: выбранное оформление передаётся с публичным броском', () => sent.length === 1 && sent[0].appearance.model === 'faceted' && sent[0].appearance.material === 'transparent' && sent[0].appearance.color === '#8d32c9' && sent[0].appearance.texture === 'glitter');
+  window.__emberLive = previous; ui.remove();
+  localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
+}
+
 /* ---------- сохранение ---------- */
 await c.saveMaps();
 const { Campaign } = await import(url('js/core/store.js'));

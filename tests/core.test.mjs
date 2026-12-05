@@ -105,6 +105,184 @@ await test('parseFormula: мусор → null, пустая строка → nul
   assert.equal(dice.parseFormula('d'), null);
 });
 
+await test('3D-кубики используют реальные значения разных костей и преимуществ', async () => {
+  const visual = await import('../js/core/dice-visual.js');
+  const result = dice.rollFormula('2d6+1d8+3', { rng: () => 0 });
+  assert.deepEqual(visual.diceFromResult(result), [{ sides: 6, value: 1 }, { sides: 6, value: 1 }, { sides: 8, value: 1 }]);
+  let values = [0.15, 0.80];
+  const advantage = dice.rollFormula('d20 adv', { rng: () => values.shift() });
+  assert.deepEqual(visual.diceFromResult(advantage), [{ sides: 20, value: 4 }, { sides: 20, value: 17, outcome: 'high' }]);
+  assert.equal(advantage.total, 17);
+  assert.deepEqual(advantage.parts.filter(p => p.type === 'dice').flatMap(p => p.rolls), [17]);
+  assert.deepEqual(visual.validVisualDice([{ sides: 6, value: 7 }, { sides: 20, value: 4 }, { sides: -1, value: 1 }]), [{ sides: 20, value: 4 }]);
+  assert.equal(visual.validVisualDice(Array.from({ length: 100 }, () => ({ sides: 6, value: 1 }))).length, 24);
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-visual.js', 'js/core/dice-webgl.js', 'assets/vendor/three.module.min.js']) {
+    assert.ok(fs.existsSync(path.join(ROOT, file)) && sw.includes(file), file);
+  }
+});
+
+await test('3D: преимущества и помехи подсвечивают только выбранный бросок', async () => {
+  const { diceFromResult } = await import('../js/core/dice-data.js');
+  const makeRng = vals => () => vals.shift();
+  let r = dice.rollFormula('d20 dis', { rng: makeRng([0.8, 0.15]) });
+  assert.equal(r.total, 4);
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 17 }, { sides: 20, value: 4, outcome: 'low' }]);
+  r = dice.rollFormula('d20 adv', { rng: makeRng([0.4, 0.4]) });
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 9, outcome: 'high' }, { sides: 20, value: 9 }]);
+  r = dice.rollFormula('2d20kh1+3', { rng: makeRng([0.1, 0.9]) });
+  assert.equal(r.total, 22);
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 3 }, { sides: 20, value: 19, outcome: 'high' }]);
+  r = dice.rollFormula('2d20kl1', { rng: makeRng([0.1, 0.9]) });
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 3, outcome: 'low' }, { sides: 20, value: 19 }]);
+  r = dice.rollFormula('4d6kh3', { rng: makeRng([0, 0.3, 0.5, 0.9]) });
+  assert.ok(diceFromResult(r).every(d => !d.outcome));
+});
+
+await test('3D: d100 состоит из десятков и единиц и сохраняет все результаты 1–100', async () => {
+  const { percentileDice, visualFaceValue, diceFromResult, validVisualDice } = await import('../js/core/dice-data.js');
+  for (let n = 1; n <= 100; n++) {
+    const pair = percentileDice(n);
+    assert.equal(pair.length, 2);
+    assert.equal(pair[0].value + pair[1].value, n);
+    assert.equal(pair[0].kind, 'percent-tens');
+    assert.equal(pair[1].kind, 'percent-ones');
+    assert.equal(pair[0].sides, 10);
+    assert.equal(pair[1].sides, 10);
+    const numbers = Array.from({ length: 10 }, (_, i) => visualFaceValue(pair[0], i)).sort();
+    assert.deepEqual(numbers, ['00','10','20','30','40','50','60','70','80','90']);
+    assert.deepEqual(diceFromResult(dice.rollFormula('d100', { rng: () => (n - 0.5) / 100 })), pair);
+  }
+  assert.deepEqual(percentileDice(54).map(x => x.value), [50, 4]);
+  assert.deepEqual(percentileDice(100).map(x => x.value), [90, 10]);
+  assert.deepEqual(percentileDice(10).map(x => x.value), [0, 10]);
+  assert.deepEqual(validVisualDice([{ sides: 100, value: 54 }]), percentileDice(54));
+  assert.equal(validVisualDice([{ sides: 10, value: 17, kind: 'percent-tens' }]).length, 0);
+  const many = diceFromResult(dice.rollFormula('13d100', { rng: () => 0.5 }));
+  assert.equal(many.length, 24);
+  assert.equal(many.at(-1).kind, 'percent-ones');
+});
+
+await test('3D: физическая горсть сталкивается, затихает и воспроизводится по общему seed', async () => {
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const { geometry, faces, winningFaceIndex } = await import('../js/core/dice-webgl.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const kinds = [4, 6, 8, 10, 12, 20];
+  const shapes = kinds.map(geometry);
+  assert.deepEqual(shapes.map(g => faces(g).length), [4, 6, 8, 10, 12, 20]);
+  const first = simulateThrow(shapes, 'one-shared-id');
+  const second = simulateThrow(shapes, 'one-shared-id');
+  const different = simulateThrow(shapes, 'different-id');
+  assert.deepEqual(first.frames, second.frames);
+  assert.notDeepEqual(first.frames.at(-1), different.frames.at(-1));
+  assert.ok(first.impacts > 0, 'кости столкнулись друг с другом');
+  const end = first.frames.at(-1), before = first.frames.at(-10);
+  end.forEach((p, i) => {
+    assert.ok([p.x, p.y, p.z, ...p.q].every(Number.isFinite));
+    assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y, p.z - before[i].z) < 0.15, 'кость замедлилась');
+    const fs = faces(shapes[i]);
+    const winning = winningFaceIndex(fs, new THREE.Quaternion(...p.q), kinds[i]);
+    assert.ok(winning >= 0 && winning < kinds[i]);
+  });
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-physics.js', 'assets/vendor/cannon-es.js']) assert.ok(sw.includes(file));
+});
+
+await test('3D: увеличенные кости после остановки лежат на грани, включая d10', async () => {
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const { geometry, faces } = await import('../js/core/dice-webgl.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const kinds = [4, 6, 8, 10, 12, 20, 100], shapes = kinds.map(geometry);
+  const box = new THREE.Box3().setFromBufferAttribute(shapes[1].attributes.position);
+  assert.ok(box.getSize(new THREE.Vector3()).x > 1.7, 'кубик крупнее прежних 1.25');
+  const d10faces = faces(shapes[3]);
+  assert.equal(d10faces.length, 10);
+  assert.ok(d10faces.every(f => d10faces.some(opposite => f.normal.dot(opposite.normal) < -0.999)), 'у d10 есть противоположные грани');
+  for (let seed = 0; seed < 6; seed++) {
+    const motion = simulateThrow(shapes, `settle-${seed}`), last = motion.frames.at(-1);
+    last.forEach((p, i) => {
+      const q = new THREE.Quaternion(...p.q), fs = faces(shapes[i]);
+      const lowest = Math.min(...fs.map(f => f.normal.clone().applyQuaternion(q).z));
+      assert.ok(lowest < -0.99999, `d${kinds[i]} не опирается на грань`);
+      const vertices = shapes[i].attributes.position;
+      for (let v = 0; v < vertices.count; v++) {
+        const z = new THREE.Vector3().fromBufferAttribute(vertices, v).applyQuaternion(q).z + p.z;
+        assert.ok(z >= -0.00001, `d${kinds[i]} провалился под стол`);
+      }
+    });
+  }
+});
+
+await test('d4: по три числа на каждой грани и результат на верхней вершине', async () => {
+  const { geometry, d4VertexMarks } = await import('../js/core/dice-webgl.js');
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const shape = geometry(4);
+  for (let value = 1; value <= 4; value++) {
+    const state = simulateThrow([shape], `d4-${value}`).frames.at(-1)[0];
+    const orientation = new THREE.Quaternion(...state.q);
+    const marks = d4VertexMarks(shape, orientation, value);
+    assert.equal(marks.length, 12);
+    for (let face = 0; face < 4; face++) assert.equal(marks.filter(m => m.faceIndex === face).length, 3);
+    for (let vertex = 0; vertex < 4; vertex++) {
+      const group = marks.filter(m => m.vertexIndex === vertex);
+      assert.equal(group.length, 3);
+      assert.ok(group.every(m => m.value === group[0].value));
+    }
+    const top = marks.reduce((a, b) => a.vertex.clone().applyQuaternion(orientation).z > b.vertex.clone().applyQuaternion(orientation).z ? a : b);
+    assert.equal(top.value, value);
+    assert.equal(marks.filter(m => m.vertexIndex === top.vertexIndex && m.value === value).length, 3);
+  }
+});
+
+await test('записи бросков доступны офлайн и содержат атрибуцию CC0', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (let i = 1; i <= 4; i++) {
+    const file = `assets/audio/dice/wood-${i}.wav`;
+    assert.ok(sw.includes(file));
+    assert.equal(fs.readFileSync(path.join(ROOT, file)).subarray(0, 4).toString(), 'RIFF');
+  }
+  assert.match(fs.readFileSync(path.join(ROOT, 'assets/audio/dice/ATTRIBUTION.txt'), 'utf8'), /Wuzzy.*CC0/s);
+});
+
+await test('3D: три готовые формы, материалы и проверка цвета', async () => {
+  const styles = await import('../js/core/dice-styles.js');
+  assert.equal(Object.keys(styles.DICE_MODELS).length, 3);
+  assert.equal(new Set(Object.values(styles.DICE_MODELS).map(x => x.font)).size, 3);
+  assert.equal(Object.keys(styles.DICE_MATERIALS).length, 3);
+  assert.equal(Object.keys(styles.DICE_TEXTURES).length, 8);
+  assert.equal(styles.normalizeDiceAppearance({ texture: 'galaxy' }).texture, 'galaxy');
+  assert.equal(styles.normalizeDiceAppearance({ texture: '__proto__' }).texture, 'plain');
+  assert.ok(styles.DICE_MATERIALS.transparent.opacity < 1);
+  assert.ok(styles.DICE_MATERIALS.metallic.metalness > 0.7);
+  assert.deepEqual(styles.normalizeDiceAppearance({ preset: '__proto__', model: 'fake', material: 'bad', color: 'url(evil)' }), styles.DEFAULT_DICE_STYLE);
+  assert.deepEqual(styles.normalizeDiceAppearance({ preset: 'amethyst', model: 'faceted' }), { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'plain' });
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-styles.js', 'js/core/dice-textures.js', 'js/core/dice-carved.js', 'assets/vendor/FontLoader.js', 'assets/vendor/dice-fonts/helvetiker_regular.js', 'assets/vendor/dice-fonts/gentilis_regular.js', 'assets/vendor/dice-fonts/optimer_bold.js']) assert.ok(sw.includes(file));
+});
+
+await test('3D: цифра вырезана в поверхности и имеет дно и боковые стенки', async () => {
+  const { geometry, faces } = await import('../js/core/dice-webgl.js');
+  const { carvedDieGeometry } = await import('../js/core/dice-carved.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const die = geometry(6), fs = faces(die), index = fs.findIndex(f => f.normal.z > 0.9), face = fs[index];
+  const carved = carvedDieGeometry(die, 0.12, [{ faceIndex: index, value: 8, winning: true, center: face.center, size: 0.9 }], 'helvetiker');
+  assert.ok(carved.winner.attributes.position.count > 6);
+  assert.ok(carved.walls.attributes.position.count > 0, 'у гравировки есть отдельные стенки из материала кубика');
+  const p = carved.winner.attributes.position;
+  const a = new THREE.Vector3().fromBufferAttribute(p, 0), b = new THREE.Vector3().fromBufferAttribute(p, 1), c = new THREE.Vector3().fromBufferAttribute(p, 2);
+  const center = a.clone().add(b).add(c).divideScalar(3);
+  const ray = new THREE.Raycaster(center.clone().addScaledVector(face.normal, 1), face.normal.clone().negate());
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const shellHits = ray.intersectObject(new THREE.Mesh(carved.shell, mat));
+  const bottomHits = ray.intersectObject(new THREE.Mesh(carved.winner, mat));
+  assert.ok(bottomHits.length && Math.abs(bottomHits[0].distance - 1) < 0.001);
+  assert.ok(!shellHits.length || shellHits[0].distance > 1.07, 'над цифрой не должно быть поверхности');
+  const pWall = carved.walls.attributes.position;
+  const distances = Array.from({ length: pWall.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(pWall, i).sub(face.center).dot(face.normal));
+  assert.ok(Math.min(...distances) < -0.07 && Math.max(...distances) > -0.001, 'есть дно и стенки настоящей выемки');
+});
+
 await test('rollFormula: 10000 бросков d6 в диапазоне, распределение ровное', () => {
   const hist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
   for (let i = 0; i < 10000; i++) {

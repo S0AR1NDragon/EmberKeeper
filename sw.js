@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.20-release-1';
+const VERSION = 'emberkeeper-v1.11.21';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -25,6 +25,23 @@ const SHELL_FILES = [
   './js/main.js',
   './js/core/util.js',
   './js/core/token-art.js',
+  './js/core/dice-visual.js',
+  './js/core/dice-data.js',
+  './js/core/dice-styles.js',
+  './js/core/dice-textures.js',
+  './js/core/dice-webgl.js',
+  './js/core/dice-physics.js',
+  './js/core/dice-carved.js',
+  './assets/vendor/cannon-es.js',
+  './assets/vendor/three.module.min.js',
+  './assets/vendor/FontLoader.js',
+  './assets/vendor/dice-fonts/helvetiker_regular.js',
+  './assets/vendor/dice-fonts/gentilis_regular.js',
+  './assets/vendor/dice-fonts/optimer_bold.js',
+  './assets/audio/dice/wood-1.wav',
+  './assets/audio/dice/wood-2.wav',
+  './assets/audio/dice/wood-3.wav',
+  './assets/audio/dice/wood-4.wav',
   './js/core/clocks.js',
   './js/core/library-clean.js',
   './js/core/license.js',

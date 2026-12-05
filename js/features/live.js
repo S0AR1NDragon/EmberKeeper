@@ -8,6 +8,7 @@ import { btn, toast, toastOk, toastWarn, openModal, field, input, copy } from '.
 import { App, bus } from '../core/store.js';
 import { publicClocks } from '../core/clocks.js';
 import { linkedTokenImage } from '../core/token-art.js';
+import { showDiceRoll } from '../core/dice-visual.js';
 
 
 const LAN_KEY = 'emberkeeper.lan';
@@ -260,6 +261,7 @@ function openLanDialog() {
         } else if (msg.type === 'hero:changed') {
           applyHeroPatch(msg.heroId, msg.patch || {});
         } else if (msg.type === 'dice') {
+          showDiceRoll(msg);
           toast(`🎲 ${msg.from}: ${msg.label ? msg.label + ' — ' : ''}${msg.formula} = ${msg.total}`);
         }
       } catch {}

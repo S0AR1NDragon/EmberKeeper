@@ -234,6 +234,20 @@ await test('кость бросается и результат виден на 
   assert(S.lastRoll?.total === Number(shown), 'показанный результат не совпадает с броском');
 });
 
+await test('игрок бросает d100 как две кости и тот же итог передаётся мастеру', async () => {
+  const die = [...w.document.querySelectorAll('.pa-die')].find(b => b.textContent === 'd100');
+  assert(die, 'нет кнопки d100');
+  const received = new Promise(resolve => {
+    const handler = ev => { try { const msg = JSON.parse(ev.data); if (msg.type === 'dice' && msg.formula.startsWith('1к100')) { master.removeEventListener('message', handler); resolve(msg); } } catch {} };
+    master.addEventListener('message', handler);
+  });
+  die.click();
+  const msg = await Promise.race([received, wait(2500).then(() => null)]);
+  assert(msg && msg.dice?.length === 2, 'мастер не получил две кости');
+  assert(msg.dice[0].kind === 'percent-tens' && msg.dice[1].kind === 'percent-ones', 'неверные типы d100');
+  assert(msg.dice[0].value + msg.dice[1].value === msg.total && msg.total === S.lastRoll.total, 'грани не совпадают с результатом');
+});
+
 await test('чат отправляет сообщение и показывает ответ мастера', async () => {
   w.document.querySelector('.pa-tab[data-tab="chat"]').click();
   await wait(120);

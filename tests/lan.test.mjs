@@ -33,6 +33,9 @@ try {
   const traversal = await fetch(`http://127.0.0.1:${PORT}/%2e%2e%2f%2e%2e%2fetc%2fpasswd`);
   ok('обход каталога закрыт', traversal.status === 403 || traversal.status === 404);
 
+  const diceSound = await fetch(`http://127.0.0.1:${PORT}/assets/audio/dice/wood-1.wav`);
+  ok('сервер отдаёт запись костей с правильным MIME', diceSound.ok && diceSound.headers.get('content-type') === 'audio/wav');
+
   // сжатие: библиотека должна ужаться в разы
   const plain = await fetch(`http://127.0.0.1:${PORT}/css/app.css`, { headers: { 'accept-encoding': 'identity' } });
   const plainLen = Number(plain.headers.get('content-length') || 0);
