@@ -6,6 +6,7 @@
 import { el, icon } from '../core/util.js';
 import { btn, toast, toastOk, toastWarn, openModal, field, input, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
+import { publicClocks } from '../core/clocks.js';
 
 
 const LAN_KEY = 'emberkeeper.lan';
@@ -25,7 +26,7 @@ export function campaignSnapshot() {
       round: c.meta.round,
       activeCombatantId: c.meta.activeCombatantId,
       initStarted: c.meta.initStarted,
-      clock: c.meta.clock,
+      clocks: publicClocks(c.meta),
       handouts: (c.meta.handouts || []).map((h) => ({
         id: h.id, title: h.title, text: h.text, image: h.image, shared: !!h.shared,
       })),

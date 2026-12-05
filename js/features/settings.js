@@ -5,9 +5,10 @@
 
 import { el, icon, download, chooseFile, todayISO } from '../core/util.js';
 import { btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog, promptDialog, field, input, select, badge, segmented, emptyState } from '../core/ui.js';
-import { App, bus, deleteCampaign, createCampaign, renameCampaign, loadRegistry, flushAll } from '../core/store.js';
+import { App, bus, deleteCampaign, createCampaign, renameCampaign, recoverCampaigns, flushAll } from '../core/store.js';
 import { db, settings as SettingsStore } from '../core/db.js';
 import { createLicensePanel } from '../core/license.js';
+import { Router } from '../core/router.js';
 
 // настройки — это SettingsStore из db.js
 const getSettings = () => SettingsStore.load();
@@ -15,9 +16,27 @@ const saveSettings = (patch) => SettingsStore.patch(patch);
 export const applySettings = (s) => {
   const root = document.documentElement;
   root.dataset.theme = s.theme || 'ember';
-  if (s.accent) root.style.setProperty('--accent', s.accent);
+  if (s.accent && /^#[0-9a-f]{6}$/i.test(s.accent)) {
+    root.style.setProperty('--accent', s.accent);
+    root.style.setProperty('--accent-2', `color-mix(in srgb, ${s.accent} 70%, white)`);
+    root.style.setProperty('--gold', `color-mix(in srgb, ${s.accent} ${s.theme === 'parchment' ? '85%, black' : '65%, white'})`);
+    root.style.setProperty('--gold-2', s.accent);
+    root.style.setProperty('--ember', s.accent);
+    const n = parseInt(s.accent.slice(1), 16);
+    const luminance = (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255));
+    root.style.setProperty('--accent-ink', luminance > 115 ? '#10131a' : '#ffffff');
+  } else {
+    ['--accent', '--accent-2', '--accent-ink', '--gold', '--gold-2', '--ember'].forEach(k => root.style.removeProperty(k));
+  }
   if (s.radius != null) root.style.setProperty('--radius', s.radius + 'px');
-  if (s.bodyFont) root.dataset.body = s.bodyFont;
+  const fonts = { body: "'Nunito', 'Segoe UI', sans-serif", display: "'Quicksand', 'Segoe UI', sans-serif", serif: "'Playfair', Georgia, serif", system: "'Segoe UI', system-ui, sans-serif", georgia: 'Georgia, serif' };
+  root.style.setProperty('--font-body', fonts[s.bodyFont] || fonts.body);
+  root.style.setProperty('--font-ui', fonts[s.bodyFont] || fonts.body);
+  root.style.setProperty('--font-display', fonts[s.headingFont] || "'Playfair', Georgia, serif");
+  root.dataset.navLayout = ['side', 'top', 'mini'].includes(s.navLayout) ? s.navLayout : 'side';
+  root.dataset.appearance = ['classic', 'arcane', 'forest', 'manuscript'].includes(s.appearance) ? s.appearance : 'classic';
+  const artStrength = Number(s.artStrength ?? 70);
+  root.style.setProperty('--appearance-art-opacity', String(Math.max(0, Math.min(100, Number.isFinite(artStrength) ? artStrength : 70)) / 100));
   if (s.emblemStyle === 'compact') root.dataset.icons = 'compact'; else delete root.dataset.icons;
 
   // кастомизация оболочки: ширина рейки, свои цвета, подложка
@@ -53,7 +72,7 @@ export const applySettings = (s) => {
 
 // версия приложения: берём из package.json, чтобы не расходилась с релизом
 export const APP_VERSION = (() => {
-  try { return window.__emberVersion || '1.11.16'; } catch { return '1.11.16'; }
+  try { return window.__emberVersion || '1.11.17'; } catch { return '1.11.17'; }
 })();
 // какой движок рисует окно — важно при жалобах на отображение
 export function engineName() {
@@ -75,9 +94,23 @@ const THEMES = [
 const FONTS = [
   { id: 'display', label: 'Quicksand (дисплей)' },
   { id: 'body', label: 'Nunito (текст)' },
-  { id: 'narr', label: 'Comfortaa (нарратив)' },
-  { id: 'round', label: 'Fredoka (округлый)' },
+  { id: 'system', label: 'Системный (Segoe UI)' },
+  { id: 'georgia', label: 'Georgia' },
   { id: 'serif', label: 'Playfair Display (сериф)' },
+];
+
+const APPEARANCES = [
+  { id: 'classic', name: 'Классика', desc: 'Чистый интерфейс без иллюстраций' },
+  { id: 'arcane', name: 'Атлас звёзд', desc: 'Магические созвездия и тонкие линии', image: 'assets/img/appearance-arcane.jpg' },
+  { id: 'forest', name: 'Зачарованный лес', desc: 'Туманный лес и мягкое свечение', image: 'assets/img/appearance-forest.jpg' },
+  { id: 'manuscript', name: 'Атлас путешественника', desc: 'Старинная карта и книжные рамки', image: 'assets/img/appearance-manuscript.jpg' },
+];
+
+const NAV_ITEMS = [
+  ['home', 'Пульт'], ['map', 'Карта'], ['initiative', 'Инициатива'], ['table', 'Экран игроков'],
+  ['heroes', 'Герои'], ['npcs', 'НПС'], ['relations', 'Связи'], ['library', 'Библиотека'],
+  ['bestiary', 'Бестиарий'], ['glossary', 'Справочник'], ['generator', 'Генераторы'],
+  ['scenes', 'Сцены'], ['dice', 'Кости'], ['sessions', 'Журнал'],
 ];
 
 export function renderSettings(view, header) {
@@ -103,6 +136,46 @@ export function renderSettings(view, header) {
       el('div', { class: 'stack-3' },
         section('look', 'Вид'),
         el('div', { class: 'panel', style: { padding: '16px' } },
+          el('div', { class: 'kicker' }, 'Оформление интерфейса'),
+          el('p', { class: 'tiny muted' }, 'Выберите стиль: он меняет иллюстрацию главного экрана, рамки и детали интерфейса. Тему и цвета можно настроить отдельно.'),
+          el('div', { class: 'appearance-grid' }, ...APPEARANCES.map(a => {
+            const selected = (settings.appearance || 'classic') === a.id;
+            const card = el('button', { type: 'button', class: 'appearance-card' + (selected ? ' on' : ''), 'data-appearance-choice': a.id, 'aria-pressed': String(selected), onclick: () => {
+              settings.appearance = a.id; saveSettings(settings); applySettings(settings);
+              page.querySelectorAll('[data-appearance-choice]').forEach(b => { const on = b.dataset.appearanceChoice === a.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+            } },
+              el('div', { class: 'appearance-art' + (a.id === 'classic' ? ' appearance-art-classic' : ''), ...(a.image ? { style: { backgroundImage: `url("${a.image}")` } } : {}) }, el('span', {}, a.id === 'classic' ? '✦' : '')),
+              el('div', { class: 'appearance-copy' }, el('strong', {}, a.name), el('span', {}, a.desc)));
+            return card;
+          })),
+          field('Яркость иллюстрации на главной', (() => {
+            const out = el('span', { class: 'tiny muted' }, String(settings.artStrength ?? 70) + '%');
+            return el('div', { class: 'row tight' }, el('input', { type: 'range', min: 0, max: 100, step: 5, class: 'input grow', value: String(settings.artStrength ?? 70), 'aria-label': 'Яркость иллюстрации на главной', oninput: e => { settings.artStrength = Number(e.target.value); out.textContent = e.target.value + '%'; saveSettings(settings); applySettings(settings); } }), out);
+          })()),
+          el('div', { class: 'divider' }),
+          el('div', { class: 'kicker' }, 'Навигация'),
+          el('div', { class: 'grid cols-2' },
+            field('Расположение меню', select([{ value: 'side', label: 'Слева' }, { value: 'top', label: 'Сверху' }, { value: 'mini', label: 'Мини-иконки слева' }], settings.navLayout || 'side', { onchange: (e) => { settings.navLayout = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Ширина меню, px', el('input', { type: 'range', min: 200, max: 320, step: 4, class: 'input', value: String(settings.railWidth || 248), oninput: (e) => { settings.railWidth = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
+          ),
+          el('div', { class: 'tiny muted' }, 'Порядок кнопок: перемещайте разделы стрелками. Настройки всегда доступны в конце меню.'),
+          (() => {
+            const list = el('div', { class: 'nav-order-list' });
+            const render = () => {
+              const ids = Array.isArray(settings.navOrder) ? [...new Set(settings.navOrder)].filter(id => NAV_ITEMS.some(([key]) => key === id)) : [];
+              NAV_ITEMS.forEach(([id]) => { if (!ids.includes(id)) ids.push(id); });
+              list.replaceChildren(...ids.map((id, i) => {
+                const label = NAV_ITEMS.find(([key]) => key === id)[1];
+                const move = (delta) => { const j = i + delta; [ids[i], ids[j]] = [ids[j], ids[i]]; settings.navOrder = ids; SettingsStore.set('navOrder', ids); render(); list.querySelector(`[data-order-id="${id}"] button[data-direction="${delta}"]`)?.focus(); };
+                return el('div', { class: 'nav-order-row', 'data-order-id': id }, el('span', { class: 'grow' }, label),
+                  el('button', { class: 'btn sm', type: 'button', 'data-direction': '-1', 'aria-label': 'Переместить ' + label + ' вверх', disabled: i === 0, onclick: () => move(-1) }, '↑'),
+                  el('button', { class: 'btn sm', type: 'button', 'data-direction': '1', 'aria-label': 'Переместить ' + label + ' вниз', disabled: i === ids.length - 1, onclick: () => move(1) }, '↓'));
+              }));
+            };
+            render();
+            return el('div', {}, list, btn('Вернуть исходный порядок', { size: 'sm', onClick: () => { settings.navOrder = []; SettingsStore.set('navOrder', []); render(); } }));
+          })(),
+          el('div', { class: 'divider' }),
           el('div', { class: 'kicker' }, 'Тема'),
           el('div', { class: 'grid cols-3', style: { marginTop: '8px' } },
             ...THEMES.map(t => {
@@ -123,14 +196,18 @@ export function renderSettings(view, header) {
             }),
           ),
           el('div', { class: 'divider' }),
+          el('div', { class: 'kicker' }, 'Цвет акцента'),
+          el('div', { class: 'accent-presets' }, ...[['Синий', '#3d7dd6'], ['Зелёный', '#398b57'], ['Фиолетовый', '#8658c5'], ['Бирюзовый', '#268e91'], ['Красный', '#b84450'], ['Оранжевый', '#d06d29'], ['Розовый', '#c34e8a'], ['Золотой', '#b0822d']].map(([name, color]) =>
+            el('button', { type: 'button', class: 'accent-swatch', style: { background: color }, title: name, 'aria-label': name, onclick: () => { settings.accent = color; saveSettings(settings); applySettings(settings); const picker = page.querySelector('#accentPicker'); if (picker) picker.value = color; } }))),
           el('div', { class: 'grid cols-2' },
             field('Акцентный цвет', el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
-              el('input', { type: 'color', value: settings.accent || '#d2542f', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' }, oninput: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } }),
+              el('input', { id: 'accentPicker', type: 'color', value: settings.accent || '#d2542f', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' }, oninput: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } }),
               el('span', { class: 'tiny' }, settings.accent || 'по теме'),
               btn('По теме', { size: 'sm', onClick: () => { delete settings.accent; saveSettings(settings); applySettings(settings); } }),
             )),
-            field('Шрифт текста', select(FONTS.map(f => ({ value: f.id, label: f.label })).filter(f => f.value !== 'display'), settings.bodyFont || 'body', { onchange: (e) => { settings.bodyFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
+            field('Шрифт текста', select(FONTS.map(f => ({ value: f.id, label: f.label })), settings.bodyFont || 'body', { onchange: (e) => { settings.bodyFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
           ),
+          field('Шрифт заголовков', select(FONTS.map(f => ({ value: f.id, label: f.label })), settings.headingFont || 'serif', { onchange: (e) => { settings.headingFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
           el('div', { class: 'grid cols-2' },
             field('Скругление', el('input', { type: 'range', min: 0, max: 20, class: 'input', value: String(settings.radius ?? 12), oninput: (e) => { settings.radius = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
             field('Плотность', segmented([{ id: 'cozy', label: 'Уютно' }, { id: 'compact', label: 'Компактно' }], { value: settings.density || 'cozy', onPick: (v) => { settings.density = v; saveSettings(settings); applySettings(settings); } })),
@@ -148,7 +225,6 @@ export function renderSettings(view, header) {
             field('Масштаб экрана игроков', el('input', { type: 'range', min: 80, max: 140, step: 5, class: 'input', value: String(Math.round((settings.tableScale || 1) * 100)), oninput: (e) => { settings.tableScale = parseInt(e.target.value, 10) / 100; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'grid cols-2' },
-            field('Ширина меню, px', el('input', { type: 'range', min: 200, max: 320, step: 4, class: 'input', value: String(settings.railWidth || 248), oninput: (e) => { settings.railWidth = parseInt(e.target.value, 10); saveSettings(settings); applySettings(settings); } })),
             field('Свой фон интерфейса', (() => {
               const inp = el('input', { type: 'color', value: settings.bgColor || '#0e0b09', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' } });
               const apply = (v) => { settings.bgColor = v; saveSettings(settings); applySettings(settings); };
@@ -175,8 +251,7 @@ export function renderSettings(view, header) {
             field('Подложка из галереи карт', (() => {
             // варианты берём из тех же карт, что и в галерее локации
             const MAP_BG = ['forest', 'dungeon', 'cave', 'field', 'house', 'basement'].flatMap((b) => [`assets/battlemaps/${b}-1.jpg`, `assets/battlemaps/${b}-2.jpg`]);
-            return select([{ value: '', label: 'Без подложки' }, ...MAP_BG.map((v) => ({ value: v, label: v.split('/').pop().replace('.jpg', '') }))], {
-              value: settings.bgImage && String(settings.bgImage).startsWith('assets/') ? settings.bgImage : '',
+            return select([{ value: '', label: 'Без подложки' }, ...MAP_BG.map((v) => ({ value: v, label: v.split('/').pop().replace('.jpg', '') }))], settings.bgImage && String(settings.bgImage).startsWith('assets/') ? settings.bgImage : '', {
               onchange: (e) => { settings.bgImage = e.target.value; saveSettings(settings); applySettings(settings); },
             });
           })()),
@@ -203,6 +278,7 @@ export function renderSettings(view, header) {
             el('div', { class: 'row tight' },
               btn('＋ Новая', { icon: 'plus', size: 'sm', onClick: createNew }),
               btn('Импорт', { icon: 'upload', size: 'sm', onClick: importCampaign }),
+              btn('Найти пропавшие', { icon: 'search', size: 'sm', onClick: async () => { try { const count = await recoverCampaigns(); drawCampaigns(); toast(count ? `Восстановлено кампаний: ${count}` : 'Других сохранённых кампаний не найдено'); } catch (e) { toastErr(e.message); } } }),
             ),
           ),
           el('div', { class: 'stack-2', id: 'campList' }),
@@ -313,20 +389,20 @@ export function renderSettings(view, header) {
           el('div', { class: 'tiny muted' }, `${entry.updated ? new Date(entry.updated).toLocaleDateString('ru') : '—'}${active ? ' · открыта' : ''}`),
         ),
         active ? badge('текущая', 'gold') : btn('Открыть', { size: 'xs', onClick: async () => {
-          await App.loadCampaign(entry.id);
-          toastOk(`Открыта «${entry.name}»`);
-          location.hash = '#/home'; location.reload();
+          try { await App.loadCampaign(entry.id); toastOk(`Открыта «${entry.name}»`); Router.go('home'); }
+          catch (e) { toastErr('Не удалось открыть кампанию: ' + e.message); }
         } }),
         iconBtn('edit', 'Переименовать', async () => {
           const name = await promptDialog({ title: 'Название', value: entry.name });
-          if (name) { await renameCampaign(entry.id, name); drawCampaigns(); }
+          if (name) { try { await renameCampaign(entry.id, name); drawCampaigns(); } catch (e) { toastErr(e.message); } }
         }, 'ghost'),
         entry.id !== 'demo' ? iconBtn('trash', 'Удалить', async () => {
           if (await confirmDialog({ title: 'Удалить кампанию?', text: entry.name, danger: true, ok: 'Удалить' })) {
-            await deleteCampaign(entry.id);
-            await loadRegistry();
-            if (entry.id === c?.id) location.reload();
-            drawCampaigns();
+            try {
+              const deleted = await deleteCampaign(entry.id);
+              if (!deleted) { toastWarn('Нельзя удалить последнюю кампанию'); return; }
+              if (entry.id === c?.id) Router.go('home'); else drawCampaigns();
+            } catch (e) { toastErr(e.message); }
           }
         }, 'ghost') : null,
       );
@@ -336,10 +412,8 @@ export function renderSettings(view, header) {
   async function createNew() {
     const name = await promptDialog({ title: 'Название новой кампании', value: 'Новая кампания' });
     if (!name) return;
-    const id = await createCampaign(name);
-    await App.loadCampaign(id);
-    toastOk('Кампания создана');
-    setTimeout(() => location.reload(), 300);
+    try { const id = await createCampaign(name); await App.loadCampaign(id); toastOk('Кампания создана'); Router.go('home'); }
+    catch (e) { toastErr('Не удалось создать кампанию: ' + e.message); }
   }
 
   async function exportCampaign() {
@@ -352,15 +426,23 @@ export function renderSettings(view, header) {
   async function importCampaign() {
     const f = await chooseFile('.json,application/json');
     if (!f) return;
+    let id = null;
     try {
       const bundle = JSON.parse(await f.text());
-      const campaign = new (await import('../core/store.js')).Campaign(crypto.randomUUID?.() || ('c_' + Date.now()));
-      await campaign.importAll(bundle);
-      await loadRegistry();
-      toastOk('Импортировано! Откройте новую кампанию в списке');
-      drawCampaigns();
-      await App.loadCampaign(campaign.id);
-      location.reload();
+      if (!bundle || bundle.app !== 'emberkeeper' || !bundle.data || typeof bundle.data !== 'object' || Array.isArray(bundle.data)) throw new Error('Это не файл одной кампании EmberKeeper');
+      const previousId = App.campaignId;
+      id = await createCampaign(bundle.data.meta?.name || bundle.campaign || 'Импортированная кампания');
+      try {
+        const campaign = new (await import('../core/store.js')).Campaign(id);
+        await campaign.importAll(bundle);
+        await App.loadCampaign(id);
+      } catch (e) {
+        await deleteCampaign(id);
+        if (previousId && App.campaignId !== previousId) await App.loadCampaign(previousId);
+        throw e;
+      }
+      toastOk('Кампания импортирована');
+      Router.go('home');
     } catch (e) { toastErr('Ошибка импорта: ' + e.message); }
   }
 
@@ -382,9 +464,10 @@ export function renderSettings(view, header) {
     if (!c) return;
     if (c.id === 'demo') { toastWarn('Демо-кампанию удалить нельзя — это ваша песочница'); return; }
     if (!(await confirmDialog({ title: 'Удалить кампанию?', text: 'Все данные этой кампании исчезнут безвозвратно.', danger: true, ok: 'Удалить навсегда' }))) return;
-    await deleteCampaign(c.id);
-    toast('Кампания удалена');
-    setTimeout(() => location.hash = '#/home' || location.reload(), 400);
+    try {
+      if (!await deleteCampaign(c.id)) { toastWarn('Нельзя удалить последнюю кампанию'); return; }
+      toast('Кампания удалена'); Router.go('home');
+    } catch (e) { toastErr(e.message); }
   }
 
   async function clearLibCache() {

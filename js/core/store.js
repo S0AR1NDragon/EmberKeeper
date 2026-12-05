@@ -22,28 +22,31 @@ export const bus = {
 
 const SAVE_DEBOUNCE = 450;
 const pending = new Map();
+const revisions = new Map();
 
 async function saveSoon(key, value) {
   pending.set(key, value);
+  revisions.set(key, (revisions.get(key) || 0) + 1);
   scheduleFlush(key);
 }
 
 const timers = new Map();
 function scheduleFlush(key) {
   clearTimeout(timers.get(key));
-  timers.set(key, setTimeout(() => flush(key), SAVE_DEBOUNCE));
+  timers.set(key, setTimeout(() => { flush(key).catch(e => console.error('Не удалось сохранить данные кампании', e)); }, SAVE_DEBOUNCE));
 }
 
 export async function flush(key) {
   if (key) {
     if (!pending.has(key)) return;
     const v = pending.get(key);
-    pending.delete(key);
-    await db.set(key, v);
+    const revision = revisions.get(key);
+    if (!await db.set(key, v)) throw new Error('Не удалось сохранить данные кампании. Проверьте доступ к хранилищу.');
+    if (revisions.get(key) === revision) { pending.delete(key); revisions.delete(key); }
     bus.emit('saved', key);
     return;
   }
-  for (const k of [...pending.keys()]) await flush(k);
+  while (pending.size) for (const k of [...pending.keys()]) await flush(k);
 }
 
 export async function flushAll() { await flush(); }
@@ -53,20 +56,27 @@ const REG_KEY = 'campaigns';
 
 export async function loadRegistry() {
   const reg = await db.get(REG_KEY, null);
-  if (reg) return reg;
-  const first = await createCampaign('Моя кампания', { silent: true });
+  if (reg?.list?.length) return reg;
+  if (reg) throw new Error('Список кампаний пуст или повреждён. Восстановите данные из резервной копии.');
+  await createCampaign('Моя кампания', { silent: true });
   return db.get(REG_KEY);
 }
 
 export async function createCampaign(name, { silent = false } = {}) {
   const reg = (await db.get(REG_KEY, null)) || { list: [], active: '' };
   const id = uid('c_');
-  const info = { id, name: name || 'Новая кампания', created: nowISO(), updated: nowISO(), color: pickColor(reg.list.length) };
-  reg.list.push(info);
-  reg.active = id;
-  await db.set(REG_KEY, reg);
-  await db.set(`campaign:${id}:meta`, { id, createdAt: nowISO() });
-  if (!silent) bus.emit('campaign:changed', reg);
+  const title = String(name || '').trim() || 'Новая кампания';
+  const created = nowISO();
+  const info = { id, name: title, created, updated: created, color: pickColor(reg.list.length) };
+  // Сначала данные, потом запись в списке: не показываем кампанию, если её не удалось сохранить.
+  if (!await db.set(`campaign:${id}:meta`, { id, name: title, createdAt: created })) throw new Error('Не удалось сохранить кампанию. Проверьте доступ к хранилищу.');
+  const next = { ...reg, list: [...reg.list, info], active: id };
+  if (!await db.set(REG_KEY, next)) {
+    await db.del(`campaign:${id}:meta`);
+    throw new Error('Не удалось сохранить список кампаний.');
+  }
+  App.registry = next;
+  if (!silent) bus.emit('campaign:changed', next);
   return id;
 }
 
@@ -76,33 +86,67 @@ function pickColor(i) {
 }
 
 export async function renameCampaign(id, name) {
+  const title = String(name || '').trim();
+  if (!title) return false;
+  await flushAll();
   const reg = await db.get(REG_KEY, null);
-  if (!reg) return;
-  const c = reg.list.find(x => x.id === id);
-  if (!c) return;
-  c.name = name;
-  c.updated = nowISO();
-  await db.set(REG_KEY, reg);
-  bus.emit('campaign:changed', reg);
-}
-
-export async function deleteCampaign(id) {
-  const reg = await db.get(REG_KEY, null);
-  if (!reg || reg.list.length <= 1) return false;
-  reg.list = reg.list.filter(x => x.id !== id);
-  if (reg.active === id) reg.active = reg.list[0].id;
-  await db.set(REG_KEY, reg);
-  for (const k of await db.keys(`campaign:${id}:`)) await db.del(k);
+  const entry = reg?.list.find(x => x.id === id);
+  if (!entry) return false;
+  const meta = await db.get(`campaign:${id}:meta`, {});
+  if (!await db.set(`campaign:${id}:meta`, { ...meta, name: title })) throw new Error('Не удалось переименовать кампанию.');
+  entry.name = title;
+  entry.updated = nowISO();
+  if (!await db.set(REG_KEY, reg)) {
+    await db.set(`campaign:${id}:meta`, meta);
+    throw new Error('Не удалось сохранить список кампаний.');
+  }
+  App.registry = reg;
+  if (App.c?.id === id) App.c.meta.name = title;
   bus.emit('campaign:changed', reg);
   return true;
 }
 
-export async function setActiveCampaign(id) {
+export async function deleteCampaign(id) {
+  await flushAll();
   const reg = await db.get(REG_KEY, null);
-  if (!reg || !reg.list.some(x => x.id === id)) return;
-  reg.active = id;
-  await db.set(REG_KEY, reg);
-  await App.loadCampaign(id);
+  if (!reg || reg.list.length <= 1 || !reg.list.some(x => x.id === id)) return false;
+  const next = { ...reg, list: reg.list.filter(x => x.id !== id) };
+  if (next.active === id) next.active = next.list[0].id;
+  if (!await db.set(REG_KEY, next)) throw new Error('Не удалось обновить список кампаний.');
+  App.registry = next;
+  if (App.campaignId === id) await App.loadCampaign(next.active);
+  for (const k of await db.keys(`campaign:${id}:`)) await db.del(k);
+  bus.emit('campaign:changed', next);
+  return true;
+}
+
+// В старых версиях запись в реестре могла потеряться, а данные остаться в IndexedDB.
+export async function recoverCampaigns() {
+  await flushAll();
+  const reg = await db.get(REG_KEY, null);
+  if (!reg?.list) throw new Error('Список кампаний недоступен.');
+  const known = new Set(reg.list.map(c => c.id));
+  const keys = await db.keys('campaign:');
+  const ids = [...new Set(keys.map(k => /^campaign:([^:]+):/.exec(k)?.[1]).filter(Boolean))];
+  const recovered = [];
+  for (const id of ids) {
+    if (known.has(id)) continue;
+    const meta = await db.get(`campaign:${id}:meta`, null);
+    if (!meta || typeof meta !== 'object') continue;
+    const name = String(meta.name || '').trim() || 'Восстановленная кампания';
+    recovered.push({ id, name, created: meta.createdAt || nowISO(), updated: nowISO(), color: pickColor(reg.list.length + recovered.length) });
+  }
+  if (recovered.length) {
+    reg.list.push(...recovered);
+    if (!await db.set(REG_KEY, reg)) throw new Error('Не удалось сохранить восстановленные кампании.');
+    App.registry = reg;
+    bus.emit('campaign:changed', reg);
+  }
+  return recovered.length;
+}
+
+export async function setActiveCampaign(id) {
+  return App.loadCampaign(id);
 }
 
 // ---------- глобальное состояние приложения ----------
@@ -112,22 +156,24 @@ export const App = {
   campaignId: '',
   async init() {
     this.registry = await loadRegistry();
-    if (!this.registry.list.length) this.registry = await loadRegistry();
-    const id = this.registry.active || this.registry.list[0]?.id;
+    const id = this.registry.list.some(c => c.id === this.registry.active) ? this.registry.active : this.registry.list[0]?.id;
     await this.loadCampaign(id);
     return this;
   },
   async loadCampaign(id) {
     await flushAll();
+    // Реестр мог измениться при создании, импорте или в другой вкладке.
+    const reg = await db.get(REG_KEY, null);
+    if (!reg?.list?.some(c => c.id === id)) throw new Error('Кампания не найдена в списке.');
+    const campaign = new Campaign(id);
+    await campaign.load();
+    const next = { ...reg, active: id };
+    if (!await db.set(REG_KEY, next)) throw new Error('Не удалось сохранить выбранную кампанию.');
+    this.registry = next;
     this.campaignId = id;
-    this.registry.active = id;
-    try {
-      await db.set('campaigns', { ...this.registry, active: id });
-    } catch {}
-    this.campaign = new Campaign(id);
-    await this.campaign.load();
-    bus.emit('campaign:loaded', this.campaign);
-    return this.campaign;
+    this.campaign = campaign;
+    bus.emit('campaign:loaded', campaign);
+    return campaign;
   },
   get c() { return this.campaign; },
   activeInfo() {
@@ -252,13 +298,13 @@ export class Campaign {
     if (!bundle || bundle.app !== 'emberkeeper' || !bundle.data) throw new Error('Это не файл кампании EmberKeeper');
     const pre = `campaign:${this.id}:`;
     for (const [k, v] of Object.entries(bundle.data)) {
-      await db.set(pre + k, v);
+      if (!await db.set(pre + k, k === 'meta' ? { ...v, id: this.id } : v)) throw new Error('Не удалось сохранить импортированные данные.');
     }
     if (bundle.data.meta?.name) {
       this.meta.name = bundle.data.meta.name;
       const reg = await db.get(REG_KEY, null);
       const c = reg?.list.find(x => x.id === this.id);
-      if (c) { c.name = bundle.data.meta.name + ' (импорт)'; c.updated = nowISO(); await db.set(REG_KEY, reg); }
+      if (c) { c.name = bundle.data.meta.name; c.updated = nowISO(); await db.set(REG_KEY, reg); }
     }
     await this.load();
     bus.emit('campaign:loaded', this);

@@ -883,6 +883,17 @@ function renderTable(main) {
         el('div', { class: 'pa-stage-title' }, sceneById(st.sceneId).title || sceneById(st.sceneId).name || ''),
         sceneById(st.sceneId).text ? el('div', { class: 'pa-stage-text' }, sceneById(st.sceneId).text) : null,
       ) : null,
+      mode === 'clock' ? el('div', { class: 'pa-clocks' },
+        ...(Array.isArray(st.clocks) && st.clocks.length ? st.clocks.map(cl => {
+          const max = Math.max(1, Math.min(40, Math.trunc(Number(cl.max) || 8)));
+          const value = Math.max(0, Math.min(max, Math.trunc(Number(cl.value) || 0)));
+          return el('div', { class: 'pa-clock' },
+            cl.group ? el('div', { class: 'pa-clock-group' }, cl.group) : null,
+            el('strong', {}, cl.name || 'Шкала'),
+            el('div', { class: 'pa-clock-pips' }, ...Array.from({ length: max }, (_, i) => el('span', { class: 'pa-clock-pip' + (i < value ? ' on' : '') }))),
+            el('span', { class: 'pa-stage-k' }, `${value} / ${max}`));
+        }) : [el('div', { class: 'pa-stage-k' }, 'Мастер пока не открыл шкалы.')]),
+      ) : null,
       mode === 'handout' ? el('div', { class: 'pa-stage-k' }, 'раздатка открыта у всех') : null,
       el('button', { class: 'pa-ghost', onclick: () => { S.stage = null; renderActive(); } }, 'Скрыть'),
     ),

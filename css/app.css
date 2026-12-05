@@ -759,3 +759,58 @@ html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !im
 @media (max-width: 450px) { .license-info-row { flex-direction: column; gap: 3px; } .license-info-row strong { text-align: left; } }
 
 .license-card .license-retry { margin: 6px 0 0 8px; }
+
+/* Настраиваемая навигация. Вся рейка прокручивается, включая нижние кнопки. */
+.rail { overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
+.rail > * { flex-shrink: 0; }
+@media (min-width: 901px) {
+  html[data-nav-layout="mini"] .shell { grid-template-columns: 68px minmax(0, 1fr); }
+  html[data-nav-layout="mini"] .rail { padding: 14px 8px; }
+  html[data-nav-layout="mini"] .rail-brand { padding: 4px 8px 16px; }
+  html[data-nav-layout="mini"] .rail-brand > div,
+  html[data-nav-layout="mini"] .rail-actions span,
+  html[data-nav-layout="mini"] .rail > .kicker,
+  html[data-nav-layout="mini"] .rail .lbl,
+  html[data-nav-layout="mini"] .rail-foot .ver { display: none; }
+  html[data-nav-layout="mini"] .rail .nav-item { justify-content: center; padding: 10px; }
+  html[data-nav-layout="mini"] .rail-foot .row { justify-content: center; }
+  html[data-nav-layout="top"] .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  html[data-nav-layout="top"] .rail {
+    flex-direction: row; align-items: center; gap: 4px; min-width: 0;
+    padding: 6px 12px; border-right: 0; border-bottom: 1px solid var(--line-soft);
+    overflow-x: auto; overflow-y: hidden;
+  }
+  html[data-nav-layout="top"] .rail-brand { padding: 0 12px 0 0; }
+  html[data-nav-layout="top"] .rail-brand img { width: 30px; height: 30px; }
+  html[data-nav-layout="top"] .rail-brand .sub,
+  html[data-nav-layout="top"] .rail > .kicker,
+  html[data-nav-layout="top"] .rail-foot .divider,
+  html[data-nav-layout="top"] .rail-foot .row { display: none; }
+  html[data-nav-layout="top"] .rail-actions .kbd { display: none; }
+  html[data-nav-layout="top"] .rail .nav-item { white-space: nowrap; }
+  html[data-nav-layout="top"] .rail-foot { margin: 0; padding: 0; flex-direction: row; }
+}
+.nav-order-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 6px; margin: 10px 0; }
+.nav-order-row { display: flex; align-items: center; gap: 5px; padding: 5px 8px; background: var(--panel-2); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); }
+.accent-presets { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.accent-swatch { width: 30px; height: 30px; border: 2px solid var(--line); border-radius: 50%; cursor: pointer; }
+.accent-swatch:hover, .accent-swatch:focus-visible { transform: scale(1.12); border-color: var(--ink); }
+/* Большинство компонентов используют px, поэтому изменение только rem не масштабирует текст. */
+body { font-size: calc(14px * var(--ui-scale)); }
+.nav-item .lbl, .btn, .input, .select, .textarea { font-size: calc(13px * var(--ui-scale)); }
+.nav-item .lbl { white-space: nowrap; }
+.header .crumb .v { font-size: calc(15px * var(--ui-scale)); }
+.page-title { font-size: clamp(calc(26px * var(--ui-scale)), calc(3.4vw * var(--ui-scale)), calc(38px * var(--ui-scale))); }
+
+.campaign-switch { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 9px 10px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); text-align: left; cursor: pointer; }
+.campaign-switch:hover { border-color: var(--accent); background: var(--panel-2); }
+.campaign-switch > svg { color: var(--gold-2); width: 17px; height: 17px; flex: none; }
+.campaign-switch > svg:last-child { margin-left: auto; width: 14px; }
+.campaign-switch-text { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.campaign-switch-caption { color: var(--muted); font-size: 10px; }
+.campaign-switch strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+@media (min-width: 901px) {
+  html[data-nav-layout="mini"] .campaign-switch { justify-content: center; padding: 9px; }
+  html[data-nav-layout="mini"] .campaign-switch-text, html[data-nav-layout="mini"] .campaign-switch > svg:last-child { display: none; }
+  html[data-nav-layout="top"] .campaign-switch { width: auto; max-width: 200px; margin: 0 6px 0 0; }
+}

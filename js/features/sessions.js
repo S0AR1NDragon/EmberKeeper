@@ -4,7 +4,8 @@
 
 import { el, icon, clamp, uid, fmtDate, todayISO } from '../core/util.js';
 import { btn, iconBtn, toastOk, openModal, confirmDialog, promptDialog, field, input, textarea, badge, emptyState, contextMenu } from '../core/ui.js';
-import { App } from '../core/store.js';
+import { App, bus } from '../core/store.js';
+import { publishClockUpdate } from './table.js';
 
 const XP_TABLE = [0, 300, 900, 2700, 6500, 14000, 23000, 34000, 48000, 64000, 85000, 100000, 120000, 140000, 165000, 195000, 225000, 265000, 305000, 355000];
 
@@ -112,12 +113,12 @@ export function renderSessions(view, header) {
               badge(`${cl.value || 0}/${cl.max}`, 'gold'),
             ),
             el('div', { class: 'row tight' },
-              btn('−1', { size: 'xs', onClick: () => { m.clock.value = clamp((m.clock.value || 0) - 1, 0, m.clock.max); c.saveMeta(); header.navigate('sessions'); } }),
-              btn('+1', { size: 'xs', cls: 'primary', onClick: () => { m.clock.value = clamp((m.clock.value || 0) + 1, 0, m.clock.max); c.saveMeta(); header.navigate('sessions'); } }),
+              btn('−1', { size: 'xs', onClick: () => { m.clock.value = clamp((m.clock.value || 0) - 1, 0, m.clock.max); c.saveMeta(); publishClockUpdate(); bus.emit('meta:changed'); header.navigate('sessions'); } }),
+              btn('+1', { size: 'xs', cls: 'primary', onClick: () => { m.clock.value = clamp((m.clock.value || 0) + 1, 0, m.clock.max); c.saveMeta(); publishClockUpdate(); bus.emit('meta:changed'); header.navigate('sessions'); } }),
               el('span', { class: 'spacer' }),
               btn('⚙', { size: 'xs', cls: 'ghost', onClick: async () => {
                 const name = await promptDialog({ title: 'Название часов', value: cl.name });
-                if (name) { m.clock.name = name; c.saveMeta(); header.navigate('sessions'); }
+                if (name) { m.clock.name = name; c.saveMeta(); publishClockUpdate(); bus.emit('meta:changed'); header.navigate('sessions'); }
               } }),
             ),
           );

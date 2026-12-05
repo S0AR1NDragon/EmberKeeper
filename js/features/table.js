@@ -5,6 +5,7 @@
 
 import { el, icon, clamp, debounce } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
+import { publicClocks } from '../core/clocks.js';
 import { btn, toast, toastOk, badge, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, keyOf, seesPoint } from './map.js';
@@ -52,13 +53,14 @@ function syncToPlayers() {
   const c = App?.c;
   if (!c) return;
   const live = liveBus();
-  if (live.ws?.readyState !== 1) return;
   publishStage({
     mode: c.meta.stageMode || 'map',
     sceneId: c.scenes?.[0]?.id || null,
     handoutId: (c.meta.handouts || []).find((h) => h.shared)?.id || null,
     mapId: c.activeMap?.id,
+    clocks: publicClocks(c.meta),
   });
+  if (live.ws?.readyState !== 1) return;
   const snap = window.__emberSyncCampaign?.();
   if (!snap) return;
   // не гоняем 20 МБ библиотеки и карты по WS: только то, что нужно телефону
@@ -76,6 +78,18 @@ function syncToPlayers() {
     live.ws.send(JSON.stringify({ type: 'campaign', payload: light }));
     live.ws.send(JSON.stringify({ type: 'roster', payload: light.roster }));
   } catch { /* связь пропала — переподключимся в live.js */ }
+}
+
+// Обновления шкал отправляются и с пульта, когда раздел «Стол» не открыт.
+export function publishClockUpdate() {
+  const c = App?.c;
+  if (!c) return;
+  if (c.meta.stageMode === 'clock') publishStage({ mode: 'clock', clocks: publicClocks(c.meta) });
+  const live = liveBus();
+  const snap = window.__emberSyncCampaign?.();
+  if (snap && live.ws?.readyState === 1) {
+    try { live.ws.send(JSON.stringify({ type: 'campaign', payload: snap })); } catch { /* отключение */ }
+  }
 }
 
 export function renderTable(view, header) {
@@ -114,8 +128,8 @@ export function renderTable(view, header) {
     { id: 'clock', label: 'Часы', icon: 'clock' },
   ];
   const modeSeg = el('div', { class: 'seg' }, ...MODES.map(m => el('button', {
-    class: state.mode === m.id ? 'on' : '',
-    onclick: () => { state.mode = m.id; c.saveMeta(); draw(); },
+    class: state.mode === m.id ? 'on' : '', 'data-mode': m.id,
+    onclick: () => { state.mode = m.id; c.meta.stageMode = m.id; c.saveMeta(); draw(); },
   }, m.label)));
   const live = liveBus();
   bar.replaceChildren(
@@ -136,6 +150,7 @@ export function renderTable(view, header) {
     renderer?.destroy?.();
     renderer = null;
     board.replaceChildren();
+    modeSeg.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
     if (state.mode === 'map') drawMap();
     else if (state.mode === 'init') drawInit();
     else if (state.mode === 'heroes') drawParty();
@@ -301,22 +316,14 @@ export function renderTable(view, header) {
 
   // ---------- часы ----------
   function drawClock() {
-    const cl = c.meta.clock || { name: 'Давление', value: 0, max: 8 };
-    board.append(el('div', { style: { position: 'absolute', inset: '0', display: 'grid', placeItems: 'center', background: 'radial-gradient(circle at 50% 40%, rgba(210,84,47,.18), transparent 60%), #0d0a08' } },
-      el('div', { style: { textAlign: 'center' } },
-        el('div', { class: 'kicker', style: { marginBottom: '10px' } }, cl.name),
-        el('div', { style: { display: 'flex', gap: '10px', justifyContent: 'center' } },
-          ...Array.from({ length: cl.max || 8 }, (_, i) => el('div', {
-            style: {
-              width: '70px', height: '70px', borderRadius: '50%',
-              border: '3px solid ' + (i < (cl.value || 0) ? 'var(--gold)' : 'rgba(240,194,123,.2)'),
-              background: i < (cl.value || 0) ? 'radial-gradient(circle at 40% 35%, rgba(240,194,123,.5), rgba(210,84,47,.55))' : 'transparent',
-              boxShadow: i < (cl.value || 0) ? '0 0 22px rgba(240,120,60,.4)' : 'none',
-            },
-          })),
-        ),
-        el('div', { style: { marginTop: '18px', fontFamily: 'var(--font-display)', fontSize: '38px', color: 'var(--gold)' } }, `${cl.value || 0} / ${cl.max}`),
-      ),
+    const clocks = publicClocks(c.meta);
+    board.append(el('div', { class: 'clock-screen' },
+      clocks.length ? clocks.map(cl => el('div', { class: 'clock-screen-row' },
+        cl.group ? el('div', { class: 'clock-screen-group' }, cl.group) : null,
+        el('div', { class: 'clock-screen-name' }, cl.name),
+        el('div', { class: 'clock-screen-pips' }, ...Array.from({ length: cl.max }, (_, i) => el('span', { class: 'clock-screen-pip' + (i < cl.value ? ' on' : '') }))),
+        el('div', { class: 'clock-screen-count' }, `${cl.value} / ${cl.max}`),
+      )) : el('div', { class: 'clock-screen-empty' }, 'Нет открытых шкал. Включите «на экране» на пульте.'),
     ));
   }
 
@@ -330,7 +337,7 @@ export function renderTable(view, header) {
           ...MODES.map(m => el('button', {
             class: 'btn sm' + (state.mode === m.id ? ' primary' : ''),
             style: { justifyContent: 'flex-start' },
-            onclick: () => { state.mode = m.id; draw(); },
+            onclick: () => { state.mode = m.id; c.meta.stageMode = m.id; c.saveMeta(); draw(); },
           }, icon(m.icon), m.label)),
         ),
       ),
@@ -401,7 +408,7 @@ export function renderTable(view, header) {
 
   return {
     destroy() {
-      offInit?.(); off?.(); off2?.(); off3?.();
+      offInit?.(); off?.(); off2?.(); off3?.(); offHero?.(); offMeta?.();
       renderer?.destroy?.();
     },
   };

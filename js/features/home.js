@@ -4,6 +4,8 @@
 
 import { el, icon, clamp, uid, fmtDate } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
+import { allClocks, clockNumbers } from '../core/clocks.js';
+import { publishClockUpdate } from './table.js';
 import { btn, iconBtn, badge, openModal, field, input, textarea, confirmDialog, promptDialog } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 
@@ -35,28 +37,56 @@ export function renderHome(view, header) {
 
   const countdown = nextSessionCountdown(m.nextSession);
   const clockHost = el('div', { class: 'stack-2' });
+  if (!m.clock || typeof m.clock !== 'object') m.clock = { name: 'Давление', value: 0, max: 8, visible: false };
+  if (!Array.isArray(m.extraClocks)) m.extraClocks = [];
+  const changed = () => { c.saveMeta(); drawClock(); publishClockUpdate(); bus.emit('meta:changed'); };
+  function editClock(clock, isNew = false) {
+    const name = input(clock.name || '', { placeholder: 'Например, отношение стражи', maxlength: 100, 'aria-label': 'Название шкалы' });
+    const group = input(clock.group || '', { placeholder: 'Например, Фракции (необязательно)', maxlength: 100, 'aria-label': 'Группа шкалы' });
+    const count = input(String(clock.max || 8), { type: 'number', min: 1, max: 40, step: 1, 'aria-label': 'Количество точек' });
+    const error = el('div', { class: 'tiny', role: 'alert', style: { color: 'var(--rose)' } });
+    const modal = openModal({ title: isNew ? 'Новая шкала' : 'Настроить шкалу', size: 'sm',
+      body: el('div', { class: 'stack-2' }, field('Название', name), field('Группа', group, { hint: 'Одинаковые названия групп объединяют шкалы в разделы.' }), field('Количество точек (от 1 до 40)', count), error),
+      foot: [btn('Отмена', { onClick: () => modal.close() }), btn('Сохранить', { cls: 'primary', onClick: () => {
+        const n = Number(count.value);
+        if (!name.value.trim() || !Number.isInteger(n) || n < 1 || n > 40) { error.textContent = 'Введите название и целое количество точек от 1 до 40.'; return; }
+        clock.name = name.value.trim().slice(0, 100); clock.group = group.value.trim().slice(0, 100); clock.max = n;
+        clock.value = Math.min(n, Math.max(0, Number(clock.value) || 0));
+        if (isNew) m.extraClocks.push(clock);
+        modal.close(); changed();
+      } })],
+    });
+  }
   const drawClock = () => {
-    const cl = m.clock || { name: 'Давление', value: 0, max: 8, visible: false };
+    const clocks = allClocks(m);
+    const groups = [...new Set(clocks.map(cl => cl.group || ''))];
     clockHost.replaceChildren(
-      el('div', { class: 'row between' },
-        el('div', { class: 'kicker' }, cl.name || 'Часы'),
-        el('label', { class: 'switch' },
-          el('input', { type: 'checkbox', checked: cl.visible || null, onchange: (e) => { m.clock.visible = e.target.checked; c.saveMeta(); } }),
-          el('span', { class: 'tiny muted' }, 'на экране')),
-      ),
-      el('div', { class: 'row tight chart-clock' }, ...Array.from({ length: cl.max || 8 }, (_, i) =>
-        el('button', {
-          class: 'fpip' + (i < (cl.value || 0) ? ' on' : ''),
-          title: `Отметить ${i + 1}`,
-          onclick: () => { m.clock.value = (m.clock.value === i + 1) ? i : i + 1; c.saveMeta(); drawClock(); publish(); },
+      el('div', { class: 'row between clock-header' }, el('div', { class: 'kicker' }, 'Шкалы кампании'),
+        btn('＋ Шкала', { size: 'sm', onClick: () => editClock({ id: uid('clock_'), name: '', group: '', value: 0, max: 8, visible: false }, true) })),
+      ...groups.map(group => el('div', { class: 'clock-group' },
+        group ? el('div', { class: 'clock-group-title' }, group) : null,
+        ...clocks.filter(cl => (cl.group || '') === group).map(cl => {
+          const { max, value } = clockNumbers(cl);
+          return el('div', { class: 'clock-row', 'data-clock-id': cl.id || 'primary' },
+            el('div', { class: 'clock-row-head' },
+              el('strong', { class: 'clock-name' }, cl.name || 'Шкала'),
+              el('label', { class: 'switch' }, el('input', { type: 'checkbox', checked: cl.visible || null, 'aria-label': `Показывать ${cl.name || 'шкалу'} игрокам`, onchange: e => { cl.visible = e.target.checked; changed(); } }), el('span', { class: 'tiny muted' }, 'на экране')),
+              iconBtn('edit', 'Настроить ' + (cl.name || 'шкалу'), () => editClock(cl), 'ghost'),
+              cl !== m.clock ? iconBtn('trash', 'Удалить ' + (cl.name || 'шкалу'), async () => { if (await confirmDialog({ title: 'Удалить шкалу?', text: cl.name, danger: true })) { m.extraClocks = m.extraClocks.filter(item => item !== cl); changed(); } }, 'ghost') : null,
+            ),
+            el('div', { class: 'row tight chart-clock' }, ...Array.from({ length: max }, (_, i) => el('button', {
+              class: 'fpip' + (i < value ? ' on' : ''), title: `Отметить ${i + 1}`, 'aria-label': `${cl.name}: ${i + 1} из ${max}`, 'aria-pressed': String(i < value),
+              onclick: () => { cl.value = value === i + 1 ? i : i + 1; changed(); },
+            }))),
+            el('div', { class: 'row tight clock-controls' },
+              btn('−1', { size: 'xs', onClick: () => { cl.value = Math.max(0, value - 1); changed(); } }),
+              btn('+1', { size: 'xs', cls: 'primary', onClick: () => { cl.value = Math.min(max, value + 1); changed(); } }),
+              el('span', { class: 'tiny muted' }, `${value} из ${max}`)),
+          );
         }),
       )),
-      el('div', { class: 'row tight' },
-        btn('−1', { size: 'xs', onClick: () => { m.clock.value = clamp((m.clock.value || 0) - 1, 0, m.clock.max); c.saveMeta(); drawClock(); publish(); } }),
-        btn('+1', { size: 'xs', cls: 'primary', onClick: () => { m.clock.value = clamp((m.clock.value || 0) + 1, 0, m.clock.max); c.saveMeta(); drawClock(); publish(); } }),
-        el('span', { class: 'spacer' }),
-        el('span', { class: 'tiny muted' }, `${m.clock.value || 0} из ${m.clock.max}`),
-      ),
+      el('div', { class: 'clock-publish' }, btn('Показать шкалы игрокам', { icon: 'screen', size: 'sm', onClick: () => { m.stageMode = 'clock'; c.saveMeta(); publishClockUpdate(); header.navigate('table', { mode: 'clock' }); } }),
+        el('span', { class: 'tiny muted' }, 'Игроки увидят только включённые строки в режиме «Часы».')),
     );
   };
   drawClock();
@@ -83,6 +113,41 @@ export function renderHome(view, header) {
         stat(c.scenes.length, 'сцен'),
         stat((c.homebrew || []).length, 'своих монстров'),
         stat(m.sessionLog?.length || 0, 'сессий'),
+      ),
+    ),
+
+    el('section', { class: 'party-section', 'aria-labelledby': 'party-title' },
+      el('div', { class: 'party-heading' },
+        el('div', {},
+          el('div', { class: 'kicker' }, 'Ваша кампания'),
+          el('h2', { id: 'party-title' }, 'Партия'),
+          el('p', { class: 'party-caption' }, c.heroes.length ? 'Герои, с которыми начинается приключение' : 'Здесь появятся герои вашей кампании'),
+        ),
+        btn('Все герои', { icon: 'users', size: 'sm', onClick: () => header.navigate('heroes') }),
+      ),
+      c.heroes.length ? el('div', { class: 'party-grid' }, ...c.heroes.map(h => {
+        const name = h.name || 'Без имени';
+        const fallback = portraitDataURL(name, { cls: h.klass || '' });
+        const image = el('img', { class: 'party-portrait', src: h.portrait || fallback, alt: '', onerror: e => { if (e.currentTarget.getAttribute('src') !== fallback) e.currentTarget.src = fallback; } });
+        const hp = Number(h.hp), maxHp = Number(h.maxHp);
+        const hasHp = h.hp != null && h.maxHp != null && Number.isFinite(hp) && Number.isFinite(maxHp) && maxHp > 0;
+        return el('button', { type: 'button', class: 'party-member', 'data-party-hero': h.id, 'aria-label': `Открыть героя ${name}`, onclick: () => header.navigate('heroes', { id: h.id }) },
+          el('div', { class: 'party-image' }, image,
+            h.level ? el('span', { class: 'party-level' }, `${h.level} ур.`) : null),
+          el('div', { class: 'party-info' },
+            el('strong', { class: 'party-name' }, name),
+            el('span', { class: 'party-class' }, [h.race, h.klass].filter(Boolean).join(' · ') || 'Класс не указан'),
+            h.player ? el('span', { class: 'party-player' }, h.player) : null,
+            hasHp ? el('div', { class: 'party-health' },
+              el('div', { class: 'party-health-label' }, el('span', {}, 'Хиты'), el('span', {}, `${hp} / ${maxHp}`)),
+              el('div', { class: 'hp-bar' }, el('i', { style: { width: clamp(hp / maxHp * 100, 0, 100) + '%' } })),
+            ) : null,
+          ),
+        );
+      })) : el('div', { class: 'party-empty' },
+        el('div', { class: 'party-empty-icon' }, icon('users')),
+        el('div', {}, el('strong', {}, 'Соберите свою партию'), el('p', { class: 'muted' }, 'Создайте или импортируйте героев и добавьте их портреты в разделе «Герои».')),
+        btn('Добавить героев', { icon: 'plus', cls: 'primary', onClick: () => header.navigate('heroes') }),
       ),
     ),
 
@@ -133,21 +198,7 @@ export function renderHome(view, header) {
       ),
     ),
 
-    el('div', { class: 'grid cols-2', style: { marginTop: '18px', alignItems: 'start' } },
-      el('section', { class: 'panel', style: { padding: '18px' } },
-        el('div', { class: 'row between', style: { marginBottom: '8px' } },
-          el('div', { class: 'kicker' }, 'Партия'),
-          btn('Открыть', { size: 'xs', cls: 'ghost', onClick: () => header.navigate('heroes') }),
-        ),
-        c.heroes.length ? el('div', { class: 'stack-2', style: { gap: '4px' } },
-          ...c.heroes.map(h => el('div', { class: 'row', style: { padding: '5px 0', borderBottom: '1px solid var(--line-soft)', cursor: 'pointer' }, onclick: () => header.navigate('heroes', { id: h.id }) },
-            el('div', { class: 'avatar', style: { width: '28px', height: '28px', backgroundImage: `url("${h.portrait || portraitDataURL(h.name)}")`, backgroundSize: 'cover', border: '1px solid var(--line)' } }),
-            el('div', { class: 'grow' }, el('div', { style: { fontWeight: '700', fontSize: '12.5px' } }, h.name), el('div', { class: 'tiny muted' }, [h.klass, h.level ? h.level + ' ур.' : ''].filter(Boolean).join(' · '))),
-            el('div', { class: 'hp-bar', style: { width: '64px' } }, el('i', { style: { width: clamp(h.hp / Math.max(1, h.maxHp) * 100, 0, 100) + '%' } })),
-            el('span', { class: 'tiny muted', style: { width: '48px', textAlign: 'right' } }, `${h.hp}/${h.maxHp}`),
-          )),
-        ) : el('div', { class: 'stack-2' }, el('div', { class: 'muted tiny' }, 'Героев нет.'), btn('＋ Добавить', { size: 'sm', onClick: () => header.navigate('heroes') })),
-      ),
+    el('div', { style: { marginTop: '18px' } },
       el('section', { class: 'panel', style: { padding: '18px' } },
         el('div', { class: 'row between', style: { marginBottom: '8px' } },
           el('div', { class: 'kicker' }, 'Раздатка (открыто игрокам)'),
@@ -199,12 +250,6 @@ export function renderHome(view, header) {
       btn('Начать бой', { icon: 'clash', size: 'sm', cls: 'primary', onClick: () => header.navigate('initiative') }),
     ),
   );
-
-  function publish() {
-    m.clock.visible = m.clock.visible ?? true;
-    c.saveMeta();
-    bus.emit('meta:changed');
-  }
 
   async function addHandout() {
     const titleI = input('', { placeholder: 'Заголовок письма' });

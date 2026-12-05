@@ -243,13 +243,15 @@ export function renderPlayer(view, header) {
   }
 
   function drawClock() {
-    const cl = App.c.meta.clock || { name: 'Часы', value: 0, max: 8 };
-    stage.append(el('div', { class: 'pv-wrap center' },
-      el('div', { class: 'pv-clock' },
-        el('div', { class: 'k' }, cl.name),
-        el('div', { class: 'pips' }, ...Array.from({ length: cl.max || 8 }, (_, i) => el('div', { class: 'pip' + (i < (cl.value || 0) ? ' on' : '') }))),
-        el('div', { class: 'n' }, `${cl.value || 0} / ${cl.max}`),
-      ),
+    // Список уже отфильтрован мастером; локальная база игрока не используется.
+    const clocks = Array.isArray(state.lastMessage?.clocks) ? state.lastMessage.clocks : [];
+    stage.append(el('div', { class: 'clock-screen' },
+      clocks.length ? clocks.map(cl => el('div', { class: 'clock-screen-row' },
+        cl.group ? el('div', { class: 'clock-screen-group' }, cl.group) : null,
+        el('div', { class: 'clock-screen-name' }, cl.name || 'Шкала'),
+        el('div', { class: 'clock-screen-pips' }, ...Array.from({ length: Math.max(1, Math.min(40, Number(cl.max) || 8)) }, (_, i) => el('span', { class: 'clock-screen-pip' + (i < Number(cl.value) ? ' on' : '') }))),
+        el('div', { class: 'clock-screen-count' }, `${cl.value || 0} / ${cl.max}`),
+      )) : el('div', { class: 'clock-screen-empty' }, 'Мастер пока не открыл шкалы.'),
     ));
   }
 
@@ -280,6 +282,8 @@ export function renderPlayer(view, header) {
     }, 900);
   }
 
+  // Вновь открытое окно получает последнее состояние, даже если мастер уже переключил экран.
+  try { const last = JSON.parse(localStorage.getItem(STAGE_KEY) || 'null'); if (last?.type === 'stage') onMessage(last); } catch {}
   drawConn();
   if (App.c) draw();
   else setTimeout(draw, 600);

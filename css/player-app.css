@@ -457,3 +457,10 @@ html, body.pa-body {
 
 .pa-license-button { border: 1px solid var(--line, #594735); border-radius: 8px; background: transparent; color: var(--muted, #c8b29b); padding: 6px 8px; font-size: 11px; }
 #pa-license-join { margin-top: 10px; }
+
+.pa-clocks { display: grid; gap: 14px; margin: 12px 0; }
+.pa-clock { padding: 12px; border: 1px solid var(--line, #394457); border-radius: 12px; overflow-wrap: anywhere; }
+.pa-clock-group { color: var(--muted, #9baabf); font-size: 11px; margin-bottom: 4px; }
+.pa-clock-pips { display: flex; flex-wrap: wrap; gap: 5px; margin: 9px 0; }
+.pa-clock-pip { display: block; width: 22px; height: 22px; border: 2px solid #7891ad; border-radius: 50%; }
+.pa-clock-pip.on { background: #72a9eb; border-color: #a9cfff; }

@@ -12,37 +12,42 @@ let dbPromise = null;
 
 // перенос данных из старой базы «emberforge»: копируем все записи в новую,
 // если новая ещё пустая и старая существует
-async function migrateOldDB() {
-  if (typeof indexedDB.databases === 'function') {
-    try {
-      const list = await indexedDB.databases();
-      if (!list.some((d) => d.name === DB_NAME_OLD)) return;
-    } catch { return; }
-  } else {
-    return; // без списка баз не рискуем открывать лишнее
-  }
-  await new Promise((resolve) => {
-    const req = indexedDB.open(DB_NAME_OLD);
-    req.onerror = () => resolve();
-    req.onsuccess = () => {
-      const old = req.result;
-      if (!old.objectStoreNames.contains('kv')) { old.close(); resolve(); return; }
-      const t = old.transaction('kv', 'readonly');
-      const store = t.objectStore('kv');
-      const keysReq = store.getAllKeys();
-      const valsReq = store.getAll();
-      t.oncomplete = async () => {
-        old.close();
-        try {
-          await tx('kv', 'readwrite', (s) => {
-            keysReq.result.forEach((k, i) => s.put(valsReq.result[i], k));
+async function migrateOldDB(database) {
+  if (typeof indexedDB.databases !== 'function') return;
+  try {
+    const list = await indexedDB.databases();
+    if (!list.some(d => d.name === DB_NAME_OLD)) return;
+    const count = await new Promise((resolve, reject) => {
+      const tx = database.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').count();
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    if (count !== 0) return;
+    await new Promise(resolve => {
+      const req = indexedDB.open(DB_NAME_OLD);
+      req.onerror = () => resolve();
+      req.onsuccess = () => {
+        const old = req.result;
+        if (!old.objectStoreNames.contains('kv')) { old.close(); resolve(); return; }
+        const t = old.transaction('kv', 'readonly');
+        const store = t.objectStore('kv');
+        const keys = store.getAllKeys(), values = store.getAll();
+        t.oncomplete = () => {
+          old.close();
+          const write = database.transaction('kv', 'readwrite');
+          const target = write.objectStore('kv');
+          // Не затираем значения, если другая вкладка уже начала работу.
+          keys.result.forEach((key, i) => {
+            const existing = target.get(key);
+            existing.onsuccess = () => { if (existing.result === undefined) target.put(values.result[i], key); };
           });
-        } catch {}
-        resolve();
+          write.oncomplete = write.onerror = write.onabort = () => resolve();
+        };
+        t.onerror = t.onabort = () => { old.close(); resolve(); };
       };
-      t.onerror = () => { old.close(); resolve(); };
-    };
-  });
+    });
+  } catch (e) { console.warn('Не удалось перенести старую базу', e); }
 }
 
 function openDB() {
@@ -60,8 +65,7 @@ function openDB() {
       const db = req.result;
       // другая вкладка обновила схему — отпускаем соединение, чтобы не блокировать
       db.onversionchange = () => { try { db.close(); } catch {} dbPromise = null; };
-      resolve(db);
-      migrateOldDB().catch(() => {});
+      migrateOldDB(db).then(() => resolve(db), () => resolve(db));
     };
     req.onerror = () => { dbPromise = null; reject(req.error); };
     req.onblocked = () => console.warn('IndexedDB: обновление заблокировано другой вкладкой');

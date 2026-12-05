@@ -58,7 +58,7 @@ const oe = console.error;
 console.error = (...a) => errors.push(a.map((x) => (x?.stack) || String(x)).join(' ').slice(0, 400));
 
 const url = (p) => pathToFileURL(path.join(ROOT, p)).href;
-const { Campaign, App } = await import(url('js/core/store.js'));
+const { Campaign, App, createCampaign } = await import(url('js/core/store.js'));
 const util = await import(url('js/core/util.js'));
 const dice = await import(url('js/features/dice.js'));
 const mapMod = await import(url('js/features/map.js'));
@@ -150,12 +150,11 @@ t('дата «дд.мм.гггг»: формат не падает', () => {
 
 /* ---------- длинные строки в интерфейсе ---------- */
 await ta('рендер главной с очень длинным названием кампании', async () => {
-  const c = await App.loadCampaign((await new Campaign('edge-long').meta) ? 'edge-long' : null);
   const long = 'Очень длинное название кампании, которое не должно ломать вёрстку ни при каких условиях — '.repeat(4);
-  const campaign = new Campaign('edge-long');
-  campaign.meta.name = long;
-  campaign.meta.summary = 'кратко';
-  await campaign.saveMeta();
+  const id = await createCampaign(long);
+  await App.loadCampaign(id);
+  App.c.meta.summary = 'кратко';
+  await App.c.saveMeta();
   const view = window.document.getElementById('view');
   const header = { replaceChildren() {}, navigate() {}, set() {}, params: {} };
   await home.renderHome(view, header);
@@ -163,11 +162,12 @@ await ta('рендер главной с очень длинным назван�
 });
 
 await ta('рендер страницы с эмодзи в именах', async () => {
-  const c2 = new Campaign('edge-emoji');
+  const id = await createCampaign('🔥🐉 Тест эмодзи 🎲');
+  const c2 = new Campaign(id);
   c2.meta.name = '🔥🐉 Тест эмодзи 🎲';
   c2.heroes = [{ id: 'h1', name: '🐉 Дракон', klass: 'Воин', level: 3, hp: 20, maxHp: 20, ac: 15, abilities: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, skills: {}, saves: [], conditions: [] }];
   await c2.saveMeta(); await c2.saveHeroes();
-  await App.loadCampaign('edge-emoji');
+  await App.loadCampaign(id);
   const view = window.document.getElementById('view');
   await home.renderHome(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
   return view.innerHTML.includes('Дракон');

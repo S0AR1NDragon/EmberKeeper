@@ -8,7 +8,7 @@ import { settings as SettingsStore, db } from './core/db.js';
 import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge, closeMenus } from './core/ui.js';
 import {
   App, bus, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate,
-  newLight, createCampaign, loadRegistry, flushAll,
+  newLight, createCampaign, flushAll,
 } from './core/store.js';
 import { Router, route } from './core/router.js';
 import { requireLicense } from './core/license.js';
@@ -49,9 +49,16 @@ const view = document.getElementById('view');
 const mobilebar = document.getElementById('mobilebar');
 const boot = document.getElementById('boot');
 
+let renderedNavOrder = '';
 function buildRail() {
+  renderedNavOrder = JSON.stringify(SettingsStore.get('navOrder') || []);
+  const order = SettingsStore.get('navOrder');
+  const movable = NAV.filter(n => n.id !== 'settings');
+  const ordered = Array.isArray(order) ? [...new Set(order)].map(id => movable.find(n => n.id === id)).filter(Boolean) : [];
+  const items = [...ordered, ...movable.filter(n => !ordered.includes(n))];
+  const customOrder = ordered.length > 0;
   const groups = [];
-  for (const item of NAV) {
+  for (const item of items) {
     if (item.group === '—') continue;
     if (!groups.includes(item.group)) groups.push(item.group);
   }
@@ -64,13 +71,18 @@ function buildRail() {
         el('div', { class: 'sub' }, 'стол мастера'),
       ),
     ),
+    el('button', { class: 'campaign-switch', title: 'Выбрать кампанию', 'aria-label': 'Выбрать кампанию', onclick: campaignSwitcher },
+      icon('folder'),
+      el('span', { class: 'campaign-switch-text' }, el('span', { class: 'campaign-switch-caption' }, 'Кампания'), el('strong', {}, App.c?.meta?.name || App.activeInfo()?.name || 'Кампания')),
+      icon('chevron-down'),
+    ),
     el('div', { class: 'rail-actions' },
       el('button', { class: 'btn sm soft grow', title: 'Командная палитра (Ctrl+K)', 'aria-label': 'Открыть палитру команд', onclick: openPalette },
         icon('search'), el('span', { class: 'grow', style: { textAlign: 'left' } }, 'Найти…'), el('span', { class: 'kbd' }, '⌘K')),
     ),
-    ...groups.flatMap(g => [
-      el('div', { class: 'kicker', style: { padding: '12px 8px 4px' } }, g),
-      ...NAV.filter(n => n.group === g).map(n => el('button', {
+    ...(customOrder ? [null] : groups).flatMap(g => [
+      ...(g ? [el('div', { class: 'kicker', style: { padding: '12px 8px 4px' } }, g)] : []),
+      ...items.filter(n => !g || n.group === g).map(n => el('button', {
         class: 'nav-item' + (active === n.id ? ' active' : ''),
         'aria-current': active === n.id ? 'page' : null,
         'data-nav': n.id,
@@ -80,12 +92,7 @@ function buildRail() {
     ]),
     el('div', { class: 'rail-foot' },
       el('div', { class: 'divider' }),
-      el('button', { class: 'nav-item', onclick: () => { Router.go('settings'); closeRail(); } }, icon('settings'), el('span', { class: 'lbl' }, 'Настройки')),
-      el('div', { class: 'row' },
-        el('button', { class: 'btn sm ghost grow', style: { justifyContent: 'flex-start' }, onclick: campaignSwitcher, title: 'Сменить кампанию' },
-          icon('folder'), el('span', { class: 'ver', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (App.c?.meta?.name || 'Кампания').slice(0, 18)),
-        ),
-      ),
+      el('button', { class: 'nav-item' + (active === 'settings' ? ' active' : ''), 'data-nav': 'settings', title: 'Настройки', onclick: () => { Router.go('settings'); closeRail(); } }, icon('settings'), el('span', { class: 'lbl' }, 'Настройки')),
       el('div', { class: 'row', style: { alignItems: 'center', gap: '6px', marginTop: '2px' } },
         el('div', { class: 'ver grow' }, 'v' + (window.__emberVersion || '—') + ' · офлайн'),
         el('button', { class: 'btn sm ghost icon', title: 'Проверить обновление', 'data-update-btn': '1', onclick: checkUpdatesNow }, icon('refresh')),
@@ -356,12 +363,13 @@ async function makeScene() {
 async function makeCampaign() {
   const name = await promptDialog({ title: 'Новая кампания', label: 'Название', value: 'Новая кампания' });
   if (!name) return;
-  const id = await createCampaign(name);
-  await App.loadCampaign(id);
-  await loadRegistry2();
-  buildRail();
-  toastOk('Кампания создана');
-  Router.go('home');
+  try {
+    const id = await createCampaign(name);
+    await App.loadCampaign(id);
+    buildRail();
+    toastOk('Кампания создана');
+    Router.go('home');
+  } catch (e) { toastErr('Не удалось создать кампанию: ' + e.message); }
 }
 
 function toggleTheme() {
@@ -386,11 +394,13 @@ async function campaignSwitcher() {
       class: 'btn' + (c2.id === App.c?.id ? ' primary' : ''),
       style: { justifyContent: 'space-between' },
       onclick: async () => {
-        await App.loadCampaign(c2.id);
-        buildRail();
-        m.close();
-        Router.go('home');
-        toastOk('Открыта «' + c2.name + '»');
+        try {
+          await App.loadCampaign(c2.id);
+          buildRail();
+          m.close();
+          Router.go('home');
+          toastOk('Открыта «' + c2.name + '»');
+        } catch (e) { toastErr('Не удалось открыть кампанию: ' + e.message); }
       },
     }, el('span', {}, c2.name), c2.id === App.c?.id ? badge('открыта', 'gold') : null)),
     el('div', { class: 'divider' }),
@@ -398,11 +408,6 @@ async function campaignSwitcher() {
     btn('Импорт из файла', { icon: 'upload', onClick: () => { m.close(); Router.go('settings'); } }),
   );
   const m = openModal({ title: 'Кампании', sub: 'данные хранятся локально', size: 'sm', body });
-}
-
-async function loadRegistry2() {
-  const reg = await loadRegistry();
-  App.registry = reg;
 }
 
 // ---------------- горячие клавиши ----------------
@@ -497,7 +502,6 @@ async function bootApp() {
       const { seedDemo } = await import('./features/demo.js');
       await seedDemo();
       await App.loadCampaign('demo');
-      await loadRegistry2();
       localStorage.setItem('emberkeeper.welcomed', '1');
     }
   } catch (e) {
@@ -518,6 +522,8 @@ async function bootApp() {
 
   // глобальные события
   bus.on('campaign:loaded', () => { buildRail(); });
+  bus.on('campaign:changed', () => { buildRail(); });
+  window.addEventListener('emberkeeper:settings', (e) => { if (e.detail?.key === 'navOrder' && JSON.stringify(e.detail.value || []) !== renderedNavOrder) buildRail(); });
   bus.on('route', ({ path }) => markActive(path));
   bus.on('route:error', (e) => toastErr('Ошибка раздела: ' + e.message));
 

@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.16-revocation';
+const VERSION = 'emberkeeper-v1.11.17';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -24,6 +24,7 @@ const SHELL_FILES = [
   './css/views.css',
   './js/main.js',
   './js/core/util.js',
+  './js/core/clocks.js',
   './js/core/library-clean.js',
   './js/core/license.js',
   './js/core/revocation.js',
@@ -57,6 +58,9 @@ const SHELL_FILES = [
   './js/features/demo.js',
   './js/features/player.js',
   './assets/img/logo.svg',
+  './assets/img/appearance-arcane.jpg',
+  './assets/img/appearance-forest.jpg',
+  './assets/img/appearance-manuscript.jpg',
   './assets/img/logo-180.png',
   './assets/img/logo-192.png',
   './assets/img/logo-512.png',

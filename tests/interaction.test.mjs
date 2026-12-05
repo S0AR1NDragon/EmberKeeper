@@ -418,6 +418,133 @@ check('демо: у связей есть типы', () => {
   return styles.size >= 2;
 });
 
+/* ---------- партия на главной ---------- */
+{
+  const { renderHome } = await import(url('js/features/home.js'));
+  const oldHeroes = c.heroes;
+  const header = document.createElement('header');
+  let navigation;
+  header.navigate = (...args) => { navigation = args; };
+  c.heroes = [];
+  renderHome(view, header);
+  check('партия: пустая кампания предлагает добавить героев', () => !!view.querySelector('.party-empty') && view.querySelectorAll('.party-member').length === 0);
+  view.querySelector('.party-empty button').click();
+  check('партия: кнопка добавления открывает героев', () => navigation[0] === 'heroes');
+  c.heroes = Array.from({ length: 8 }, (_, i) => ({ id: 'test-' + i, name: 'Герой ' + i, klass: 'Маг', race: 'Эльф', level: i + 1, hp: i, maxHp: 12, portrait: i === 0 ? 'data:image/png;base64,AA==' : '' }));
+  renderHome(view, header);
+  const cards = view.querySelectorAll('.party-member');
+  check('партия: показываются все герои, имя, класс и уровень', () => cards.length === 8 && cards[0].textContent.includes('Герой 0') && cards[0].textContent.includes('Маг') && cards[0].textContent.includes('1 ур.') && cards[0].textContent.includes('0 / 12'));
+  check('партия: используется портрет героя и запасная эмблема', () => cards[0].querySelector('img').getAttribute('src') === c.heroes[0].portrait && cards[1].querySelector('img').getAttribute('src').startsWith('data:image/svg+xml'));
+  cards[3].click();
+  check('партия: карточка открывает нужного героя', () => navigation[0] === 'heroes' && navigation[1].id === 'test-3');
+  c.heroes = oldHeroes;
+}
+
+/* ---------- шкалы кампании ---------- */
+{
+  const { renderHome } = await import(url('js/features/home.js'));
+  const { publicClocks } = await import(url('js/core/clocks.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const originalClock = c.meta.clock;
+  const originalExtra = c.meta.extraClocks;
+  const oldStage = c.meta.stageMode;
+  c.meta.clock = { name: 'Старое давление', value: 3, max: 8, visible: false };
+  c.meta.extraClocks = [];
+  const header = document.createElement('header');
+  header.navigate = () => {};
+  renderHome(view, header);
+  check('шкалы: старая шкала сохранена', () => view.querySelector('[data-clock-id="primary"]').textContent.includes('3 из 8'));
+  [...view.querySelectorAll('button')].find(b => b.textContent.includes('＋ Шкала')).click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Стража';
+  document.querySelector('[aria-label="Группа шкалы"]').value = 'Фракции';
+  document.querySelector('[aria-label="Количество точек"]').value = '12';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  check('шкалы: новая строка и группа с 12 точками', () => c.meta.extraClocks.length === 1 && view.querySelectorAll('.clock-row').length === 2 && view.querySelectorAll('[data-clock-id]:not([data-clock-id="primary"]) .fpip').length === 12 && view.querySelector('.clock-group-title').textContent === 'Фракции');
+  let row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelectorAll('.fpip')[4].click();
+  check('шкалы: значение меняется независимо', () => c.meta.extraClocks[0].value === 5 && c.meta.clock.value === 3);
+  const { flushAll } = await import(url('js/core/store.js'));
+  await flushAll();
+  const { Campaign: SavedCampaign } = await import(url('js/core/store.js'));
+  const saved = new SavedCampaign(c.id); await saved.load();
+  check('шкалы: строки и значения сохраняются в кампании', () => saved.meta.extraClocks[0].name === 'Стража' && saved.meta.extraClocks[0].value === 5 && saved.meta.extraClocks[0].max === 12);
+
+  row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelector('input[type=checkbox]').click();
+  check('шкалы: только открытая строка попадает в публикацию', () => publicClocks(c.meta).length === 1 && publicClocks(c.meta)[0].name === 'Стража');
+  [...view.querySelectorAll('button')].find(b => b.textContent.includes('Показать шкалы игрокам')).click();
+  let stageMessage = JSON.parse(localStorage.getItem('emberkeeper.stage'));
+  check('шкалы: показ отправляет открытые данные в экран игроков', () => stageMessage.payload.mode === 'clock' && stageMessage.payload.clocks.length === 1 && stageMessage.payload.clocks[0].value === 5 && !JSON.stringify(stageMessage).includes('Старое давление'));
+  row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelector('input[type=checkbox]').click();
+  stageMessage = JSON.parse(localStorage.getItem('emberkeeper.stage'));
+  check('шкалы: скрытие немедленно обновляет экран', () => stageMessage.payload.clocks.length === 0);
+  const exposed = buildExposure({ meta: { clock: { name: 'Секрет', visible: false }, clocks: [{ name: 'Открытая', max: 12, value: 4 }, { name: 'Скрытая', visible: false }] } });
+  check('шкалы: сервер не раскрывает скрытые шкалы', () => exposed.meta.clocks.length === 1 && exposed.meta.clocks[0].name === 'Открытая' && !JSON.stringify(exposed).includes('Секрет') && !JSON.stringify(exposed).includes('Скрытая'));
+  c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.stageMode = oldStage;
+}
+
+/* ---------- настройки внешнего вида ---------- */
+{
+  globalThis.CustomEvent = window.CustomEvent;
+  const { renderSettings, applySettings } = await import(url('js/features/settings.js'));
+  const { settings } = await import(url('js/core/db.js'));
+  renderSettings(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
+  check('оформление: четыре варианта с превью', () => view.querySelectorAll('[data-appearance-choice]').length === 4);
+  view.querySelector('[data-appearance-choice="forest"]').click();
+  check('оформление: стиль применяется и сохраняется', () => document.documentElement.dataset.appearance === 'forest' && settings.get('appearance') === 'forest' && view.querySelector('[data-appearance-choice="forest"]').getAttribute('aria-pressed') === 'true');
+  const art = view.querySelector('[aria-label="Яркость иллюстрации на главной"]');
+  art.value = '35'; art.dispatchEvent(new window.Event('input'));
+  check('оформление: яркость иллюстрации сохраняется', () => settings.get('artStrength') === 35 && document.documentElement.style.getPropertyValue('--appearance-art-opacity') === '0.35');
+  const layout = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mini'));
+  check('настройки: выбор трёх вариантов меню', () => layout && [...layout.options].map(o => o.value).join(',') === 'side,top,mini');
+  layout.value = 'top'; layout.dispatchEvent(new window.Event('change'));
+  check('настройки: верхнее меню применяется и сохраняется', () => document.documentElement.dataset.navLayout === 'top' && settings.get('navLayout') === 'top');
+  const down = view.querySelector('[data-order-id="home"] [data-direction="1"]');
+  down.click();
+  check('настройки: кнопка перемещается в меню', () => document.querySelector('#rail .nav-item')?.dataset.nav === 'map' && settings.get('navOrder')[1] === 'home');
+  const green = view.querySelector('[aria-label="Зелёный"]'); green.click();
+  check('настройки: цвет применяется и сохраняется', () => document.documentElement.style.getPropertyValue('--accent') === '#398b57' && settings.get('accent') === '#398b57');
+  applySettings({ theme: 'parchment', navLayout: 'mini', bodyFont: 'system', fontScale: 1.2 });
+  check('настройки: тема, шрифт, масштаб и мини-меню применяются', () => document.documentElement.dataset.theme === 'parchment' && document.documentElement.dataset.navLayout === 'mini' && document.documentElement.style.getPropertyValue('--font-body').includes('Segoe UI') && document.documentElement.style.getPropertyValue('--ui-scale') === '1.2' && !document.documentElement.style.getPropertyValue('--accent'));
+}
+
+/* ---------- кампании: создание, переключение и восстановление ---------- */
+{
+  const { createCampaign, renameCampaign, deleteCampaign, recoverCampaigns, Campaign, flushAll } = await import(url('js/core/store.js'));
+  const { db } = await import(url('js/core/db.js'));
+  const previousId = App.campaignId;
+  check('кампании: выбор находится над поиском', () => { const rail = document.getElementById('rail'); return !!rail.querySelector('.campaign-switch') && !!(rail.querySelector('.campaign-switch').compareDocumentPosition(rail.querySelector('.rail-actions')) & window.Node.DOCUMENT_POSITION_FOLLOWING); });
+  const a = await createCampaign('Первая'); await App.loadCampaign(a);
+  App.c.meta.summary = 'Сохранённый сюжет'; App.c.saveMeta();
+  const b = await createCampaign('Вторая'); await App.loadCampaign(b);
+  let reg = await db.get('campaigns');
+  check('кампании: обе кампании в реестре и текущая открыта', () => reg.list.some(x => x.id === a) && reg.list.some(x => x.id === b) && reg.active === b && App.c.meta.name === 'Вторая');
+  await App.loadCampaign(a);
+  check('кампании: при переключении данные первой сохранены', () => App.c.meta.name === 'Первая' && App.c.meta.summary === 'Сохранённый сюжет');
+  await renameCampaign(a, 'Переименованная');
+  await App.loadCampaign(b); await App.loadCampaign(a);
+  check('кампании: новое название сохранено в кампании и списке', () => App.c.meta.name === 'Переименованная' && App.registry.list.find(x => x.id === a).name === 'Переименованная');
+  const bundle = await App.c.exportAll();
+  const imported = await createCampaign(bundle.campaign);
+  const copy = new Campaign(imported); await copy.importAll(bundle); await App.loadCampaign(imported);
+  check('кампании: импорт регистрируется отдельно и сохраняет данные', () => App.c.id === imported && App.c.meta.id === imported && App.c.meta.name === 'Переименованная' && App.c.meta.summary === 'Сохранённый сюжет' && App.registry.list.some(x => x.id === a));
+  await deleteCampaign(imported);
+  check('кампании: удаление активной переключает на существующую', () => App.c.id !== imported && !App.registry.list.some(x => x.id === imported));
+  await db.set('campaign:lost-test:meta', { name: 'Пропавшая', id: 'lost-test' });
+  await db.set('campaign:lost-test:heroes', [{ name: 'Найденный герой' }]);
+  const recovered = await recoverCampaigns(); await App.loadCampaign('lost-test');
+  check('кампании: восстановление возвращает потерянную запись без удаления данных', () => recovered >= 1 && App.c.meta.name === 'Пропавшая' && App.c.heroes[0].name === 'Найденный герой');
+  check('кампании: повторное восстановление не создаёт дубликаты', () => App.registry.list.filter(x => x.id === 'lost-test').length === 1);
+  const originalSet = db.set;
+  db.set = async () => false;
+  let rejected = false;
+  try { await createCampaign('Не сохранится'); } catch { rejected = true; }
+  db.set = originalSet;
+  check('кампании: ошибка хранилища не выдаётся за успех', () => rejected);
+  await App.loadCampaign(previousId); await deleteCampaign(a); await deleteCampaign(b); await deleteCampaign('lost-test'); await flushAll();
+}
+
 /* ---------- сохранение ---------- */
 await c.saveMaps();
 const { Campaign } = await import(url('js/core/store.js'));

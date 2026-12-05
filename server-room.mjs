@@ -154,7 +154,8 @@ export function buildExposure(campaign) {
       round: meta.round ?? 1,
       activeCombatantId: meta.activeCombatantId ?? null,
       initStarted: !!meta.initStarted,
-      clock: meta.clock ? { ...meta.clock } : null,
+      clocks: (Array.isArray(meta.clocks) ? meta.clocks : (meta.clock?.visible ? [meta.clock] : []))
+        .filter(c => c && c.visible !== false).map(c => ({ name: String(c.name || 'Шкала').slice(0, 100), group: String(c.group || '').slice(0, 100), max: Math.max(1, Math.min(40, Math.trunc(Number(c.max) || 8))), value: Math.max(0, Math.min(Math.max(1, Math.min(40, Math.trunc(Number(c.max) || 8))), Math.trunc(Number(c.value) || 0))) })),
       updated: meta.updated || null,
     },
     heroes: heroes.map(sheetOf),

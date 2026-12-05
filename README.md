@@ -8,6 +8,13 @@
 
 ---
 
+## Что нового в 1.11.17
+
+- Выбор кампании перенесён над поиском; исправлены создание, переключение, переименование и импорт. В настройках можно поискать кампании, пропавшие из списка, если их данные сохранились.
+- Меню прокручивается в небольшом окне; доступны расположение слева, сверху или в виде мини-иконок, порядок разделов, цвета, шрифты и варианты оформления.
+- На пульте — крупные портреты героев, а также несколько независимых шкал с группировкой, количеством точек от 1 до 40 и выбором видимости игрокам.
+- Перед обновлением сохраните резервную копию кампаний. Android debug APK может не установиться поверх старой версии из-за другой подписи; не удаляйте старое приложение без копии.
+
 ## Что нового в 1.11.16
 
 - Для мастера и игроков, включая Android, добавлена активация по коду устройства; ключ выдаёт владелец.
@@ -82,14 +89,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.16](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.16).
+Готовые сборки — в [релизе EmberKeeper 1.11.17](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.17).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.16-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.16-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.16-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.16-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.17-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.17/EmberKeeper-1.11.17-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.17-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.17/EmberKeeper-1.11.17-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.17-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.17/EmberKeeper-1.11.17-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.17-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.17/EmberKeeper-1.11.17-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
