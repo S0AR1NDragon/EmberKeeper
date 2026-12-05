@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.18';
+const VERSION = 'emberkeeper-v1.11.19';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -58,6 +58,27 @@ const SHELL_FILES = [
   './js/features/demo.js',
   './js/features/player.js',
   './assets/img/logo.svg',
+  './assets/img/ui-art/book.png',
+  './assets/img/ui-art/chest.png',
+  './assets/img/ui-art/clash.png',
+  './assets/img/ui-art/clock.png',
+  './assets/img/ui-art/dice.png',
+  './assets/img/ui-art/gen-city.png',
+  './assets/img/ui-art/gen-dungeon.png',
+  './assets/img/ui-art/gen-tavern.png',
+  './assets/img/ui-art/home.png',
+  './assets/img/ui-art/image.png',
+  './assets/img/ui-art/link.png',
+  './assets/img/ui-art/map.png',
+  './assets/img/ui-art/screen.png',
+  './assets/img/ui-art/scroll.png',
+  './assets/img/ui-art/settings.png',
+  './assets/img/ui-art/shield.png',
+  './assets/img/ui-art/skull.png',
+  './assets/img/ui-art/sparkles.png',
+  './assets/img/ui-art/star.png',
+  './assets/img/ui-art/user.png',
+  './assets/img/ui-art/users.png',
   './assets/img/appearance-arcane.jpg',
   './assets/img/appearance-forest.jpg',
   './assets/img/appearance-manuscript.jpg',

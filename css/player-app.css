@@ -470,3 +470,10 @@ html, body.pa-body {
   border: 1px solid color-mix(in srgb, var(--gold-2) 25%, transparent);
 }
 .pa-tab.active > svg.ic { background: color-mix(in srgb, var(--gold-2) 23%, transparent); }
+.pa-tab > .art-icon { width: 30px; height: 30px; }
+.pa-cat { display: inline-flex; align-items: center; gap: 4px; }
+.pa-cat > .art-icon { width: 28px; height: 28px; }
+.pa-tab > .section-icon { width: 30px; height: 30px; }
+.pa-tab > .section-icon > svg.section-icon-line { width: 22px; height: 22px; }
+.pa-cat > .section-icon { width: 28px; height: 28px; }
+.pa-cat > .section-icon > svg.section-icon-line { width: 20px; height: 20px; }

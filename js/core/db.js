@@ -165,6 +165,7 @@ migrateOldSettings();
 export const settings = {
   defaults: {
     theme: 'ember',        // ember | parchment | obsidian
+    sectionIcons: 'illustrated', // illustrated | minimal
     density: 'comfort',    // comfort | compact
     rail: true,            // показывать подписи в рейке
     honorMotion: false,

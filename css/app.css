@@ -910,3 +910,20 @@ html[data-appearance="manuscript"] :is(th, td) { border-color: color-mix(in srgb
   color: var(--gold); border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
   background: color-mix(in srgb, var(--accent) 22%, var(--panel));
 }
+/* Рисованные эмблемы разделов: без декоративных рамок вокруг самих картинок. */
+.art-icon { object-fit: contain; display: block; flex: none; }
+.nav-item > .art-icon { width: 36px; height: 36px; }
+.mobilebar button > .art-icon { width: 29px; height: 29px; }
+@media (min-width: 901px) {
+  html[data-nav-layout="mini"] .rail .nav-item { padding: 7px; }
+}
+/* Два набора в одной разметке: переключение без перезагрузки и потери состояния. */
+.section-icon { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; }
+.section-icon > .art-icon { width: 100%; height: 100%; }
+.section-icon > svg.section-icon-line { display: none; width: 24px; height: 24px; stroke-width: 1.55; color: var(--gold-2); filter: drop-shadow(0 1px 1px color-mix(in srgb, var(--accent) 26%, transparent)); }
+html[data-section-icons="minimal"] .section-icon > .art-icon { display: none; }
+html[data-section-icons="minimal"] .section-icon > svg.section-icon-line,
+.section-icon > svg.section-icon-line.image-fallback { display: block; }
+html[data-section-icons="minimal"] :is(.nav-item.active, .mobilebar button.active) .section-icon > svg { color: var(--gold); }
+.mobilebar .section-icon { width: 29px; height: 29px; }
+.mobilebar .section-icon > svg.section-icon-line { width: 22px; height: 22px; }

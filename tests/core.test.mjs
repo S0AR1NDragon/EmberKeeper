@@ -290,6 +290,16 @@ await test('иконки разделов и генераторов: объяв�
   for (const [, id] of cats.matchAll(/icon: '([^']+)'/g)) assert.ok(dm.has(id), `библиотека: ${id}`);
 });
 
+await test('иллюстрированные значки: файлы присутствуют и включены в офлайн-кэш', async () => {
+  const { ART_ICONS } = await import('../js/core/util.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const name of new Set(Object.values(ART_ICONS))) {
+    const file = `assets/img/ui-art/${name}.png`;
+    assert.ok(fs.existsSync(path.join(ROOT, file)), file);
+    assert.ok(sw.includes(`'./${file}'`), `нет в офлайн-кэше: ${file}`);
+  }
+});
+
 await test('index.html: подключает оба стилевых файла и main.js', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(html.includes('css/app.css'), 'нет app.css');

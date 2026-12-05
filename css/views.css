@@ -1133,3 +1133,13 @@ html[data-appearance="manuscript"] :is(.party-member, .clock-group) { border: 3p
 }
 .gen-item .ic svg.i { width: 21px; height: 21px; }
 .gen-item.on .ic { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); color: var(--gold); }
+.module .ic, .gen-item .ic { background: none; border: 0; box-shadow: none; }
+.module .ic { width: 44px; height: 44px; }
+.module .ic .art-icon { width: 44px; height: 44px; }
+.lib-cat > .art-icon { width: 32px; height: 32px; }
+.gen-item .ic { width: 46px; height: 46px; }
+.gen-item .ic .art-icon { width: 46px; height: 46px; }
+.module .section-icon, .gen-item .section-icon { width: 44px; height: 44px; }
+.module .section-icon > svg.section-icon-line, .gen-item .section-icon > svg.section-icon-line { width: 27px; height: 27px; }
+.lib-cat .section-icon { width: 32px; height: 32px; }
+.lib-cat .section-icon > svg.section-icon-line { width: 21px; height: 21px; }

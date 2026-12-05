@@ -131,6 +131,21 @@ await test('на пустом телефоне виден экран входа,
   assert(w.document.querySelectorAll('.pa-tab').length === 5, 'должно быть пять вкладок');
 });
 
+await test('игрок: выбор значков сохраняется и применяется к вкладкам', () => {
+  globalThis.CustomEvent = w.CustomEvent;
+  w.document.getElementById('pa-icons-join').click();
+  const select = w.document.querySelector('[aria-label="Вид значков разделов"]');
+  assert(select);
+  select.value = 'minimal'; select.dispatchEvent(new w.Event('change'));
+  assert(w.document.documentElement.dataset.sectionIcons === 'minimal');
+  assert(JSON.parse(w.localStorage.getItem('emberkeeper.settings')).sectionIcons === 'minimal');
+  assert(w.document.querySelector('.pa-tab .section-icon img'));
+  assert(w.document.querySelector('.pa-tab .section-icon svg'));
+  select.value = 'illustrated'; select.dispatchEvent(new w.Event('change'));
+  assert(w.document.documentElement.dataset.sectionIcons === 'illustrated');
+  w.document.querySelector('.pa-modal-head button').click();
+});
+
 await test('экран игрока показывает информацию о лицензии', async () => {
   w.document.getElementById('pa-license-join').click();
   await wait(100);

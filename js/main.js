@@ -2,7 +2,7 @@
 // EmberKeeper · точка входа: рейка, шапка, палитра команд, роутер
 // ============================================================
 
-import { el, icon, clamp, uid } from './core/util.js';
+import { el, icon, artIcon, clamp, uid } from './core/util.js';
 import { dimDiagnostics, reportDim } from './core/dim.js';
 import { settings as SettingsStore, db } from './core/db.js';
 import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge, closeMenus } from './core/ui.js';
@@ -88,11 +88,11 @@ function buildRail() {
         'data-nav': n.id,
         onclick: () => { Router.go(n.id); closeRail(); },
         title: n.label,
-      }, icon(n.icon), el('span', { class: 'lbl' }, n.label))),
+      }, artIcon(n.icon), el('span', { class: 'lbl' }, n.label))),
     ]),
     el('div', { class: 'rail-foot' },
       el('div', { class: 'divider' }),
-      el('button', { class: 'nav-item' + (active === 'settings' ? ' active' : ''), 'data-nav': 'settings', title: 'Настройки', onclick: () => { Router.go('settings'); closeRail(); } }, icon('settings'), el('span', { class: 'lbl' }, 'Настройки')),
+      el('button', { class: 'nav-item' + (active === 'settings' ? ' active' : ''), 'data-nav': 'settings', title: 'Настройки', onclick: () => { Router.go('settings'); closeRail(); } }, artIcon('settings'), el('span', { class: 'lbl' }, 'Настройки')),
       el('div', { class: 'row', style: { alignItems: 'center', gap: '6px', marginTop: '2px' } },
         el('div', { class: 'ver grow' }, 'v' + (window.__emberVersion || '—') + ' · офлайн'),
         el('button', { class: 'btn sm ghost icon', title: 'Проверить обновление', 'data-update-btn': '1', onclick: checkUpdatesNow }, icon('refresh')),
@@ -104,7 +104,7 @@ function buildRail() {
 function buildMobileBar() {
   mobilebar.replaceChildren(...MOBILE.map(id => {
     const n = NAV.find(x => x.id === id);
-    return el('button', { onclick: () => Router.go(id), 'data-nav': id }, icon(n.icon), el('span', {}, n.label));
+    return el('button', { onclick: () => Router.go(id), 'data-nav': id }, artIcon(n.icon), el('span', {}, n.label));
   }));
   mobilebar.append(el('button', { onclick: openPalette }, icon('search'), el('span', {}, 'Найти')));
 }

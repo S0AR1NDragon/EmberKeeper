@@ -3,7 +3,7 @@
 // подземелья, квесты, погода, ОП-бюджет энкаунтера и ещё
 // ============================================================
 
-import { el, icon, clamp, randInt, pick, pickMany, uid } from '../core/util.js';
+import { el, icon, artIcon, clamp, randInt, pick, pickMany, uid } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { btn, iconBtn, toastOk, toastWarn, input, badge, emptyState } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
@@ -423,7 +423,7 @@ export function renderGenerator(view, header) {
       class: 'gen-item' + (state.id === g.id ? ' on' : ''),
       onclick: () => { state.id = g.id; state.last = null; drawNav(); drawToolbar(); run(); },
     },
-      el('div', { class: 'ic' }, icon(g.icon)),
+      el('div', { class: 'ic' }, artIcon(g.icon)),
       el('div', { class: 'grow' },
         el('div', { class: 't' }, g.title),
         el('div', { class: 'd' }, g.desc),

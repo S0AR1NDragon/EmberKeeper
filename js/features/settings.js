@@ -34,6 +34,7 @@ export const applySettings = (s) => {
   root.style.setProperty('--font-body', fonts[s.bodyFont] || fonts.body);
   root.style.setProperty('--font-ui', fonts[s.bodyFont] || fonts.body);
   root.style.setProperty('--font-display', fonts[s.headingFont] || "'Playfair', Georgia, serif");
+  root.dataset.sectionIcons = s.sectionIcons === 'minimal' ? 'minimal' : 'illustrated';
   root.dataset.navLayout = ['side', 'top', 'mini'].includes(s.navLayout) ? s.navLayout : 'side';
   root.dataset.appearance = ['classic', 'arcane', 'forest', 'manuscript'].includes(s.appearance) ? s.appearance : 'classic';
   const artStrength = Number(s.artStrength ?? 70);
@@ -182,6 +183,10 @@ export function renderSettings(view, header) {
             return el('div', { class: 'row tight' }, el('input', { type: 'range', min: 0, max: 100, step: 5, class: 'input grow', value: String(settings.artStrength ?? 70), 'aria-label': 'Яркость иллюстрации на главной', oninput: e => { settings.artStrength = Number(e.target.value); out.textContent = e.target.value + '%'; saveSettings(settings); applySettings(settings); } }), out);
           })()),
           el('div', { class: 'divider' }),
+          el('div', { class: 'kicker' }, 'Значки разделов'),
+          el('p', { class: 'tiny muted' }, 'Выберите иллюстрированные или минималистичные значки для меню, библиотеки и генераторов.'),
+          field('Вид значков', select([{ value: 'illustrated', label: 'Иллюстрированные' }, { value: 'minimal', label: 'Минималистичные' }], settings.sectionIcons === 'minimal' ? 'minimal' : 'illustrated', { 'aria-label': 'Вид значков разделов', onchange: e => { settings.sectionIcons = e.target.value; saveSettings(settings); applySettings(settings); } })),
+          el('div', { class: 'divider' }),
           el('div', { class: 'kicker' }, 'Навигация'),
           el('div', { class: 'grid cols-2' },
             field('Расположение меню', select([{ value: 'side', label: 'Слева' }, { value: 'top', label: 'Сверху' }, { value: 'mini', label: 'Мини-иконки слева' }], settings.navLayout || 'side', { onchange: (e) => { settings.navLayout = e.target.value; saveSettings(settings); applySettings(settings); } })),
@@ -300,7 +305,7 @@ export function renderSettings(view, header) {
           field('Вернуть цвета темы', btn('Сбросить свои цвета', { icon: 'refresh', onClick: () => { delete settings.accent; delete settings.bgColor; delete settings.panelColor; settings.bgImage = ''; saveSettings(settings); applySettings(settings); } })),
           el('div', { class: 'grid cols-3' },
             field('Удаление', segmented([{ id: 'ask', label: 'Спрашивать' }, { id: 'fast', label: 'Сразу' }], { value: settings.confirmDelete === false ? 'fast' : 'ask', onPick: (v) => { settings.confirmDelete = v !== 'fast'; saveSettings(settings); applySettings(settings); } })),
-            field('Стиль иконок', segmented([{ id: 'compact', label: 'Строгий' }, { id: 'rich', label: 'Рисованный' }], { value: settings.emblemStyle === 'compact' ? 'compact' : 'rich', onPick: (v) => { settings.emblemStyle = v; saveSettings(settings); applySettings(settings); } })),
+            field('Стиль эмблем персонажей', segmented([{ id: 'compact', label: 'Строгий' }, { id: 'rich', label: 'Рисованный' }], { value: settings.emblemStyle === 'compact' ? 'compact' : 'rich', onPick: (v) => { settings.emblemStyle = v; saveSettings(settings); applySettings(settings); } })),
           ),
           el('div', { class: 'tiny muted' }, 'У каждого игрока своя тема — она хранится локально.'),
         ),

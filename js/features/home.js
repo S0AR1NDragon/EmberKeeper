@@ -2,7 +2,7 @@
 // EmberKeeper · главная: пульт мастера, счётчики, часы, раздатка
 // ============================================================
 
-import { el, icon, clamp, uid, fmtDate } from '../core/util.js';
+import { el, icon, artIcon, clamp, uid, fmtDate } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { allClocks, clockNumbers } from '../core/clocks.js';
 import { publishClockUpdate } from './table.js';
@@ -222,7 +222,7 @@ export function renderHome(view, header) {
           onclick: () => header.navigate(mod.route),
           title: mod.d,
         },
-          el('div', { class: 'ic' }, icon(mod.icon)),
+          el('div', { class: 'ic' }, artIcon(mod.icon)),
           el('div', {},
             el('div', { class: 't' }, mod.t),
             el('div', { class: 'd' }, mod.d),

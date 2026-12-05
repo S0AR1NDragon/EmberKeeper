@@ -2,7 +2,7 @@
 // EmberKeeper · библиотека dnd.su: поиск, фильтры, статьи, статблоки
 // ============================================================
 
-import { el, icon, debounce } from '../core/util.js';
+import { el, icon, artIcon, debounce } from '../core/util.js';
 import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { quickRoll, parseFormula } from './dice.js';
@@ -163,7 +163,7 @@ export function renderLibrary(view, header, opts = {}) {
         'aria-current': state.cat === c.id ? 'page' : null,
         onclick: () => { page.classList.remove('is-reading'); state.cat = c.id; state.filters = {}; state.selected = null; state.tab = 'main'; detailHost.scrollTop = 0; renderCatNav(); renderList(); renderDetail(); },
       },
-        icon(c.icon),
+        artIcon(c.icon),
         el('span', { class: 'l' }, c.label),
         el('span', { class: 'n' }, String(counts[c.id])),
       )),

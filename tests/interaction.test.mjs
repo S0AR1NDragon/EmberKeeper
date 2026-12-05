@@ -533,6 +533,14 @@ check('демо: у связей есть типы', () => {
   const art = view.querySelector('[aria-label="Яркость иллюстрации на главной"]');
   art.value = '35'; art.dispatchEvent(new window.Event('input'));
   check('оформление: яркость иллюстрации сохраняется', () => settings.get('artStrength') === 35 && document.documentElement.style.getPropertyValue('--appearance-art-opacity') === '0.35');
+  const iconSelect = view.querySelector('[aria-label="Вид значков разделов"]');
+  check('значки: по умолчанию иллюстрированные', () => iconSelect.value === 'illustrated');
+  iconSelect.value = 'minimal'; iconSelect.dispatchEvent(new window.Event('change'));
+  check('значки: минималистичные применяются и сохраняются', () => document.documentElement.dataset.sectionIcons === 'minimal' && settings.get('sectionIcons') === 'minimal' && JSON.parse(localStorage.getItem('emberkeeper.settings')).sectionIcons === 'minimal');
+  const navIcon = document.querySelector('#rail [data-nav="map"] .section-icon');
+  check('значки: на карте присутствуют оба варианта', () => navIcon?.querySelector('img.art-icon') && navIcon?.querySelector('svg.section-icon-line use')?.getAttribute('href') === '#i-map');
+  iconSelect.value = 'illustrated'; iconSelect.dispatchEvent(new window.Event('change'));
+  check('значки: возврат к иллюстрациям без перезагрузки', () => document.documentElement.dataset.sectionIcons === 'illustrated' && settings.get('sectionIcons') === 'illustrated');
   const layout = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mini'));
   check('настройки: выбор трёх вариантов меню', () => layout && [...layout.options].map(o => o.value).join(',') === 'side,top,mini');
   layout.value = 'top'; layout.dispatchEvent(new window.Event('change'));

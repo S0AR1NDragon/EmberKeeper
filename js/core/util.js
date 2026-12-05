@@ -42,6 +42,27 @@ export function icon(name, cls = 'i', style = null) {
   return s;
 }
 
+// Иллюстрированные значки разделов; рабочие управляющие пиктограммы остаются SVG.
+export const ART_ICONS = {
+  home: 'home', map: 'map', clash: 'clash', screen: 'screen', user: 'user', users: 'users',
+  link: 'link', book: 'book', skull: 'skull', scroll: 'scroll', sparkles: 'sparkles',
+  image: 'image', dice: 'dice', clock: 'clock', settings: 'settings', chest: 'chest',
+  shield: 'shield', star: 'star', 'gen-tavern': 'gen-tavern', 'gen-city': 'gen-city',
+  'gen-dungeon': 'gen-dungeon', 'gen-quest': 'scroll', 'gen-weather': 'image',
+  'gen-name': 'user', 'gen-shop': 'chest', 'gen-relic': 'sparkles', 'gen-voice': 'user',
+  'gen-land': 'map', 'gen-trinket': 'star', 'gen-gossip': 'users',
+};
+export function artIcon(name) {
+  const asset = ART_ICONS[name];
+  if (!asset) return icon(name);
+  const line = icon(name, 'i section-icon-line');
+  const image = el('img', {
+    class: 'art-icon', src: `assets/img/ui-art/${asset}.png`, alt: '', 'aria-hidden': 'true',
+    onerror: e => { e.currentTarget.remove(); line.classList.add('image-fallback'); },
+  });
+  return el('span', { class: 'section-icon', 'aria-hidden': 'true' }, image, line);
+}
+
 export const uid = (prefix = '') =>
   prefix + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4);
 

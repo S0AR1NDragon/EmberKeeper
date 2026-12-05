@@ -9,8 +9,8 @@
 // правки копятся и уходят мастеру при первом подключении.
 // ============================================================
 
-import { db } from './core/db.js';
-import { el, clamp } from './core/util.js';
+import { db, settings as SettingsStore } from './core/db.js';
+import { el, clamp, artIcon } from './core/util.js';
 import { createMapRenderer } from './features/map.js';
 import { diceExpressions, classProgression, removeFlattenedClassTable, splitClassSubclasses, splitClassAttributes, classOptions } from './features/library.js';
 import { cleanArticleText } from './core/library-clean.js';
@@ -951,6 +951,7 @@ function renderLibrary(main) {
     ['spells', 'Заклинания'], ['bestiary', 'Бестиарий'], ['items', 'Предметы'],
     ['feats', 'Черты'], ['classes', 'Классы'], ['races', 'Виды'], ['backgrounds', 'Предыстории'],
   ];
+  const catIcons = { spells: 'sparkles', bestiary: 'skull', items: 'chest', feats: 'star', classes: 'shield', races: 'user', backgrounds: 'scroll' };
   const state = S.lib || (S.lib = { cat: 'spells', ed: '2014', q: '', list: [], loaded: false });
 
   const searchI = el('input', {
@@ -985,7 +986,7 @@ function renderLibrary(main) {
     el('div', { class: 'pa-lib-cats' }, ...cats.map(([id, label]) => el('button', {
       class: 'pa-cat' + (state.cat === id ? ' on' : ''),
       onclick: () => { state.cat = id; renderActive(); },
-    }, label))),
+    }, artIcon(catIcons[id]), label))),
     listBox,
   );
 
@@ -1220,6 +1221,17 @@ async function boot() {
     document.documentElement.dataset.theme = 'parchment';
   }
 
+  document.documentElement.dataset.sectionIcons = SettingsStore.get('sectionIcons') === 'minimal' ? 'minimal' : 'illustrated';
+  for (const id of ['pa-icons', 'pa-icons-join']) {
+    document.getElementById(id).addEventListener('click', () => {
+      const select = el('select', { class: 'input', 'aria-label': 'Вид значков разделов', onchange: e => {
+        SettingsStore.set('sectionIcons', e.target.value);
+        document.documentElement.dataset.sectionIcons = e.target.value;
+      } }, el('option', { value: 'illustrated' }, 'Иллюстрированные'), el('option', { value: 'minimal' }, 'Минималистичные'));
+      select.value = document.documentElement.dataset.sectionIcons;
+      openModal('Вид значков', [select]);
+    });
+  }
   wireJoin();
   wireTabs();
   for (const id of ['pa-license', 'pa-license-join']) {
