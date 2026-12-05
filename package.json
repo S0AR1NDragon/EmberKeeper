@@ -1,0 +1,41 @@
+{
+  "name": "emberkeeper",
+  "version": "1.11.21",
+  "private": true,
+  "type": "module",
+  "description": "Компаньон мастера D&D 5e: карты с туманом войны, инициатива, бестиарий, связи, живой стол. Работает офлайн.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "serve": "node server.mjs",
+    "check": "node scripts/audit.mjs && node scripts/scopecheck.mjs",
+    "test": "node --test tests/license.test.mjs tests/license-manager.test.mjs tests/revocation.test.mjs && node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs && node tests/edge.test.mjs && node tests/table.test.mjs && node tests/player-app.test.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "icons": "python3 scripts/make-icons.py",
+    "library": "node scripts/build-library.mjs",
+    "verify": "npm run deps && npm run check && npm test && npm run smoke",
+    "deps": "npm install --no-audit --no-fund",
+    "ci": "npm ci --no-audit --no-fund"
+  },
+  "keywords": [
+    "dnd",
+    "dnd5e",
+    "ttrpg",
+    "dm-tools",
+    "offline-first",
+    "pwa"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/S0AR1NDragon/EmberKeeper"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.0",
+    "acorn-walk": "^8.3.4",
+    "fake-indexeddb": "^6.0.0",
+    "jsdom": "^25.0.1"
+  }
+}

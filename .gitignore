@@ -1,48 +1,20 @@
-# --- разрешаем только исходники проекта, всё остальное игнорируем ---
-/*
-!/.gitignore
-!/README.md
-!/build-installer.ps1
-!/keys/
-!/data/
-!/EmberKeeper/
-!/installer/
-!/licensegen/
-!/tools/
-!/packaging/
-!/make-license.cmd
+node_modules/
+.DS_Store
+*.log
+.arena/
+/tmp/
 
-/tools/license-tool/
-/licenses/
+# GitHub Pages артефакт сборки
+site/
 
-# --- секреты и лицензии (НИКОГДА не коммитить) ---
-/keys/private.pem
-*.key
-license.key
-lic-*.txt
+# артефакты сборки установщиков
+dist/
+packaging/android/shell/www/
+packaging/android/shell/android/
+packaging/android/shell/node_modules/
+packaging/windows/payload.zip
+packaging/electron/node_modules/
+
+# Секреты лицензирования никогда не добавлять в репозиторий
 *.pem
-!/keys/public.pem
-
-# --- сборка ---
-**/bin/
-**/obj/
-/EmberKeeper/publish/
-/installer/payload.zip
-/dist/
-/portable-test/
-**/*.exe.config
-
-# --- данные пользователя ---
-**/campaign/
-**/selftest-data/
-**/*.log
-
-# --- прочее ---
-.git/
-*.user
-.vs/
-.idea/
-
-dist/licensegen/
-dist/EmberKeeperLicenseGen-1.0.1.zip
-
+*.key

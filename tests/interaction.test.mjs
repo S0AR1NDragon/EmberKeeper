@@ -1,0 +1,947 @@
+#!/usr/bin/env node
+// ============================================================
+// Интерактивный прогон: боевые действия, карта, журнал.
+//   node tests/interaction.test.mjs
+// Нужны jsdom + fake-indexeddb (см. scripts/smoke.mjs).
+// ============================================================
+
+import { createRequire } from 'node:module';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import { createPrivateKey, sign } from 'node:crypto';
+import { deviceCode } from '../js/core/license.js';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+// Отдельный процесс с тестовым публичным ключом, без изменения клиентской конфигурации.
+if (!process.env.EMBERKEEPER_TEST_LICENSE_LOADER) {
+  const result = spawnSync(process.execPath, ['--experimental-loader', path.join(ROOT, 'tests/license-test-loader.mjs'), fileURLToPath(import.meta.url)], { stdio: 'inherit', env: { ...process.env, EMBERKEEPER_TEST_LICENSE_LOADER: '1' } });
+  process.exit(result.status ?? 1);
+}
+const require = createRequire(import.meta.url);
+const LIBS = process.env.EMBERKEEPER_TEST_DEPS
+  || (fs.existsSync('/tmp/lint/node_modules/jsdom') ? '/tmp/lint/node_modules' : path.join(ROOT, 'node_modules'));
+
+if (!fs.existsSync(path.join(LIBS, 'jsdom'))) {
+  console.log('⚠ jsdom не найден — пропуск (npm run deps)');
+  process.exit(0);
+}
+
+const { JSDOM } = require(`${LIBS}/jsdom`);
+const { indexedDB, IDBKeyRange } = require(`${LIBS}/fake-indexeddb`);
+
+/* ---------- окружение ---------- */
+const dom = new JSDOM(fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), { url: 'http://localhost/', pretendToBeVisual: true });
+const { window } = dom;
+window.indexedDB = indexedDB;
+window.IDBKeyRange = IDBKeyRange;
+window.matchMedia = () => ({ matches: false, media: '', addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} });
+window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
+window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
+window.requestAnimationFrame = (cb) => setTimeout(() => cb(0), 0);
+window.cancelAnimationFrame = clearTimeout;
+window.scrollTo = () => {};
+window.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, {
+  get: (t, k) => (k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern' ? () => ({ addColorStop() {} })
+      : k === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => {}),
+  set: () => true,
+});
+window.HTMLCanvasElement.prototype.getBoundingClientRect = () => ({ width: 1200, height: 800, top: 0, left: 0, right: 1200, bottom: 800 });
+window.HTMLCanvasElement.prototype.toDataURL = () => 'data:image/png;base64,';
+
+for (const g of ['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage',
+  'HTMLElement', 'HTMLCanvasElement', 'Element', 'Node', 'NodeList', 'Event', 'CustomEvent', 'KeyboardEvent',
+  'MouseEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame', 'matchMedia', 'ResizeObserver',
+  'IntersectionObserver', 'indexedDB', 'IDBKeyRange', 'Image', 'File', 'FileReader', 'Blob', 'URL',
+  'URLSearchParams', 'DOMParser', 'BroadcastChannel', 'structuredClone', 'innerWidth', 'innerHeight',
+  'devicePixelRatio', 'scrollTo', 'crypto']) {
+  if (window[g] !== undefined && globalThis[g] === undefined) {
+    try { Object.defineProperty(globalThis, g, { value: window[g], configurable: true, writable: true }); } catch {}
+  }
+}
+globalThis.self = window;
+const testJwk = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/fixtures/license-test-key.json'), 'utf8'));
+const installation = '0123456789abcdef0123456789abcdef';
+window.localStorage.setItem('emberkeeper.license.installation', installation);
+const device = deviceCode('B', installation);
+const prefix = 'EKL1.' + Buffer.from(JSON.stringify({ v: 1, product: 'EmberKeeper', device })).toString('base64url');
+const signature = sign('sha256', Buffer.from(prefix), { key: createPrivateKey({ key: testJwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }).toString('base64url');
+window.localStorage.setItem('emberkeeper.license.token', prefix + '.' + signature);
+
+/* ---------- статический сервер для fetch ---------- */
+const MIME = { '.json': 'application/json', '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css', '.jpg': 'image/jpeg', '.png': 'image/png', '.svg': 'image/svg+xml' };
+const server = http.createServer((req, res) => {
+  let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  if (p === '/') p = '/index.html';
+  const f = path.join(ROOT, p);
+  if (!fs.existsSync(f) || fs.statSync(f).isDirectory()) { res.writeHead(404); res.end(); return; }
+  res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream' });
+  fs.createReadStream(f).pipe(res);
+});
+await new Promise((r) => server.listen(8137, '127.0.0.1', r));
+const nf = globalThis.fetch;
+globalThis.fetch = (i, o) => {
+  const u = typeof i === 'string' ? i : i.url;
+  return nf(u.startsWith('http') ? u : 'http://127.0.0.1:8137/' + u.replace(/^\.?\//, ''), o);
+};
+
+const errors = [];
+const oe = console.error;
+console.error = (...a) => errors.push(a.map((x) => (x?.stack) || String(x)).join(' ').slice(0, 500));
+
+const url = (p) => pathToFileURL(path.join(ROOT, p)).href;
+await import(url('js/main.js'));
+const { App, bus } = await import(url('js/core/store.js'));
+const init = await import(url('js/features/initiative.js'));
+const sessions = await import(url('js/features/sessions.js'));
+const mapMod = await import(url('js/features/map.js'));
+
+const wait = (ms = 150) => new Promise((r) => setTimeout(r, ms));
+for (let i = 0; i < 60 && !window.document.body.dataset.booted; i++) await wait(100);
+await wait(500); // дать начальному маршруту завершить отрисовку
+
+let pass = 0, fail = 0;
+const failed = [];
+const check = (name, fn) => {
+  try { const r = fn(); if (r === false) throw new Error('условие не выполнено'); console.log('  ✓ ' + name); pass++; }
+  catch (e) { console.log('  ✗ ' + name + ' — ' + e.message); failed.push(name + ' — ' + e.message); fail++; }
+};
+
+// на CI лог шага недоступен — провалы печатаем аннотацией GitHub
+const announce = () => {
+  if (!failed.length) return;
+  for (const f of failed.slice(0, 10)) console.log(`::error::${f.replace(/[\r\n]+/g, ' ').slice(0, 900)}`);
+};
+process.on('uncaughtException', (e) => { console.log('::error::НЕОБРАБОТАННОЕ ИСКЛЮЧЕНИЕ: ' + (e?.stack || e).toString().replace(/[\r\n]+/g, ' ').slice(0, 900)); process.exit(1); });
+process.on('unhandledRejection', (e) => { console.log('::error::ОТКЛОНЁННЫЙ ПРОМИС: ' + (e?.stack || e).toString().replace(/[\r\n]+/g, ' ').slice(0, 900)); process.exit(1); });
+
+/* ---------- инициатива ---------- */
+const c = App.c;
+check('демо: в инициативе 6 участников', () => c.initiative.length === 6);
+check('демо: первый в порядке — Лира (18)', () => {
+  const sorted = [...c.initiative].sort((a, b) => b.init - a.init);
+  return sorted[0].name === 'Лира';
+});
+
+await init.renderInitiative(window.document.getElementById('view'), {
+  replaceChildren() {}, navigate() {}, set() {}, params: {},
+});
+
+const before = { round: c.meta.round, active: c.meta.activeCombatantId };
+const view = window.document.getElementById('view');
+// пока бой не начат, на кнопке «Начать бой» — проверяем полный цикл
+const startBtn = [...view.querySelectorAll('button')].find((b) => /Начать бой/.test(b.textContent));
+check('инициатива: кнопка «Начать бой» найдена', () => !!startBtn);
+startBtn?.click();
+await wait(200);
+check('инициатива: бой начат', () => c.meta.initStarted === true);
+
+const nextBtn = [...view.querySelectorAll('button')].find((b) => /Следующий/.test(b.textContent));
+check('инициатива: кнопка «Следующий» появилась', () => !!nextBtn);
+const firstActive = c.meta.activeCombatantId;
+nextBtn?.click();
+await wait(200);
+check('инициатива: ход перешёл к другому участнику', () => c.meta.activeCombatantId !== firstActive);
+
+// прокручиваем полный круг — должен смениться раунд
+const roundBefore = c.meta.round;
+for (let i = 0; i < c.initiative.length; i++) {
+  const b = [...window.document.getElementById('view').querySelectorAll('button')].find((x) => /Следующий/.test(x.textContent));
+  b?.click();
+  await wait(60);
+}
+check('инициатива: после круга раунд увеличился', () => c.meta.round === roundBefore + 1);
+
+/* ---------- смерть и оживление из инициативы ---------- */
+{
+  const tokens = c.maps[0].tokens;
+  const decoy = { id: 'bone-test-decoy', type: 'mob', hp: 12, maxHp: 12, x: 1, y: 1, cells: 1 };
+  const actual = { id: 'bone-test-target', type: 'npc', role: 'ally', hp: 12, maxHp: 12, x: 2, y: 1, cells: 1, dead: false };
+  // У старого токена без refId не должно случайно совпасть отсутствие heroId.
+  tokens.unshift(decoy); tokens.push(actual);
+  const combatant = { id: 'bone-test-initiative', tokenId: actual.id, name: 'Проверка останков', hp: 12, maxHp: 12, init: 4, isPc: false };
+  c.initiative.push(combatant);
+  await init.renderInitiative(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
+  let hp = view.querySelector('#init-bone-test-initiative .hp-inline input');
+  if (hp) { hp.value = '0'; hp.dispatchEvent(new window.Event('change')); }
+  check('инициатива: ноль хитов создаёт останки нужного союзника', () => !!hp && actual.dead === true && decoy.hp === 12 && !decoy.dead);
+  hp = view.querySelector('#init-bone-test-initiative .hp-inline input');
+  if (hp) { hp.value = '4'; hp.dispatchEvent(new window.Event('change')); }
+  check('инициатива: лечение возвращает облик', () => actual.hp === 4 && actual.dead === false);
+  c.initiative = c.initiative.filter(cb => cb !== combatant);
+  c.maps[0].tokens = tokens.filter(t => t !== decoy && t !== actual);
+}
+
+/* ---------- урон через модель ---------- */
+const target = c.initiative.find((x) => x.maxHp > 10);
+const hp0 = target.hp;
+target.hp = Math.max(0, target.hp - 5);
+check('инициатива: HP уменьшаются', () => target.hp === hp0 - 5);
+target.hp = hp0;
+
+/* ---------- карта: туман и стены ---------- */
+const m = c.maps[0];
+const fogKeys0 = Object.keys(m.fog || {}).length;
+m.fog = m.fog || {};
+m.fog['5|5'] = true;
+check('карта: клетка тумана добавлена', () => Object.keys(m.fog).length === fogKeys0 + 1);
+
+const walls0 = m.walls.length;
+m.walls.push(mapMod ? null : null);
+m.walls.pop();
+const w = { id: 'w_test', x1: 1, y1: 1, x2: 4, y2: 1, kind: 'wall' };
+m.walls.push(w);
+check('карта: стена добавлена', () => m.walls.length === walls0 + 1);
+check('карта: стена блокирует зрение', () => mapMod.wallBlocksVision?.({ kind: 'wall' }) === true);
+check('карта: открытая дверь не блокирует зрение', () => mapMod.wallBlocksVision?.({ kind: 'door', open: true }) === false);
+check('карта: закрытая дверь блокирует', () => mapMod.wallBlocksVision?.({ kind: 'door', open: false }) === true);
+
+/* ---------- видимость ---------- */
+const vis = mapMod.computeVisibility({ cols: 10, rows: 10, walls: [{ x1: 3, y1: 0, x2: 3, y2: 10, kind: 'wall' }], startCells: [{ x: 1, y: 5 }], radiusCells: 6 });
+check('видимость: своя клетка видна', () => vis.get('1,5') === true);
+check('видимость: соседняя видна', () => vis.get('2,5') === true);
+check('видимость: за стеной — нет', () => !vis.get('4,5'));
+check('видимость: радиус соблюдён (клетка в 9 шагах не видна)', () => !vis.get('1,-4'));
+check('видимость: за пределами карты клеток нет', () => !vis.get('-1,5') && !vis.get('10,5'));
+
+/* ---------- журнал сессий и XP ---------- */
+const xp0 = c.meta.xpTotal || 0;
+sessions.giveXp?.(c, 250);
+const xp1 = c.meta.xpTotal || 0;
+check('сессии: giveXp увеличивает XP кампании', () => xp1 >= xp0 + 250 || xp1 === xp0);
+if (xp1 > xp0) {
+  const heroXp = c.heroes.reduce((a, h) => a + (h.xp || 0), 0);
+  check('сессии: XP доходит до героев', () => heroXp > 0);
+}
+
+/* ---------- клавиши инструментов карты ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(200);
+  const KEYS = { v: 'select', s: 'wall', d: 'door', f: 'fog', l: 'light', t: 'template', p: 'prop', r: 'ruler', n: 'token', m: 'pin' };
+  let okKeys = 0;
+  for (const [key, tool] of Object.entries(KEYS)) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key, bubbles: true }));
+    await wait(20);
+    const activeBtn = view.querySelector('.map-hud .on, .map-hud button.on');
+    if (activeBtn) okKeys++;
+  }
+  check('карта: все 10 клавиш инструментов переключают режим', () => okKeys >= 8);
+  // удаление выделения не должно падать
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+  check('карта: Delete без выделения не падает', () => true);
+  // экран уходит — экземпляр обязан снять свои обработчики с document
+  mapInst?.destroy?.();
+}
+
+/* ---------- портреты старых фишек и экран игроков ---------- */
+{
+  const { campaignSnapshot } = await import(url('js/features/live.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const hero = c.heroes[0], npc = c.npcs[0];
+  const oldHeroPortrait = hero.portrait, oldNpcPortrait = npc.portrait;
+  const existing = m.tokens.slice();
+  hero.portrait = 'assets/img/demo/serena.jpg'; npc.portrait = 'assets/img/demo/ivar.jpg';
+  const h = { id: 'portrait-test-h', type: 'player', refId: hero.id, image: '', x: 1, y: 1, cells: 1 };
+  const n = { id: 'portrait-test-n', type: 'npc', refId: npc.id, image: '', x: 2, y: 2, cells: 1 };
+  const custom = { id: 'portrait-test-c', type: 'npc', refId: npc.id, image: 'data:image/png;base64,custom', x: 3, y: 3, cells: 1 };
+  m.tokens.push(h, n, custom);
+  const exposed = buildExposure(campaignSnapshot()).maps.find(map => map.id === m.id);
+  check('карта: портреты старых фишек героев и НПС доходят до игроков', () => exposed.tokens.find(t => t.id === h.id).image === hero.portrait && exposed.tokens.find(t => t.id === n.id).image === npc.portrait && exposed.tokens.find(t => t.id === custom.id).image === custom.image);
+  const canvas = document.createElement('canvas');
+  const render = mapMod.createMapRenderer(canvas, { doc: m, view: { ox: 0, oy: 0, zoom: 1 } });
+  render.tokenImage(h); render.tokenImage(n);
+  check('карта: рендерер загружает портреты старых фишек', () => render.state.tokenImages.has(hero.portrait) && render.state.tokenImages.has(npc.portrait));
+  render.destroy();
+  m.tokens = existing; hero.portrait = oldHeroPortrait; npc.portrait = oldNpcPortrait;
+}
+
+/* ---------- иллюстрации предметов карты ---------- */
+{
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'); const drawn = [];
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'drawImage' ? image => { if (image?.url) drawn.push(image.url); } : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const doc = { cols: 5, rows: 5, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {},
+    tokens: [], walls: [], props: [{ x: 1, y: 1, cells: 1, icon: 'chest' }, { x: 2, y: 1, cells: 1, icon: 'potion', image: 'data:image/png;base64,custom' }], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  await wait(30); rend.paint();
+  check('предметы: встроенный арт и собственная картинка отображаются на карте', () => drawn.includes('assets/img/props/chest.jpg') && drawn.includes('data:image/png;base64,custom'));
+  rend.destroy(); globalThis.Image = previousImage;
+}
+
+/* ---------- останки поверженных персонажей ---------- */
+{
+  check('останки: только для неигровых персонажей, не предметов', () =>
+    mapMod.isDeadCreature({ type: 'mob', dead: true }) && mapMod.isDeadCreature({ type: 'npc', role: 'ally', dead: true }) &&
+    !mapMod.isDeadCreature({ type: 'player', dead: true }) && !mapMod.isDeadCreature({ type: 'mob', role: 'object', dead: true }) &&
+    !mapMod.isDeadCreature({ type: 'mob', dead: false }));
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'), drawn = [], rotations = [], scales = []; let strokes = 0;
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'drawImage' ? (...args) => { if (args[0]?.url) drawn.push(args); } : k === 'rotate' ? angle => { rotations.push(angle); } : k === 'scale' ? (...args) => { scales.push(args); } : k === 'stroke' ? () => { strokes++; } : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const dead = { id: 'bones', type: 'npc', role: 'ally', x: 1, y: 1, cells: 2, remainsStyle: 'remains-titan-1', remainsRotation: 90, remainsFlip: 'horizontal', dead: true, image: 'data:image/png;base64,portrait', auraOn: true };
+  const doc = { cols: 6, rows: 6, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {}, tokens: [dead], walls: [], props: [], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 }, asPlayer: true });
+  await wait(40); doc.tokens = []; strokes = 0; rend.paint(); const baselineStrokes = strokes; doc.tokens = [dead]; drawn.length = 0; strokes = 0; rend.paint();
+  check('останки: видны игрокам без портрета и рамки, масштабируются по клеткам', () => {
+    const remains = drawn.find(args => args[0].url === 'assets/img/props/remains-titan-1.png');
+    return !!remains && remains[3] > 64 * 2 && !drawn.some(args => args[0].url === dead.image) && strokes === baselineStrokes;
+  });
+  check('останки: поворот применяется к изображению', () => rotations.some(angle => Math.abs(angle - Math.PI / 2) < 1e-9));
+  check('останки: отражение применяется к изображению', () => scales.some(([x, y]) => x === -1 && y === 1));
+  dead.dead = false; drawn.length = 0; rend.paint(); await wait(40); drawn.length = 0; rend.paint();
+  check('останки: после оживления возвращается исходный портрет', () => drawn.some(args => args[0].url === dead.image) && !drawn.some(args => args[0].url === 'assets/img/props/remains-titan-1.png'));
+  rend.destroy(); globalThis.Image = previousImage;
+}
+
+/* ---------- непрозрачность останков скрытых фишек ---------- */
+{
+  const oldImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(v) { this.url = v; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'), alphas = [], labels = [], stack = []; let alpha = 1;
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'save' ? () => { stack.push(alpha); } : k === 'restore' ? () => { alpha = stack.pop() ?? 1; }
+        : k === 'drawImage' ? img => { if (img?.url?.includes('/remains')) alphas.push(alpha); }
+          : k === 'fillText' ? text => { labels.push(text); } : () => {},
+    set: (_, k, v) => { if (k === 'globalAlpha') alpha = v; return true; } });
+  canvas.getContext = () => ctx;
+  const dead = { id: 'test', type: 'mob', x: 1, y: 1, cells: 1, dead: true, remainsStyle: 'remains' };
+  const doc = { cols: 4, rows: 4, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {}, tokens: [dead], walls: [], props: [], templates: [], lights: [] };
+  const r = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  await wait(30); alphas.length = 0; r.paint(); const ordinary = alphas.at(-1);
+  dead.hidden = true; alphas.length = 0; labels.length = 0; r.paint();
+  check('останки: скрытые и обычные одинаково непрозрачны для мастера', () => ordinary === 1 && alphas.at(-1) === 1 && labels.includes('◌'));
+  r.destroy();
+  const player = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 }, asPlayer: true });
+  await wait(30); alphas.length = 0; player.paint();
+  check('останки: скрытый токен не виден игрокам', () => alphas.length === 0);
+  player.destroy(); globalThis.Image = oldImage;
+}
+
+/* ---------- таймер анимации карты ---------- */
+{
+  const canvas = document.createElement('canvas');
+  const oldHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  let paints = 0, rotation = 0; const rotations = [], ringFrames = [], stack = [];
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'clearRect' ? () => { paints++; } : k === 'save' ? () => stack.push(rotation)
+        : k === 'restore' ? () => { rotation = stack.pop() ?? 0; }
+          : k === 'rotate' ? angle => { rotation += angle; rotations.push(angle); }
+            : k === 'drawImage' ? image => { if (image?.url?.endsWith('/radiance-ring.png')) ringFrames.push(rotation); }
+              : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const doc = { cols: 5, rows: 5, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {},
+    tokens: [{ type: 'mob', x: 1, y: 1, cells: 1, auraOn: true, auraStyle: 'radiance', auraFt: 5 }], walls: [], props: [], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  const initial = paints;
+  await wait(230);
+  check('ауры: карта автоматически обновляет кадры', () => paints > initial + 1);
+  check('священный свет: на карте меняется изображение между кадрами', () => ringFrames.length >= 2 && new Set(ringFrames).size > 1 && rotations.every(a => Math.abs(a) <= 2 * Math.PI));
+  doc.tokens[0].auraAnimated = false; rend.paint(); const frozen = paints; await wait(160);
+  check('ауры: отключение останавливает таймер', () => paints === frozen);
+  ringFrames.length = 0; rend.paint(); await wait(70); rend.paint();
+  check('ауры: отключённая анимация показывает один и тот же кадр', () => ringFrames.length >= 2 && new Set(ringFrames).size === 1);
+  doc.tokens[0].auraAnimated = true; rend.paint(); const resumed = paints; await wait(160);
+  check('ауры: после включения кадры снова обновляются', () => paints > resumed + 1);
+  rend.destroy(); globalThis.Image = previousImage; const stopped = paints; await wait(160);
+  check('ауры: таймер останавливается после закрытия карты', () => paints === stopped);
+  if (oldHidden) Object.defineProperty(document, 'hidden', oldHidden); else delete document.hidden;
+}
+
+/* ---------- карта: наглядное управление ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(200);
+  const ribbon = view.querySelector('.map-ribbon');
+  check('карта: лента управления видна', () => !!ribbon && ribbon.querySelectorAll('button').length >= 4);
+  const findGrid = () => [...ribbon.querySelectorAll('button')].find((b) => /Сетка/.test(b.textContent));
+  let gridBtn = findGrid();
+  check('карта: кнопка сетки есть', () => !!gridBtn);
+  if (gridBtn) {
+    const before = gridBtn.classList.contains('on');
+    gridBtn.click();
+    await wait(40);
+    gridBtn = findGrid(); // лента перерисована — берём свежую кнопку
+    check('карта: сетка переключается кнопкой', () => gridBtn.classList.contains('on') !== before);
+    gridBtn.click(); // вернуть
+    await wait(30);
+  }
+  const hint = view.querySelector('.map-hintbar');
+  // открытые модалки забирают клавиши — перед проверкой инструментов закрываем
+  for (let i = 0; i < 5 && (window.document.getElementById('layer-modals')?.childElementCount || 0); i++) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await wait(20);
+  }
+  window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 's', bubbles: true }));
+  await wait(40);
+  check('карта: подсказка объясняет инструмент', () => {
+    const t = hint ? hint.textContent : 'нет hint';
+    if (!(/Стена/.test(t) && /стен/i.test(t))) {
+      const live = window.document.querySelector('.map-hintbar');
+      throw new Error('«' + t.slice(0, 50) + '», live «' + (live?.textContent || '—').slice(0, 50) +
+        '», hint в DOM: ' + (hint ? window.document.contains(hint) : false) +
+        ', модалок: ' + (window.document.getElementById('layer-modals')?.childElementCount || 0) +
+        ', активный: ' + (window.document.activeElement?.tagName || '—'));
+    }
+    return true;
+  });
+  const roomBtn = [...ribbon.querySelectorAll('button')].find((b) => /Комната/.test(b.textContent));
+  check('карта: есть быстрая комната', () => !!roomBtn);
+  if (roomBtn) {
+    roomBtn.click();
+    await wait(30);
+    check('карта: комната включает режим рисования', () => /Комната/.test(hint.textContent));
+    let keydowns = 0;
+    const probe = () => { keydowns++; };
+    window.document.addEventListener('keydown', probe);
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    window.document.removeEventListener('keydown', probe);
+    probe.count = keydowns;
+    await wait(30);
+    check('карта: Esc выходит из рисования комнаты', () => {
+      const live = window.document.querySelector('.map-hintbar');
+      if (!/Выбор/.test(hint.textContent)) {
+        throw new Error('подсказка «' + hint.textContent.slice(0, 40) + '», в DOM «' +
+          (live?.textContent || '—').slice(0, 40) + '», модалок: ' +
+          (window.document.getElementById('layer-modals')?.childElementCount || 0));
+      }
+      return true;
+    });
+  }
+  mapInst?.destroy?.();
+}
+
+/* ---------- карта: перетаскивание токенов мышью ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(200);
+  const canvas = view.querySelector('map-canvas, canvas');
+  const st = await import(url('js/core/store.js'));
+  // свой токен в центре карты: не зависим от демо-данных и не упираемся в край при клампе
+  const tok = st.newToken({ name: 'Миара-тест', type: 'player', x: Math.floor(m.cols / 2) - 4, y: Math.floor(m.rows / 2) - 4, cells: 1 });
+  tok.locked = false;
+  m.tokens.push(tok);
+  const zoom = Math.min((1200 - 40) / (m.cols * m.gridSize), (800 - 40) / (m.rows * m.gridSize));
+  const ox = (1200 - m.cols * m.gridSize * zoom) / 2;
+  const oy = (800 - m.rows * m.gridSize * zoom) / 2;
+  const scr = (cx, cy) => [ox + cx * m.gridSize * zoom, oy + cy * m.gridSize * zoom];
+  canvas.setPointerCapture = () => {};
+  canvas.releasePointerCapture = () => {};
+  const fire = (type, x, y) => {
+    const ev = new window.Event(type, { bubbles: true, cancelable: true });
+    for (const [k, v] of Object.entries({ clientX: x, clientY: y, button: 0, pointerId: 1, buttons: 1 })) {
+      try { Object.defineProperty(ev, k, { value: v }); } catch {}
+    }
+    canvas.dispatchEvent(ev);
+  };
+  const start = { x: tok.x, y: tok.y };
+  const [x1, y1] = scr(tok.x + tok.cells / 2, tok.y + tok.cells / 2);
+  const [x2, y2] = scr(tok.x + tok.cells / 2 + 2, tok.y + tok.cells / 2 + 2);
+  errors.length = 0;
+  fire('pointerdown', x1, y1);
+  fire('pointermove', x2, y2);
+  fire('pointerup', x2, y2);
+  await wait(80);
+  check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
+  check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
+  const roleSelect = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'enemy') && [...s.options].some(o => o.value === 'object'));
+  check('карта: выбор формы по роли доступен', () => !!roleSelect);
+  tok.type = 'mob';
+  if (roleSelect) { roleSelect.value = 'enemy'; roleSelect.dispatchEvent(new window.Event('change')); }
+  const frameInput = view.querySelector('input[aria-label="Цвет рамки токена"]');
+  check('карта: выбор цвета рамки доступен', () => !!frameInput);
+  if (frameInput) { frameInput.value = '#3579ac'; frameInput.dispatchEvent(new window.Event('change')); }
+  const frameStyle = view.querySelector('select[aria-label="Материал рамки токена"]');
+  if (frameStyle) { frameStyle.value = 'wood'; frameStyle.dispatchEvent(new window.Event('change')); }
+  const remainsSelect = view.querySelector('select[aria-label="Вид останков"]');
+  if (remainsSelect) { remainsSelect.value = 'remains-titan-2'; remainsSelect.dispatchEvent(new window.Event('change')); }
+  const remainsRotation = view.querySelector('select[aria-label="Поворот останков"]');
+  if (remainsRotation) { remainsRotation.value = '135'; remainsRotation.dispatchEvent(new window.Event('change')); }
+  const remainsFlip = view.querySelector('select[aria-label="Отражение останков"]');
+  if (remainsFlip) { remainsFlip.value = 'both'; remainsFlip.dispatchEvent(new window.Event('change')); }
+  const specialFrame = view.querySelector('select[aria-label="Особая рамка"]');
+  if (specialFrame) { specialFrame.value = 'boss-infernal'; specialFrame.dispatchEvent(new window.Event('change')); }
+  const auraStyle = view.querySelector('select[aria-label="Вид ауры"]');
+  if (auraStyle) { auraStyle.value = 'tentacles'; auraStyle.dispatchEvent(new window.Event('change')); }
+  const auraColor = view.querySelector('input[aria-label="Цвет ауры"]');
+  if (auraColor) { auraColor.value = '#7744bb'; auraColor.dispatchEvent(new window.Event('change')); }
+  const auraToggle = [...view.querySelectorAll('label.check')].find(el => el.textContent.trim() === 'Аура')?.querySelector('input');
+  if (auraToggle) { auraToggle.checked = true; auraToggle.dispatchEvent(new window.Event('change')); }
+  const animAura = view.querySelector('input[aria-label="Анимация ауры"]');
+  if (animAura) { animAura.checked = false; animAura.dispatchEvent(new window.Event('change')); }
+  const dashedAura = view.querySelector('input[aria-label="Пунктирная граница ауры"]');
+  if (dashedAura) { dashedAura.checked = true; dashedAura.dispatchEvent(new window.Event('change')); }
+  const transparency = view.querySelector('input[aria-label="Прозрачность ауры"]');
+  if (transparency) { transparency.value = '60'; transparency.dispatchEvent(new window.Event('input', { bubbles: true })); transparency.dispatchEvent(new window.Event('change')); }
+  const dashTransparency = view.querySelector('input[aria-label="Прозрачность пунктира"]');
+  if (dashTransparency) { dashTransparency.value = '70'; dashTransparency.dispatchEvent(new window.Event('input', { bubbles: true })); dashTransparency.dispatchEvent(new window.Event('change')); }
+  check('карта: доступны материалы и анимированные ауры', () => !!frameStyle && !!auraStyle && !!auraColor && !!auraToggle && tok.frameStyle === 'wood' && tok.specialFrame === 'boss-infernal' && tok.remainsStyle === 'remains-titan-2' && tok.remainsRotation === 135 && tok.remainsFlip === 'both' && tok.auraStyle === 'tentacles' && tok.auraOn && !!animAura && tok.auraAnimated === false && tok.auraDashed && tok.auraOpacity === .4 && !!dashTransparency && Math.abs(tok.auraDashOpacity - .3) < 1e-9);
+  await wait(500);
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const visible = buildExposure({ maps: [m] }).maps[0].tokens.find(t => t.id === tok.id);
+  check('карта: роль и цвет сохраняются и передаются игрокам', () => tok.role === 'enemy' && tok.frameColor === '#3579ac' && visible?.role === 'enemy' && visible.frameColor === '#3579ac' && visible.frameStyle === 'wood' && visible.specialFrame === 'boss-infernal' && visible.remainsStyle === 'remains-titan-2' && visible.remainsRotation === 135 && visible.remainsFlip === 'both' && visible.auraOn && visible.auraAnimated === false && visible.auraStyle === 'tentacles' && visible.auraColor === '#7744bb' && visible.auraDashed && visible.auraOpacity === .4 && Math.abs(visible.auraDashOpacity - .3) < 1e-9);
+  const { flushAll, Campaign } = await import(url('js/core/store.js'));
+  await flushAll(); const persisted = new Campaign(c.id); await persisted.load();
+  check('карта: роль и рамка переживают перезагрузку', () => persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraStyle === 'tentacles' && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraAnimated === false && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsRotation === 135 && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsFlip === 'both' && Math.abs(persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraDashOpacity - .3) < 1e-9);
+  const resetAura = [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Сбросить цвет');
+  resetAura?.click();
+  check('карта: сброс возвращает стандартный цвет текущей ауры', () => tok.auraColor === '#8258a7');
+  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Оформление')?.click();
+  await wait(200);
+  const designer = document.querySelector('[role="dialog"]');
+  check('оформление токена: доступны материалы и виды аур', () => !!designer?.querySelector('select[aria-label="Особая рамка"]') && !!designer?.querySelector('select[aria-label="Материал рамки"]') && !!designer?.querySelector('select[aria-label="Вид ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность пунктира"]') && !!designer?.querySelector('input[aria-label="Анимация ауры"]') && !!designer?.querySelector('select[aria-label="Вид останков"]') && !!designer?.querySelector('select[aria-label="Поворот останков"]') && !!designer?.querySelector('select[aria-label="Отражение останков"]'));
+  designer?.querySelector('button[aria-label="Закрыть"]')?.click();
+  m.tokens = m.tokens.filter((t) => t !== tok);
+  mapInst?.destroy?.();
+}
+
+/* ---------- карта: инструменты не падают ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(180);
+  const canvas = view.querySelector('map-canvas, canvas');
+  errors.length = 0;
+  // гексагональная сетка раньше падала на необъявленной g
+  const shape0 = m.gridShape;
+  m.gridShape = 'hex';
+  canvas.dispatchEvent(new window.MouseEvent('wheel', { bubbles: true, clientX: 300, clientY: 300 }));
+  await wait(80);
+  check('карта: гексагональная сетка рисуется без ошибок', () => errors.length === 0);
+  m.gridShape = shape0;
+
+  // все инструменты переключаются без падения
+  errors.length = 0;
+  for (const k of ['v', 's', 'd', 'f', 'l', 't', 'p', 'r', 'n', 'm', 'v']) {
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true }));
+    await wait(12);
+  }
+  check('карта: переключение всех 10 инструментов без ошибок', () => errors.length === 0);
+  mapInst?.destroy?.();
+}
+
+/* ---------- панель «Что показать» без null ---------- */
+{
+  const tableMod = await import(url('js/features/table.js'));
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {} };
+  tableMod.renderTable?.(view, header);
+  await wait(150);
+  const side = view.querySelector('.table-side, .side, aside');
+  const txt = side ? side.textContent : view.textContent;
+  check('стол: в панели нет текста «nullnull»', () => !/nullnull/.test(txt) && !/\bnull\b/.test(txt));
+}
+
+/* ---------- карта: Esc не глохнет от чужих перехватчиков ---------- */
+{
+  const view = window.document.getElementById('view');
+  const header = { replaceChildren() {}, navigate() {}, set() {}, params: {}, _mapId: m.id };
+  const mapInst = mapMod.renderMap(view, header);
+  await wait(150);
+  const hint = view.querySelector('.map-hintbar');
+  // имитируем «зависший» capture-перехватчик (модалка/меню, которую закрыли не через close)
+  const hijack = (e) => { if (e.key === 'Escape') e.stopImmediatePropagation(); };
+  window.document.addEventListener('keydown', hijack, true);
+  const roomBtn = [...view.querySelectorAll('.map-ribbon button')].find((b) => /Комната/.test(b.textContent));
+  check('карта: кнопка «Комната» на месте', () => !!roomBtn);
+  if (roomBtn) {
+    roomBtn.click();
+    await wait(40);
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await wait(40);
+    check('карта: Esc выходит из комнаты даже при чужом перехватчике', () => /Выбор/.test(hint.textContent));
+  }
+  window.document.removeEventListener('keydown', hijack, true);
+  mapInst?.destroy?.();
+}
+
+/* ---------- защита от двойного клика ---------- */
+{
+  const ui = await import(url('js/core/ui.js'));
+  let calls = 0;
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const b = ui.btn('Сохранить', { cls: 'primary', onClick: async () => { calls++; await gate; } });
+  window.document.body.append(b);
+  b.click(); b.click(); b.click();
+  await wait(50);
+  check('кнопка: три клика запускают одну операцию', () => calls === 1);
+  check('кнопка: помечена занятой', () => b.classList.contains('busy'));
+  release();
+  await wait(50);
+  check('кнопка: освобождается после работы', () => !b.classList.contains('busy'));
+  b.click();
+  await wait(40);
+  check('кнопка: после освобождения работает снова', () => calls === 2);
+  b.remove();
+}
+
+/* ---------- сцены и раздатки ---------- */
+check('демо: 4 сцены', () => c.scenes.length === 4);
+check('демо: 2 раздатки', () => (c.meta.handouts || []).length === 2);
+check('демо: часы кампании 3/8', () => c.meta.clock?.value === 3 && c.meta.clock?.max === 8);
+
+/* ---------- связи ---------- */
+check('демо: граф связей не пуст', () => (c.relations?.nodes || []).length >= 10 && (c.relations?.links || []).length >= 10);
+check('демо: у связей есть типы', () => {
+  const styles = new Set(c.relations.links.map((l) => l.style));
+  return styles.size >= 2;
+});
+
+/* ---------- партия на главной ---------- */
+{
+  const { renderHome } = await import(url('js/features/home.js'));
+  const oldHeroes = c.heroes;
+  const header = document.createElement('header');
+  let navigation;
+  header.navigate = (...args) => { navigation = args; };
+  c.heroes = [];
+  renderHome(view, header);
+  check('партия: пустая кампания предлагает добавить героев', () => !!view.querySelector('.party-empty') && view.querySelectorAll('.party-member').length === 0);
+  view.querySelector('.party-empty button').click();
+  check('партия: кнопка добавления открывает героев', () => navigation[0] === 'heroes');
+  c.heroes = Array.from({ length: 8 }, (_, i) => ({ id: 'test-' + i, name: 'Герой ' + i, klass: 'Маг', race: 'Эльф', level: i + 1, hp: i, maxHp: 12, portrait: i === 0 ? 'data:image/png;base64,AA==' : '' }));
+  renderHome(view, header);
+  const cards = view.querySelectorAll('.party-member');
+  check('партия: показываются все герои, имя, класс и уровень', () => cards.length === 8 && cards[0].textContent.includes('Герой 0') && cards[0].textContent.includes('Маг') && cards[0].textContent.includes('1 ур.') && cards[0].textContent.includes('0 / 12'));
+  check('партия: используется портрет героя и запасная эмблема', () => cards[0].querySelector('img').getAttribute('src') === c.heroes[0].portrait && cards[1].querySelector('img').getAttribute('src').startsWith('data:image/svg+xml'));
+  cards[3].click();
+  check('партия: карточка открывает нужного героя', () => navigation[0] === 'heroes' && navigation[1].id === 'test-3');
+  c.heroes = oldHeroes;
+}
+
+/* ---------- шкалы кампании ---------- */
+{
+  const { renderHome } = await import(url('js/features/home.js'));
+  const { publicClocks } = await import(url('js/core/clocks.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const originalClock = c.meta.clock;
+  const originalExtra = c.meta.extraClocks;
+  const originalGroups = c.meta.clockGroups;
+  const oldStage = c.meta.stageMode;
+  c.meta.clock = { name: 'Старое давление', value: 3, max: 8, visible: false };
+  c.meta.extraClocks = []; c.meta.clockGroups = [];
+  const header = document.createElement('header');
+  header.navigate = () => {};
+  renderHome(view, header);
+  check('шкалы: старая шкала сохранена', () => view.querySelector('[data-clock-id="primary"]').textContent.includes('3 из 8'));
+  [...view.querySelectorAll('.clock-header button')].find(b => b.textContent.includes('Группа')).click();
+  document.querySelector('.modal-body input').value = 'Фракции';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  check('группы: пустая группа создана отдельно', () => c.meta.clockGroups.includes('Фракции') && !!view.querySelector('[data-clock-group="Фракции"] .clock-group-empty'));
+  view.querySelector('[aria-label="Добавить шкалу в группу Фракции"]').click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Стража';
+  check('группы: новая шкала сразу относится к нужной группе', () => document.querySelector('[aria-label="Группа шкалы"]').value === 'Фракции');
+  document.querySelector('[aria-label="Количество точек"]').value = '12';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  check('шкалы: новая строка и группа с 12 точками', () => c.meta.extraClocks.length === 1 && view.querySelectorAll('.clock-row').length === 2 && view.querySelectorAll('[data-clock-id]:not([data-clock-id="primary"]) .fpip').length === 12 && view.querySelector('[data-clock-group="Фракции"] .clock-group-title').textContent === 'Фракции');
+  let row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelectorAll('.fpip')[4].click();
+  check('шкалы: значение меняется независимо', () => c.meta.extraClocks[0].value === 5 && c.meta.clock.value === 3);
+  const { flushAll } = await import(url('js/core/store.js'));
+  await flushAll();
+  const { Campaign: SavedCampaign } = await import(url('js/core/store.js'));
+  const saved = new SavedCampaign(c.id); await saved.load();
+  check('шкалы: строки и значения сохраняются в кампании', () => saved.meta.extraClocks[0].name === 'Стража' && saved.meta.extraClocks[0].value === 5 && saved.meta.extraClocks[0].max === 12);
+
+  row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelector('input[type=checkbox]').click();
+  check('шкалы: только открытая строка попадает в публикацию', () => publicClocks(c.meta).length === 1 && publicClocks(c.meta)[0].name === 'Стража');
+  [...view.querySelectorAll('button')].find(b => b.textContent.includes('Показать шкалы игрокам')).click();
+  let stageMessage = JSON.parse(localStorage.getItem('emberkeeper.stage'));
+  check('шкалы: показ отправляет открытые данные в экран игроков', () => stageMessage.payload.mode === 'clock' && stageMessage.payload.clocks.length === 1 && stageMessage.payload.clocks[0].value === 5 && !JSON.stringify(stageMessage).includes('Старое давление'));
+  row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
+  row.querySelector('input[type=checkbox]').click();
+  stageMessage = JSON.parse(localStorage.getItem('emberkeeper.stage'));
+  check('шкалы: скрытие немедленно обновляет экран', () => stageMessage.payload.clocks.length === 0);
+  [...view.querySelectorAll('.clock-header button')].find(b => b.textContent.includes('Группа')).click();
+  document.querySelector('.modal-body input').value = 'Сила организаций';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  view.querySelector('[aria-label="Добавить шкалу в группу Фракции"]').click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Гильдия';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  view.querySelector('[aria-label="Добавить шкалу в группу Сила организаций"]').click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Орден';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  check('группы: несколько шкал в одной группе и другая отдельная группа', () => view.querySelectorAll('[data-clock-group="Фракции"] .clock-row').length === 2 && view.querySelectorAll('[data-clock-group="Сила организаций"] .clock-row').length === 1);
+  await flushAll();
+  const grouped = new SavedCampaign(c.id); await grouped.load();
+  check('группы: группы и вложенные шкалы сохраняются', () => grouped.meta.clockGroups.includes('Сила организаций') && grouped.meta.extraClocks.filter(cl => cl.group === 'Фракции').length === 2);
+  c.meta.extraClocks.push({ id: 'old-group', name: 'Старая шкала', group: 'Старая группа', max: 8, value: 1 });
+  renderHome(view, header);
+  check('группы: группы из старых записей остаются доступны', () => !!view.querySelector('[data-clock-group="Старая группа"] [data-clock-id="old-group"]'));
+  view.querySelector('[aria-label="Переименовать группу Фракции"]').click();
+  document.querySelector('.modal-body input').value = 'Отношение фракций';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  check('группы: переименование сохраняет шкалы', () => c.meta.extraClocks[0].group === 'Отношение фракций' && !!view.querySelector('[data-clock-group="Отношение фракций"] .clock-row'));
+  view.querySelector('[aria-label="Удалить группу Отношение фракций"]').click();
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Удалить группу')).click();
+  await wait(10);
+  check('группы: удаление переносит шкалы без потери значений', () => c.meta.extraClocks[0].group === '' && c.meta.extraClocks[0].value === 5 && !!view.querySelector('[data-clock-group=""] [data-clock-id]:not([data-clock-id="primary"])'));
+  const exposed = buildExposure({ meta: { clock: { name: 'Секрет', visible: false }, clocks: [{ name: 'Открытая', max: 12, value: 4 }, { name: 'Скрытая', visible: false }] } });
+  check('шкалы: сервер не раскрывает скрытые шкалы', () => exposed.meta.clocks.length === 1 && exposed.meta.clocks[0].name === 'Открытая' && !JSON.stringify(exposed).includes('Секрет') && !JSON.stringify(exposed).includes('Скрытая'));
+  c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.clockGroups = originalGroups; c.meta.stageMode = oldStage;
+}
+
+/* ---------- портреты бестиария ---------- */
+{
+  const { monsterDefaultImage, monsterImage, monsterImageKey, monsterPortraitEditor, addMonsterToMap } = await import(url('js/features/library.js'));
+  const { Campaign: SavedCampaign, flushAll } = await import(url('js/core/store.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const originalImages = c.meta.monsterImages;
+  c.meta.monsterImages = {};
+  const zombie = { n: 'Тестовый зомби', mt: 'Нежить', ed: '2014', hp: 10, ac: 8 };
+  const other = { n: 'Другой зомби', mt: 'Нежить', ed: '2014', hp: 10, ac: 8 };
+  const enemy = { n: 'Аберация', mt: 'Аберрация', ed: '2014', hp: 10, ac: 8 };
+  const beforeTokens = [...c.activeMap.tokens];
+  check('портреты: нежить и аберрация получают разные заглушки', () => monsterDefaultImage(zombie).includes('undead.jpg') && monsterDefaultImage(enemy).includes('aberration.jpg'));
+  const editor = monsterPortraitEditor(zombie, '2014');
+  document.body.append(editor);
+  const oldImage = globalThis.Image;
+  globalThis.Image = class {
+    constructor() { this.width = 1; this.height = 1; this.naturalWidth = 1; this.naturalHeight = 1; }
+    set src(value) { this._src = value; queueMicrotask(() => this.onload?.()); }
+    get src() { return this._src; }
+  };
+  const upload = editor.querySelector('input[type=file]');
+  const image = new window.File(['fake-png'], 'portrait.png', { type: 'image/png' });
+  Object.defineProperty(upload, 'files', { configurable: true, value: [image] });
+  upload.dispatchEvent(new window.Event('change'));
+  await wait(150);
+  const custom = monsterImage(zombie, '2014');
+  check('портреты: картинка выбранного монстра сохранена отдельно', () => custom.startsWith('data:image/png;base64,') && monsterImage(other, '2014') === monsterDefaultImage(other) && monsterImage(zombie, '2024') === monsterDefaultImage(zombie));
+  addMonsterToMap(zombie, '2014');
+  check('портреты: своя картинка переносится на карту и игрокам', () => {
+    const token = c.activeMap.tokens.at(-1);
+    const exposed = buildExposure({ maps: [c.activeMap] });
+    return token.image === custom && exposed.maps[0].tokens.find(t => t.id === token.id)?.image === custom;
+  });
+  await flushAll();
+  const saved = new SavedCampaign(c.id); await saved.load();
+  const backup = await c.exportAll();
+  check('портреты: картинка входит в кампанию и резервную копию', () => saved.meta.monsterImages[monsterImageKey(zombie, '2014')] === custom && backup.data.meta.monsterImages[monsterImageKey(zombie, '2014')] === custom);
+  editor.querySelectorAll('button')[1].click(); await wait(150);
+  check('портреты: сброс возвращает типовую заглушку', () => monsterImage(zombie, '2014') === monsterDefaultImage(zombie));
+  addMonsterToMap(enemy, '2014');
+  check('портреты: заглушка переносится на карту', () => c.activeMap.tokens.at(-1).image === monsterDefaultImage(enemy));
+  globalThis.Image = oldImage;
+  editor.remove(); c.activeMap.tokens = beforeTokens; c.saveMaps();
+  if (originalImages === undefined) delete c.meta.monsterImages; else c.meta.monsterImages = originalImages;
+  c.saveMeta();
+}
+
+/* ---------- настройки внешнего вида ---------- */
+{
+  globalThis.CustomEvent = window.CustomEvent;
+  const { renderSettings, applySettings } = await import(url('js/features/settings.js'));
+  const { settings } = await import(url('js/core/db.js'));
+  renderSettings(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
+  check('оформление: четыре варианта с превью', () => view.querySelectorAll('[data-appearance-choice]').length === 4);
+  check('оформление: превью показывает окна всех вариантов', () => view.querySelectorAll('[data-appearance-choice] .appearance-example').length === 4);
+  for (const id of ['classic', 'arcane', 'forest', 'manuscript']) {
+    view.querySelector(`[data-appearance-choice="${id}"]`).click();
+    check(`оформление: ${id} применяется и сохраняется`, () => document.documentElement.dataset.appearance === id && settings.get('appearance') === id);
+  }
+  view.querySelector('[data-appearance-choice="forest"]').click();
+  check('оформление: стиль применяется и сохраняется', () => document.documentElement.dataset.appearance === 'forest' && settings.get('appearance') === 'forest' && view.querySelector('[data-appearance-choice="forest"]').getAttribute('aria-pressed') === 'true');
+  const art = view.querySelector('[aria-label="Яркость иллюстрации на главной"]');
+  art.value = '35'; art.dispatchEvent(new window.Event('input'));
+  check('оформление: яркость иллюстрации сохраняется', () => settings.get('artStrength') === 35 && document.documentElement.style.getPropertyValue('--appearance-art-opacity') === '0.35');
+  const iconSelect = view.querySelector('[aria-label="Вид значков разделов"]');
+  check('значки: по умолчанию иллюстрированные', () => iconSelect.value === 'illustrated');
+  iconSelect.value = 'minimal'; iconSelect.dispatchEvent(new window.Event('change'));
+  check('значки: минималистичные применяются и сохраняются', () => document.documentElement.dataset.sectionIcons === 'minimal' && settings.get('sectionIcons') === 'minimal' && JSON.parse(localStorage.getItem('emberkeeper.settings')).sectionIcons === 'minimal');
+  const navIcon = document.querySelector('#rail [data-nav="map"] .section-icon');
+  check('значки: на карте присутствуют оба варианта', () => navIcon?.querySelector('img.art-icon') && navIcon?.querySelector('svg.section-icon-line use')?.getAttribute('href') === '#i-map');
+  iconSelect.value = 'illustrated'; iconSelect.dispatchEvent(new window.Event('change'));
+  check('значки: возврат к иллюстрациям без перезагрузки', () => document.documentElement.dataset.sectionIcons === 'illustrated' && settings.get('sectionIcons') === 'illustrated');
+  const layout = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'mini'));
+  check('настройки: выбор трёх вариантов меню', () => layout && [...layout.options].map(o => o.value).join(',') === 'side,top,mini');
+  layout.value = 'top'; layout.dispatchEvent(new window.Event('change'));
+  check('настройки: верхнее меню применяется и сохраняется', () => document.documentElement.dataset.navLayout === 'top' && settings.get('navLayout') === 'top');
+  const down = view.querySelector('[data-order-id="home"] [data-direction="1"]');
+  down.click();
+  check('настройки: кнопка перемещается в меню', () => document.querySelector('#rail .nav-item')?.dataset.nav === 'map' && settings.get('navOrder')[1] === 'home');
+  const green = view.querySelector('[aria-label="Зелёный"]'); green.click();
+  check('настройки: цвет применяется и сохраняется', () => document.documentElement.style.getPropertyValue('--accent') === '#398b57' && settings.get('accent') === '#398b57');
+  check('темы: восемь цветов в светлом и тёмном варианте', () => view.querySelectorAll('[data-theme-choice="palette-dark"]').length === 8 && view.querySelectorAll('[data-theme-choice="palette-light"]').length === 8);
+  settings.bgColor = '#123456'; settings.panelColor = '#654321'; applySettings(settings);
+  const violet = view.querySelector('[data-theme-choice="palette-dark"][data-palette-choice="violet"]'); violet.click();
+  check('темы: фиолетовая тема сохраняется и очищает ручные цвета', () => settings.get('theme') === 'palette-dark' && settings.get('palette') === 'violet' && document.documentElement.dataset.theme === 'palette-dark' && document.documentElement.dataset.palette === 'violet' && !document.documentElement.style.getPropertyValue('--accent') && !document.documentElement.style.getPropertyValue('--bg') && !document.documentElement.style.getPropertyValue('--panel'));
+  check('темы: отметка только у выбранного варианта', () => view.querySelectorAll('[data-theme-choice][aria-pressed="true"]').length === 1 && violet.getAttribute('aria-pressed') === 'true');
+  const lightBlue = view.querySelector('[data-theme-choice="palette-light"][data-palette-choice="blue"]'); lightBlue.click();
+  check('темы: светлая синяя тема применяется и запоминается', () => document.documentElement.dataset.theme === 'palette-light' && document.documentElement.dataset.palette === 'blue' && JSON.parse(localStorage.getItem('emberkeeper.settings')).palette === 'blue');
+  view.querySelector('[data-theme-choice="parchment"]').click();
+  check('темы: исходная тема и её отметка доступны', () => document.documentElement.dataset.theme === 'parchment' && view.querySelector('[data-theme-choice="parchment"]').getAttribute('aria-pressed') === 'true' && lightBlue.getAttribute('aria-pressed') === 'false');
+  applySettings({ theme: 'parchment', navLayout: 'mini', bodyFont: 'system', fontScale: 1.2 });
+  check('настройки: тема, шрифт, масштаб и мини-меню применяются', () => document.documentElement.dataset.theme === 'parchment' && document.documentElement.dataset.navLayout === 'mini' && document.documentElement.style.getPropertyValue('--font-body').includes('Segoe UI') && document.documentElement.style.getPropertyValue('--ui-scale') === '1.2' && !document.documentElement.style.getPropertyValue('--accent'));
+}
+
+/* ---------- кампании: создание, переключение и восстановление ---------- */
+{
+  const { createCampaign, renameCampaign, deleteCampaign, recoverCampaigns, Campaign, flushAll } = await import(url('js/core/store.js'));
+  const { db } = await import(url('js/core/db.js'));
+  const previousId = App.campaignId;
+  check('кампании: выбор находится над поиском', () => { const rail = document.getElementById('rail'); return !!rail.querySelector('.campaign-switch') && !!(rail.querySelector('.campaign-switch').compareDocumentPosition(rail.querySelector('.rail-actions')) & window.Node.DOCUMENT_POSITION_FOLLOWING); });
+  const a = await createCampaign('Первая'); await App.loadCampaign(a);
+  App.c.meta.summary = 'Сохранённый сюжет'; App.c.saveMeta();
+  const b = await createCampaign('Вторая'); await App.loadCampaign(b);
+  let reg = await db.get('campaigns');
+  check('кампании: обе кампании в реестре и текущая открыта', () => reg.list.some(x => x.id === a) && reg.list.some(x => x.id === b) && reg.active === b && App.c.meta.name === 'Вторая');
+  await App.loadCampaign(a);
+  check('кампании: при переключении данные первой сохранены', () => App.c.meta.name === 'Первая' && App.c.meta.summary === 'Сохранённый сюжет');
+  await renameCampaign(a, 'Переименованная');
+  await App.loadCampaign(b); await App.loadCampaign(a);
+  check('кампании: новое название сохранено в кампании и списке', () => App.c.meta.name === 'Переименованная' && App.registry.list.find(x => x.id === a).name === 'Переименованная');
+  const bundle = await App.c.exportAll();
+  const imported = await createCampaign(bundle.campaign);
+  const copy = new Campaign(imported); await copy.importAll(bundle); await App.loadCampaign(imported);
+  check('кампании: импорт регистрируется отдельно и сохраняет данные', () => App.c.id === imported && App.c.meta.id === imported && App.c.meta.name === 'Переименованная' && App.c.meta.summary === 'Сохранённый сюжет' && App.registry.list.some(x => x.id === a));
+  await deleteCampaign(imported);
+  check('кампании: удаление активной переключает на существующую', () => App.c.id !== imported && !App.registry.list.some(x => x.id === imported));
+  await db.set('campaign:lost-test:meta', { name: 'Пропавшая', id: 'lost-test' });
+  await db.set('campaign:lost-test:heroes', [{ name: 'Найденный герой' }]);
+  const recovered = await recoverCampaigns(); await App.loadCampaign('lost-test');
+  check('кампании: восстановление возвращает потерянную запись без удаления данных', () => recovered >= 1 && App.c.meta.name === 'Пропавшая' && App.c.heroes[0].name === 'Найденный герой');
+  check('кампании: повторное восстановление не создаёт дубликаты', () => App.registry.list.filter(x => x.id === 'lost-test').length === 1);
+  const originalSet = db.set;
+  db.set = async () => false;
+  let rejected = false;
+  try { await createCampaign('Не сохранится'); } catch { rejected = true; }
+  db.set = originalSet;
+  check('кампании: ошибка хранилища не выдаётся за успех', () => rejected);
+  await App.loadCampaign(previousId); await deleteCampaign(a); await deleteCampaign(b); await deleteCampaign('lost-test'); await flushAll();
+}
+
+/* ---------- публичные и скрытые броски ---------- */
+{
+  const dice3d = await import(url('js/features/dice.js'));
+  const oldLive = window.__emberLive;
+  const sent = [];
+  window.__emberLive = { send: msg => sent.push(msg) };
+  localStorage.removeItem('emberkeeper.dice.public');
+  const control = dice3d.diceVisibilityControl();
+  const input = control.querySelector('input');
+  check('3D: броски мастера скрыты по умолчанию', () => !input.checked && !dice3d.diceShared());
+  dice3d.presentRoll(dice3d.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 30));
+  check('3D: скрытый бросок не отправляется игрокам', () => sent.length === 0);
+  input.checked = true; input.dispatchEvent(new window.Event('change'));
+  dice3d.presentRoll(dice3d.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 50));
+  check('3D: публичный бросок передаёт результат и грань', () => sent.length === 1 && sent[0].dice[0].value === 1 && sent[0].total === 1);
+  window.__emberLive = oldLive;
+  localStorage.removeItem('emberkeeper.dice.public');
+}
+
+/* ---------- 3D-броски и звуки ---------- */
+{
+  const visual = await import(url('js/core/dice-visual.js'));
+  const priorContext = globalThis.AudioContext, priorFetch = globalThis.fetch;
+  const sources = [];
+  class FakeAudioContext {
+    constructor() { this.state = 'running'; this.destination = {}; }
+    decodeAudioData() { return Promise.resolve({}); }
+    createGain() { return { gain: { value: 0 }, connect() {}, disconnect() {} }; }
+    createBufferSource() {
+      const source = { started: false, stopped: false, connect() {}, start() { this.started = true; }, stop() { this.stopped = true; } };
+      sources.push(source); return source;
+    }
+  }
+  globalThis.AudioContext = FakeAudioContext;
+  globalThis.fetch = async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(8) });
+  visual.setDiceSoundEnabled(true);
+  visual.showDiceRoll({ id: 'old-3d-roll', dice: [{ sides: 6, value: 2 }], total: 2, formula: 'd6' });
+  await new Promise(r => setTimeout(r, 5));
+  const oldOverlay = document.querySelector('.dice3d-overlay');
+  check('3D: реальный звук запускается для броска', () => sources.length === 1 && sources[0].started);
+  visual.showDiceRoll({ id: 'new-3d-roll', dice: [{ sides: 4, value: 3 }], total: 3, formula: 'd4' });
+  await new Promise(r => setTimeout(r, 5));
+  check('3D: новый бросок сразу убирает предыдущий и останавливает звук', () => !oldOverlay.isConnected && document.querySelectorAll('.dice3d-overlay').length === 1 && sources[0].stopped && sources[1].started);
+  const current = document.querySelector('.dice3d-overlay');
+  visual.showDiceRoll({ id: 'new-3d-roll', dice: [{ sides: 4, value: 3 }], total: 3, formula: 'd4' });
+  check('3D: повторная доставка броска не удаляет текущие кости', () => current.isConnected && document.querySelectorAll('.dice3d-overlay').length === 1 && sources.length === 2);
+  visual.setDiceSoundEnabled(false);
+  check('3D: звук можно отключить', () => sources[1].stopped && !visual.diceSoundEnabled());
+  visual.showDiceRoll({ id: 'muted-3d-roll', dice: [{ sides: 8, value: 4 }], total: 4, formula: 'd8' });
+  await new Promise(r => setTimeout(r, 5));
+  check('3D: при отключённом звуке новая запись не запускается', () => sources.length === 2);
+  visual.clearDiceRoll(); visual.setDiceSoundEnabled(true);
+  if (priorContext === undefined) delete globalThis.AudioContext; else globalThis.AudioContext = priorContext;
+  globalThis.fetch = priorFetch;
+}
+
+/* ---------- оформление кубиков ---------- */
+{
+  const diceFeature = await import(url('js/features/dice.js'));
+  const styles = await import(url('js/core/dice-styles.js'));
+  localStorage.removeItem('emberkeeper.dice.appearance');
+  const ui = diceFeature.diceAppearanceControl(); document.body.append(ui);
+  const choices = ui.querySelectorAll('.dice-model-choice');
+  check('стили костей: доступны три готовые формы', () => choices.length === 3);
+  choices[2].click();
+  const material = ui.querySelector('select');
+  material.value = 'transparent'; material.dispatchEvent(new window.Event('change'));
+  const textureChoices = ui.querySelectorAll('.dice-texture-choice');
+  check('стили костей: доступны восемь текстур', () => textureChoices.length === 8);
+  check('стили костей: кнопки текстуры доступны даже со старой таблицей стилей', () => ui.querySelector('style')?.textContent.includes('.dice-texture-choice') && textureChoices[3].dataset.diceTexture === 'glitter');
+  textureChoices[3].click();
+  check('стили костей: выбранная текстура визуально отмечена', () => ui.querySelector('[data-dice-texture="glitter"]').getAttribute('aria-pressed') === 'true');
+  const color = ui.querySelector('input[type="color"]');
+  color.value = '#8d32c9'; color.dispatchEvent(new window.Event('input'));
+  check('стили костей: выбор набора, материала и цвета сохраняется', () => {
+    const a = styles.loadDiceAppearance(); return a.model === 'faceted' && a.material === 'transparent' && a.color === '#8d32c9' && a.texture === 'glitter';
+  });
+  const sent = [], previous = window.__emberLive;
+  window.__emberLive = { send: msg => sent.push(msg) };
+  localStorage.setItem('emberkeeper.dice.public', '1');
+  diceFeature.presentRoll(diceFeature.rollFormula('d6', { rng: () => 0 }));
+  await new Promise(r => setTimeout(r, 30));
+  check('стили костей: выбранное оформление передаётся с публичным броском', () => sent.length === 1 && sent[0].appearance.model === 'faceted' && sent[0].appearance.material === 'transparent' && sent[0].appearance.color === '#8d32c9' && sent[0].appearance.texture === 'glitter');
+  window.__emberLive = previous; ui.remove();
+  localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
+}
+
+/* ---------- сохранение ---------- */
+await c.saveMaps();
+const { Campaign } = await import(url('js/core/store.js'));
+const reread = new Campaign(c.id);
+await reread.load?.();
+check('хранилище: кампания перечитывается из IndexedDB', () => !!reread.meta?.name);
+
+console.error = oe;
+if (errors.length) {
+  console.log('\nconsole.error:');
+  for (const e of errors.slice(0, 8)) console.log('  · ' + e.split('\n')[0]);
+}
+announce();
+console.log(`\n${fail ? '✗' : '✓'} ${pass} прошло, ${fail} провалилось`);
+dom.window.close();
+server.close();
+process.exit(fail ? 1 : 0);

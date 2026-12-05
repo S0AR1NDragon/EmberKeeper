@@ -1,0 +1,68 @@
+name: pages
+
+# Собирает сайт EmberKeeper и публикует его на GitHub Pages.
+# Если Pages в репозитории не включён, деплой падает с понятной ошибкой —
+# сайт всё равно остаётся в артефакте сборки.
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Установить тестовые зависимости
+        run: npm ci --no-audit --no-fund
+
+      - name: Проверки
+        run: |
+          node scripts/audit.mjs
+          node scripts/scopecheck.mjs
+          node tests/core.test.mjs
+
+      - name: Собрать site/
+        run: |
+          mkdir -p site
+          rsync -a --exclude 'node_modules' --exclude '.git' --exclude '.github' \
+            --exclude 'package.json' --exclude 'package-lock.json' \
+            --exclude 'tests' --exclude 'scripts' --exclude 'README.md' \
+            --exclude 'server.mjs' --exclude 'site' ./ site/
+          : > site/.nojekyll
+          # клиентские маршруты вида #/... работают и без этого,
+          # но 404.html не помешает при прямых ссылках
+          cp site/index.html site/404.html
+          du -sh site
+          ls site
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

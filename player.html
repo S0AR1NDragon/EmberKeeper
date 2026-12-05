@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>EmberKeeper · экран игрока</title>
+<meta name="theme-color" content="#0b0806">
+<link rel="icon" href="assets/img/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/views.css">
+<style>
+  html, body { height: 100%; }
+  body { background: #070504; }
+  #join {
+    position: fixed; inset: 0; z-index: 20; display: grid; place-items: center;
+    background: radial-gradient(700px 400px at 50% 15%, rgba(210,84,47,.16), transparent 65%), #070504;
+    padding: 20px;
+  }
+  #join .card { width: min(420px, 100%); text-align: center; }
+  #join .mark { font-size: 46px; filter: drop-shadow(0 0 24px rgba(210,84,47,.6)); }
+  #join h1 { font-family: var(--font-display); font-size: 28px; margin: 6px 0 2px; }
+  #join .sub { color: var(--muted); font-size: 12.5px; margin-bottom: 20px; }
+  #join .field { text-align: left; }
+  #join .code {
+    font-family: ui-monospace, monospace; font-size: 24px; letter-spacing: .35em;
+    text-align: center; text-transform: uppercase;
+  }
+  #join .note { color: var(--faint); font-size: 11px; margin-top: 14px; line-height: 1.6; }
+  #stage { position: fixed; inset: 0; }
+  #stage .empty { border: 0; background: none; }
+</style>
+</head>
+<body>
+
+<div id="stage"></div>
+
+<div id="join">
+  <div class="card panel" style="padding:26px">
+    <div class="mark"><span class="theme-logo" aria-hidden="true"></span></div>
+    <h1>EmberKeeper</h1>
+    <div class="sub">экран игрока · подключение к столу мастера</div>
+    <div class="field" style="margin-bottom:10px">
+      <label>Адрес сервера</label>
+      <input class="input" id="host" placeholder="192.168.1.10:8080" autocomplete="off">
+    </div>
+    <div class="field">
+      <label>Код приглашения</label>
+      <input class="input code" id="code" maxlength="6" placeholder="XXXXXX" autocomplete="off">
+    </div>
+    <button class="btn primary lg" style="width:100%;margin-top:16px" id="go">Войти за стол</button>
+    <div class="note">
+      Код и адрес показывает мастер: «Стол» → «LAN».<br>
+      Если вы открыли эту страницу на том же компьютере — просто нажмите «Войти», адрес можно не указывать.
+    </div>
+  </div>
+</div>
+
+<script type="module">
+import { App } from './js/core/store.js';
+import { requireLicense } from './js/core/license.js';
+await requireLicense();
+
+const join = document.getElementById('join');
+const hostI = document.getElementById('host');
+const codeI = document.getElementById('code');
+const stage = document.getElementById('stage');
+
+// адрес по умолчанию — откуда открыта страница
+const params = new URLSearchParams(location.search);
+hostI.value = params.get('host') || '';
+codeI.value = (params.get('code') || '').toUpperCase();
+
+function toastInline(msg) {
+  let t = document.querySelector('.join-err');
+  if (!t) {
+    t = document.createElement('div');
+    t.className = 'join-err tiny';
+    t.style.cssText = 'color:var(--rose);margin-top:10px;min-height:16px';
+    join.querySelector('.card').append(t);
+  }
+  t.textContent = msg || '';
+}
+
+async function boot() {
+  // данные (демо-кампания) — чтобы игрок видел картинки и имена даже без живого мастера
+  try {
+    await App.init();
+  } catch (e) { console.warn('нет локальных данных', e); }
+
+  // подключаемся к WebSocket, если указан хост, или к текущему origin
+  let host = hostI.value.trim().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+  if (!host && location.protocol !== 'file:') host = location.host;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const code = codeI.value.trim().toUpperCase();
+  if (!host || !code) { toastInline('Нужны адрес и код приглашения.'); return; }
+
+  join.querySelector('#go').disabled = true;
+  join.querySelector('#go').textContent = 'Подключаюсь…';
+  let opened = false;
+  const ws = new WebSocket(`${proto}://${host}/ws?role=player&code=${encodeURIComponent(code)}`);
+  const timer = setTimeout(() => {
+    if (opened) return;
+    toastInline('Сервер не отвечает. Проверьте адрес и что `node server.mjs` запущен.');
+    join.querySelector('#go').disabled = false;
+    join.querySelector('#go').textContent = 'Попробовать снова';
+  }, 4500);
+
+  ws.addEventListener('open', async () => {
+    opened = true;
+    clearTimeout(timer);
+    join.remove();
+    const mod = await import('./js/features/player.js');
+    // player.js читает ?ws=... и слушает WebSocket/BroadcastChannel
+    const url = new URL(location.href);
+    const view = stage;
+    // настраиваем прямой WebSocket уже внутри player.js через глобальную ссылку
+    window.__emberWS = ws;
+    mod.renderPlayer(view, { navigate() {}, params: {}, set() {}, replaceChildren() {} });
+  });
+
+  ws.addEventListener('error', () => {
+    clearTimeout(timer);
+    if (!opened) {
+      toastInline('Не удалось подключиться. Проверьте, что сервер запущен и код совпадает.');
+      join.querySelector('#go').disabled = false;
+      join.querySelector('#go').textContent = 'Попробовать снова';
+    }
+  });
+
+  ws.addEventListener('close', () => {
+    if (opened) toastInline('Соединение с мастером потеряно. Обновите страницу.');
+  });
+}
+
+document.getElementById('go').addEventListener('click', boot);
+codeI.addEventListener('keydown', (e) => { if (e.key === 'Enter') boot(); });
+hostI.addEventListener('keydown', (e) => { if (e.key === 'Enter') codeI.focus(); });
+
+// если открыто с параметрами — подключаемся сразу
+if (params.get('auto') === '1' || (params.get('code') && params.get('host'))) setTimeout(boot, 250);
+</script>
+</body>
+</html>

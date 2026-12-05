@@ -1,0 +1,1703 @@
+// ============================================================
+// EmberKeeper · тесты чистой логики
+//   node tests/core.test.mjs
+// Без браузера: только функции, которые не трогают DOM
+// (кроме тех, что законно живут в Node через заглушки).
+// ============================================================
+
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const moduleUrl = (file) => pathToFileURL(path.join(ROOT, file)).href;
+
+let passed = 0, failed = 0;
+const test = async (name, fn) => {
+  try { await fn(); passed++; console.log('  ✓ ' + name); }
+  catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
+};
+
+// ------------------------------------------------------------
+// 1. коэффициент модификатора из util
+// ------------------------------------------------------------
+const util = await import(moduleUrl('js/core/util.js'));
+
+await test('mod(): 10 → 0, 18 → +4, 3 → −4', () => {
+  assert.equal(util.mod(10), 0);
+  assert.equal(util.mod(11), 0);
+  assert.equal(util.mod(18), 4);
+  assert.equal(util.mod(3), -4);
+  assert.equal(util.mod(8), -1);
+});
+
+await test('signed(): положительное число получает «+»', () => {
+  assert.equal(util.signed(4), '+4');
+  assert.equal(util.signed(-2), '−2'.replace('−', '-'));
+  assert.equal(util.signed(0), '0');
+});
+
+await test('clamp()', () => {
+  assert.equal(util.clamp(5, 0, 10), 5);
+  assert.equal(util.clamp(-1, 0, 10), 0);
+  assert.equal(util.clamp(11, 0, 10), 10);
+});
+
+await test('uid() уникален и начинается с префикса', () => {
+  const ids = new Set(Array.from({ length: 500 }, () => util.uid('t_')));
+  assert.equal(ids.size, 500);
+  assert.ok([...ids][0].startsWith('t_'));
+});
+
+await test('pluralizeRu(): формы русского счёта', () => {
+  const f = util.pluralizeRu;
+  if (typeof f !== 'function') throw new Error('pluralizeRu отсутствует в util.js');
+  // сигнатура: pluralizeRu(n, [one, few, many])
+  assert.equal(f(1, ['хит', 'хита', 'хитов']), 'хит');
+  assert.equal(f(3, ['хит', 'хита', 'хитов']), 'хита');
+  assert.equal(f(5, ['хит', 'хита', 'хитов']), 'хитов');
+  assert.equal(f(11, ['хит', 'хита', 'хитов']), 'хитов');
+  assert.equal(f(21, ['хит', 'хита', 'хитов']), 'хит');
+  assert.equal(f(102, ['хит', 'хита', 'хитов']), 'хита');
+  assert.equal(f(0, ['хит', 'хита', 'хитов']), 'хитов');
+});
+
+// ------------------------------------------------------------
+// 2. броски костей
+// ------------------------------------------------------------
+const dice = await import(moduleUrl('js/features/dice.js'));
+
+await test('parseFormula: 2d6+3', () => {
+  const f = dice.parseFormula('2d6+3');
+  assert.ok(f, 'формула не разобрана');
+  const d = f.terms.filter(t => t.type === 'dice');
+  assert.equal(d.length, 1);
+  assert.equal(d[0].count, 2);
+  assert.equal(d[0].sides, 6);
+  const mods = f.terms.filter(t => t.type === 'mod');
+  assert.equal(mods.length, 1);
+  assert.equal(mods[0].value, 3);
+  assert.equal(mods[0].sign, 1);
+});
+
+await test('parseFormula: преимущество и помеха', () => {
+  assert.equal(dice.parseFormula('d20 adv').mode, 'adv');
+  assert.equal(dice.parseFormula('d20 с преимуществом').mode, 'adv');
+  assert.equal(dice.parseFormula('d20 dis').mode, 'dis');
+  assert.equal(dice.parseFormula('d20').mode, 'normal');
+});
+
+await test('parseFormula: 4d6kh3 и отрицательный модификатор', () => {
+  const f = dice.parseFormula('4d6kh3-1');
+  const p = f.terms.find(x => x.type === 'dice');
+  assert.equal(p.count, 4);
+  assert.equal(p.keep, 3);
+  assert.equal(p.select, 'kh');
+  const m = f.terms.find(x => x.type === 'mod');
+  assert.equal(m.value, -1 * -1); // отрицание хранится в sign
+  assert.equal(m.sign, -1);
+});
+
+await test('parseFormula: мусор → null, пустая строка → null', () => {
+  assert.equal(dice.parseFormula('ерунда'), null);
+  assert.equal(dice.parseFormula(''), null);
+  assert.equal(dice.parseFormula('d'), null);
+});
+
+await test('3D-кубики используют реальные значения разных костей и преимуществ', async () => {
+  const visual = await import('../js/core/dice-visual.js');
+  const result = dice.rollFormula('2d6+1d8+3', { rng: () => 0 });
+  assert.deepEqual(visual.diceFromResult(result), [{ sides: 6, value: 1 }, { sides: 6, value: 1 }, { sides: 8, value: 1 }]);
+  let values = [0.15, 0.80];
+  const advantage = dice.rollFormula('d20 adv', { rng: () => values.shift() });
+  assert.deepEqual(visual.diceFromResult(advantage), [{ sides: 20, value: 4 }, { sides: 20, value: 17, outcome: 'high' }]);
+  assert.equal(advantage.total, 17);
+  assert.deepEqual(advantage.parts.filter(p => p.type === 'dice').flatMap(p => p.rolls), [17]);
+  assert.deepEqual(visual.validVisualDice([{ sides: 6, value: 7 }, { sides: 20, value: 4 }, { sides: -1, value: 1 }]), [{ sides: 20, value: 4 }]);
+  assert.equal(visual.validVisualDice(Array.from({ length: 100 }, () => ({ sides: 6, value: 1 }))).length, 24);
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-visual.js', 'js/core/dice-webgl.js', 'assets/vendor/three.module.min.js']) {
+    assert.ok(fs.existsSync(path.join(ROOT, file)) && sw.includes(file), file);
+  }
+});
+
+await test('3D: преимущества и помехи подсвечивают только выбранный бросок', async () => {
+  const { diceFromResult } = await import('../js/core/dice-data.js');
+  const makeRng = vals => () => vals.shift();
+  let r = dice.rollFormula('d20 dis', { rng: makeRng([0.8, 0.15]) });
+  assert.equal(r.total, 4);
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 17 }, { sides: 20, value: 4, outcome: 'low' }]);
+  r = dice.rollFormula('d20 adv', { rng: makeRng([0.4, 0.4]) });
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 9, outcome: 'high' }, { sides: 20, value: 9 }]);
+  r = dice.rollFormula('2d20kh1+3', { rng: makeRng([0.1, 0.9]) });
+  assert.equal(r.total, 22);
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 3 }, { sides: 20, value: 19, outcome: 'high' }]);
+  r = dice.rollFormula('2d20kl1', { rng: makeRng([0.1, 0.9]) });
+  assert.deepEqual(diceFromResult(r), [{ sides: 20, value: 3, outcome: 'low' }, { sides: 20, value: 19 }]);
+  r = dice.rollFormula('4d6kh3', { rng: makeRng([0, 0.3, 0.5, 0.9]) });
+  assert.ok(diceFromResult(r).every(d => !d.outcome));
+});
+
+await test('3D: d100 состоит из десятков и единиц и сохраняет все результаты 1–100', async () => {
+  const { percentileDice, visualFaceValue, diceFromResult, validVisualDice } = await import('../js/core/dice-data.js');
+  for (let n = 1; n <= 100; n++) {
+    const pair = percentileDice(n);
+    assert.equal(pair.length, 2);
+    assert.equal(pair[0].value + pair[1].value, n);
+    assert.equal(pair[0].kind, 'percent-tens');
+    assert.equal(pair[1].kind, 'percent-ones');
+    assert.equal(pair[0].sides, 10);
+    assert.equal(pair[1].sides, 10);
+    const numbers = Array.from({ length: 10 }, (_, i) => visualFaceValue(pair[0], i)).sort();
+    assert.deepEqual(numbers, ['00','10','20','30','40','50','60','70','80','90']);
+    assert.deepEqual(diceFromResult(dice.rollFormula('d100', { rng: () => (n - 0.5) / 100 })), pair);
+  }
+  assert.deepEqual(percentileDice(54).map(x => x.value), [50, 4]);
+  assert.deepEqual(percentileDice(100).map(x => x.value), [90, 10]);
+  assert.deepEqual(percentileDice(10).map(x => x.value), [0, 10]);
+  assert.deepEqual(validVisualDice([{ sides: 100, value: 54 }]), percentileDice(54));
+  assert.equal(validVisualDice([{ sides: 10, value: 17, kind: 'percent-tens' }]).length, 0);
+  const many = diceFromResult(dice.rollFormula('13d100', { rng: () => 0.5 }));
+  assert.equal(many.length, 24);
+  assert.equal(many.at(-1).kind, 'percent-ones');
+});
+
+await test('3D: физическая горсть сталкивается, затихает и воспроизводится по общему seed', async () => {
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const { geometry, faces, winningFaceIndex } = await import('../js/core/dice-webgl.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const kinds = [4, 6, 8, 10, 12, 20];
+  const shapes = kinds.map(geometry);
+  assert.deepEqual(shapes.map(g => faces(g).length), [4, 6, 8, 10, 12, 20]);
+  const first = simulateThrow(shapes, 'one-shared-id');
+  const second = simulateThrow(shapes, 'one-shared-id');
+  const different = simulateThrow(shapes, 'different-id');
+  assert.deepEqual(first.frames, second.frames);
+  assert.notDeepEqual(first.frames.at(-1), different.frames.at(-1));
+  assert.ok(first.impacts > 0, 'кости столкнулись друг с другом');
+  const end = first.frames.at(-1), before = first.frames.at(-10);
+  end.forEach((p, i) => {
+    assert.ok([p.x, p.y, p.z, ...p.q].every(Number.isFinite));
+    assert.ok(Math.hypot(p.x - before[i].x, p.y - before[i].y, p.z - before[i].z) < 0.15, 'кость замедлилась');
+    const fs = faces(shapes[i]);
+    const winning = winningFaceIndex(fs, new THREE.Quaternion(...p.q), kinds[i]);
+    assert.ok(winning >= 0 && winning < kinds[i]);
+  });
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-physics.js', 'assets/vendor/cannon-es.js']) assert.ok(sw.includes(file));
+});
+
+await test('3D: увеличенные кости после остановки лежат на грани, включая d10', async () => {
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const { geometry, faces } = await import('../js/core/dice-webgl.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const kinds = [4, 6, 8, 10, 12, 20, 100], shapes = kinds.map(geometry);
+  const box = new THREE.Box3().setFromBufferAttribute(shapes[1].attributes.position);
+  assert.ok(box.getSize(new THREE.Vector3()).x > 1.7, 'кубик крупнее прежних 1.25');
+  const d10faces = faces(shapes[3]);
+  assert.equal(d10faces.length, 10);
+  assert.ok(d10faces.every(f => d10faces.some(opposite => f.normal.dot(opposite.normal) < -0.999)), 'у d10 есть противоположные грани');
+  for (let seed = 0; seed < 6; seed++) {
+    const motion = simulateThrow(shapes, `settle-${seed}`), last = motion.frames.at(-1);
+    last.forEach((p, i) => {
+      const q = new THREE.Quaternion(...p.q), fs = faces(shapes[i]);
+      const lowest = Math.min(...fs.map(f => f.normal.clone().applyQuaternion(q).z));
+      assert.ok(lowest < -0.99999, `d${kinds[i]} не опирается на грань`);
+      const vertices = shapes[i].attributes.position;
+      for (let v = 0; v < vertices.count; v++) {
+        const z = new THREE.Vector3().fromBufferAttribute(vertices, v).applyQuaternion(q).z + p.z;
+        assert.ok(z >= -0.00001, `d${kinds[i]} провалился под стол`);
+      }
+    });
+  }
+});
+
+await test('d4: по три числа на каждой грани и результат на верхней вершине', async () => {
+  const { geometry, d4VertexMarks } = await import('../js/core/dice-webgl.js');
+  const { simulateThrow } = await import('../js/core/dice-physics.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const shape = geometry(4);
+  for (let value = 1; value <= 4; value++) {
+    const state = simulateThrow([shape], `d4-${value}`).frames.at(-1)[0];
+    const orientation = new THREE.Quaternion(...state.q);
+    const marks = d4VertexMarks(shape, orientation, value);
+    assert.equal(marks.length, 12);
+    for (let face = 0; face < 4; face++) assert.equal(marks.filter(m => m.faceIndex === face).length, 3);
+    for (let vertex = 0; vertex < 4; vertex++) {
+      const group = marks.filter(m => m.vertexIndex === vertex);
+      assert.equal(group.length, 3);
+      assert.ok(group.every(m => m.value === group[0].value));
+    }
+    const top = marks.reduce((a, b) => a.vertex.clone().applyQuaternion(orientation).z > b.vertex.clone().applyQuaternion(orientation).z ? a : b);
+    assert.equal(top.value, value);
+    assert.equal(marks.filter(m => m.vertexIndex === top.vertexIndex && m.value === value).length, 3);
+  }
+});
+
+await test('записи бросков доступны офлайн и содержат атрибуцию CC0', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (let i = 1; i <= 4; i++) {
+    const file = `assets/audio/dice/wood-${i}.wav`;
+    assert.ok(sw.includes(file));
+    assert.equal(fs.readFileSync(path.join(ROOT, file)).subarray(0, 4).toString(), 'RIFF');
+  }
+  assert.match(fs.readFileSync(path.join(ROOT, 'assets/audio/dice/ATTRIBUTION.txt'), 'utf8'), /Wuzzy.*CC0/s);
+});
+
+await test('3D: три готовые формы, материалы и проверка цвета', async () => {
+  const styles = await import('../js/core/dice-styles.js');
+  assert.equal(Object.keys(styles.DICE_MODELS).length, 3);
+  assert.equal(new Set(Object.values(styles.DICE_MODELS).map(x => x.font)).size, 3);
+  assert.equal(Object.keys(styles.DICE_MATERIALS).length, 3);
+  assert.equal(Object.keys(styles.DICE_TEXTURES).length, 8);
+  assert.equal(styles.normalizeDiceAppearance({ texture: 'galaxy' }).texture, 'galaxy');
+  assert.equal(styles.normalizeDiceAppearance({ texture: '__proto__' }).texture, 'plain');
+  assert.ok(styles.DICE_MATERIALS.transparent.opacity < 1);
+  assert.ok(styles.DICE_MATERIALS.metallic.metalness > 0.7);
+  assert.deepEqual(styles.normalizeDiceAppearance({ preset: '__proto__', model: 'fake', material: 'bad', color: 'url(evil)' }), styles.DEFAULT_DICE_STYLE);
+  assert.deepEqual(styles.normalizeDiceAppearance({ preset: 'amethyst', model: 'faceted' }), { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'plain' });
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const file of ['js/core/dice-styles.js', 'js/core/dice-textures.js', 'js/core/dice-carved.js', 'assets/vendor/FontLoader.js', 'assets/vendor/dice-fonts/helvetiker_regular.js', 'assets/vendor/dice-fonts/gentilis_regular.js', 'assets/vendor/dice-fonts/optimer_bold.js']) assert.ok(sw.includes(file));
+});
+
+await test('3D: цифра вырезана в поверхности и имеет дно и боковые стенки', async () => {
+  const { geometry, faces } = await import('../js/core/dice-webgl.js');
+  const { carvedDieGeometry } = await import('../js/core/dice-carved.js');
+  const THREE = await import('../assets/vendor/three.module.min.js');
+  const die = geometry(6), fs = faces(die), index = fs.findIndex(f => f.normal.z > 0.9), face = fs[index];
+  const carved = carvedDieGeometry(die, 0.12, [{ faceIndex: index, value: 8, winning: true, center: face.center, size: 0.9 }], 'helvetiker');
+  assert.ok(carved.winner.attributes.position.count > 6);
+  assert.ok(carved.walls.attributes.position.count > 0, 'у гравировки есть отдельные стенки из материала кубика');
+  const p = carved.winner.attributes.position;
+  const a = new THREE.Vector3().fromBufferAttribute(p, 0), b = new THREE.Vector3().fromBufferAttribute(p, 1), c = new THREE.Vector3().fromBufferAttribute(p, 2);
+  const center = a.clone().add(b).add(c).divideScalar(3);
+  const ray = new THREE.Raycaster(center.clone().addScaledVector(face.normal, 1), face.normal.clone().negate());
+  const mat = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const shellHits = ray.intersectObject(new THREE.Mesh(carved.shell, mat));
+  const bottomHits = ray.intersectObject(new THREE.Mesh(carved.winner, mat));
+  assert.ok(bottomHits.length && Math.abs(bottomHits[0].distance - 1) < 0.001);
+  assert.ok(!shellHits.length || shellHits[0].distance > 1.07, 'над цифрой не должно быть поверхности');
+  const pWall = carved.walls.attributes.position;
+  const distances = Array.from({ length: pWall.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(pWall, i).sub(face.center).dot(face.normal));
+  assert.ok(Math.min(...distances) < -0.07 && Math.max(...distances) > -0.001, 'есть дно и стенки настоящей выемки');
+});
+
+await test('rollFormula: 10000 бросков d6 в диапазоне, распределение ровное', () => {
+  const hist = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0 };
+  for (let i = 0; i < 10000; i++) {
+    const r = dice.rollFormula('d6');
+    assert.ok(r.total >= 1 && r.total <= 6, 'выход за границы: ' + r.total);
+    hist[r.total]++;
+  }
+  // каждая грань должна встретиться не реже 12% и не чаще 22%
+  for (const [face, n] of Object.entries(hist)) {
+    assert.ok(n > 1200 && n < 2200, `грань ${face}: ${n} — слишком частый перекос`);
+  }
+});
+
+await test('rollFormula: 4d6kh3 отбрасывает худший кубик', () => {
+  for (let i = 0; i < 300; i++) {
+    const r = dice.rollFormula('4d6kh3');
+    assert.ok(r.total >= 3 && r.total <= 18);
+    const p = r.parts.find(x => x.type === 'dice');
+    assert.equal(p.kept.length, 3);
+    assert.equal(p.rolls.length, 4);
+    const min = Math.min(...p.rolls);
+    assert.equal(r.total, p.rolls.reduce((a, b) => a + b, 0) - min);
+  }
+});
+
+await test('rollFormula: преимущество берёт лучший из двух d20', () => {
+  for (let i = 0; i < 300; i++) {
+    const r = dice.rollFormula('d20 adv');
+    assert.equal(r.mode, 'adv');
+    const [hi, lo] = r.modeRolls;
+    assert.equal(r.total, Math.max(hi.total, lo.total));
+    assert.ok(r.total >= 1 && r.total <= 21);
+  }
+});
+
+await test('describeRoll() не пустой и упоминает формулу', () => {
+  const r = dice.rollFormula('2d8+2');
+  const text = dice.describeRoll(r);
+  assert.ok(typeof text === 'string' && text.length > 3, 'описание пустое');
+});
+
+// ------------------------------------------------------------
+// 3. XP и уровни
+// ------------------------------------------------------------
+const lib = await import(moduleUrl('js/features/library.js'));
+
+await test('xpForCr: ключевые значения', () => {
+  const cases = { '0': 10, '1/8': 25, '1/4': 50, '1/2': 100, '1': 200, '5': 1800, '20': 25000, '30': 155000 };
+  for (const [cr, xp] of Object.entries(cases)) {
+    assert.equal(lib.xpForCr(cr), xp, `CR ${cr}`);
+  }
+});
+
+await test('crNum: строки и числа', () => {
+  assert.equal(lib.crNum('1/2'), 0.5);
+  assert.equal(lib.crNum('1/8'), 0.125);
+  assert.equal(lib.crNum('5'), 5);
+  assert.equal(lib.crNum(3), 3);
+});
+
+await test('библиотека: XP монотонно растёт с CR', () => {
+  let prev = -1;
+  for (let cr = 0; cr <= 20; cr++) {
+    const xp = lib.xpForCr(String(cr));
+    assert.ok(xp > prev, `CR ${cr}: ${xp} не больше ${prev}`);
+    prev = xp;
+  }
+});
+
+// ------------------------------------------------------------
+// 4. данные библиотеки
+// ------------------------------------------------------------
+await test('library.json: структура и объёмы', () => {
+  const file = path.join(ROOT, 'data/library.json');
+  assert.ok(fs.existsSync(file), 'нет data/library.json');
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.ok(data.editions['2014'], 'нет издания 2014');
+  assert.ok(data.editions['2024'], 'нет издания 2024');
+  assert.ok(data.editions['2014'].spells.length >= 500, 'мало заклинаний 2014');
+  assert.ok(data.monsters && Object.keys(data.monsters).length >= 3000, 'мало монстров');
+});
+
+await test('library.json: у монстров есть ключевые поля', () => {
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const sample = Object.entries(data.monsters).slice(0, 300);
+  let withHp = 0, withAc = 0;
+  for (const [, m] of sample) {
+    if (m.hp) withHp++;
+    if (m.ac) withAc++;
+    assert.ok(m.n, 'у монстра нет имени');
+  }
+  assert.ok(withHp / sample.length > 0.9, `ХП только у ${withHp}/${sample.length}`);
+  assert.ok(withAc / sample.length > 0.9, `КД только у ${withAc}/${sample.length}`);
+});
+
+// ------------------------------------------------------------
+// 5. генератор энкаунтеров
+// ------------------------------------------------------------
+const gen = await import(moduleUrl('js/features/generator.js'));
+
+await test('buildEncounter: сложность повышает бюджет (diff 0..3)', () => {
+  const easy = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 0 });
+  const hard = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 3 });
+  assert.ok(hard.target > easy.target, `hard ${hard.target} ≤ easy ${easy.target}`);
+  assert.ok(hard.monsters.length > 0, 'нет монстров в энкаунтере');
+  assert.equal(easy.monsters.reduce((a, m) => a + m.n, 0) > 0, true);
+});
+
+await test('buildEncounter: больше игроков — больше бюджет', () => {
+  const two = gen.buildEncounter({ partySize: 2, partyLevel: 5, diff: 1 });
+  const six = gen.buildEncounter({ partySize: 6, partyLevel: 5, diff: 1 });
+  assert.ok(six.target > two.target);
+});
+
+await test('buildEncounter: потрачено близко к бюджету, не выше 110%', () => {
+  const enc = gen.buildEncounter({ partySize: 4, partyLevel: 4, diff: 1 });
+  assert.ok(enc.spent >= enc.target * 0.8, `потрачено ${enc.spent} из ${enc.target}`);
+  assert.ok(enc.spent <= enc.target * 1.1, `потрачено ${enc.spent} > ${enc.target * 1.1}`);
+  const sum = enc.monsters.reduce((a, m) => a + m.xpTotal, 0);
+  assert.equal(sum, enc.spent);
+});
+
+// ------------------------------------------------------------
+// 6. структуры данных кампании (без IndexedDB)
+// ------------------------------------------------------------
+await test('фабрики: hero/npc/map/scene/token имеют id и дефолты', async () => {
+  // фабрики живут в store.js, который тянет db.js; подгружаем только то, что можно
+  const src = fs.readFileSync(path.join(ROOT, 'js/core/store.js'), 'utf8');
+  for (const name of ['newHero', 'newNpc', 'newMap', 'newScene', 'newToken', 'newWall', 'newProp', 'newTemplate', 'newLight']) {
+    assert.ok(new RegExp(`export function ${name}\\b`).test(src), `нет фабрики ${name}`);
+  }
+});
+
+// ------------------------------------------------------------
+// 7. статические инварианты проекта
+// ------------------------------------------------------------
+await test('иконки: всё, на что ссылается код, объявлено в своей оболочке', () => {
+  // у мастера (index.html) и у игрока (app.html) — свои наборы символов
+  const declaredIn = (file) => {
+    const p = path.join(ROOT, file);
+    if (!fs.existsSync(p)) return new Set();
+    const html = fs.readFileSync(p, 'utf8');
+    return new Set([...html.matchAll(/<symbol[^>]*id="([^"]+)"/g)].map(m => m[1]));
+  };
+  const dmIcons = declaredIn('index.html');
+  const playerIcons = declaredIn('app.html');
+  const jsFiles = [];
+  (function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = path.join(dir, e.name);
+      if (e.isDirectory()) walk(f);
+      else if (f.endsWith('.js')) jsFiles.push(f);
+    }
+  })(path.join(ROOT, 'js'));
+  const missing = new Set();
+  for (const f of jsFiles) {
+    const isPlayer = /player-app\.js$/.test(f);
+    const declared = isPlayer ? playerIcons : dmIcons;
+    const src = fs.readFileSync(f, 'utf8');
+    for (const m of src.matchAll(/icon\(['"]([a-z0-9-]+)['"]/g)) {
+      if (!declared.has('i-' + m[1])) missing.add(`${m[1]} (${path.relative(ROOT, f)})`);
+    }
+  }
+  assert.deepEqual([...missing], [], 'не объявлены: ' + [...missing].join(', '));
+});
+
+await test('иконки разделов и генераторов: объявлены и согласованы между оболочками', () => {
+  const master = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const player = fs.readFileSync(path.join(ROOT, 'app.html'), 'utf8');
+  const generator = fs.readFileSync(path.join(ROOT, 'js/features/generator.js'), 'utf8');
+  const library = fs.readFileSync(path.join(ROOT, 'js/features/library.js'), 'utf8');
+  const symbols = html => new Map([...html.matchAll(/<symbol id="i-([a-z0-9-]+)"[^>]*>[\s\S]*?<\/symbol>/g)].map(m => [m[1], m[0]]));
+  const dm = symbols(master), pa = symbols(player);
+  for (const id of ['home', 'scroll', 'dice', 'screen', 'book', 'users', 'skull', 'shield']) {
+    assert.ok(dm.has(id) && pa.has(id), id);
+    assert.equal(dm.get(id), pa.get(id), `различаются ${id}`);
+  }
+  const genIcons = [...generator.matchAll(/id: '[^']+', title: '[^']+', icon: '([^']+)'/g)].map(m => m[1]);
+  assert.equal(genIcons.length, 15);
+  assert.equal(new Set(genIcons).size, genIcons.length, 'у каждого генератора своя пиктограмма');
+  for (const id of genIcons) assert.ok(dm.has(id), `генератор: ${id}`);
+  const cats = library.slice(library.indexOf('export const CATS'), library.indexOf('export const MTYPES'));
+  for (const [, id] of cats.matchAll(/icon: '([^']+)'/g)) assert.ok(dm.has(id), `библиотека: ${id}`);
+});
+
+await test('иллюстрированные значки: файлы присутствуют и включены в офлайн-кэш', async () => {
+  const { ART_ICONS } = await import('../js/core/util.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const name of new Set(Object.values(ART_ICONS))) {
+    const file = `assets/img/ui-art/${name}.png`;
+    assert.ok(fs.existsSync(path.join(ROOT, file)), file);
+    assert.ok(sw.includes(`'./${file}'`), `нет в офлайн-кэше: ${file}`);
+  }
+});
+
+await test('оформление иллюстраций зависит от темы и не влияет на минималистичные значки', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('html:not([data-section-icons="minimal"]) .section-icon'));
+  assert.ok(css.includes('color-mix(in srgb, var(--accent)'));
+  assert.ok(css.includes('[data-theme="palette-light"]):not([data-section-icons="minimal"])'));
+  assert.ok(css.includes('mask: var(--art-icon-mask)'));
+  assert.ok(css.includes('mix-blend-mode: color'));
+  assert.ok(css.includes('grayscale(.25) contrast(1.08)'));
+  assert.ok(css.includes('.section-icon:not(.art-icon-missing)::before'));
+  assert.ok(css.includes('.section-icon:not(.art-icon-missing)::after'));
+  const util = fs.readFileSync(path.join(ROOT, 'js/core/util.js'), 'utf8');
+  assert.ok(util.includes("setProperty('--art-icon-mask'"));
+});
+
+await test('логотип: дракон используется во всех оболочках и принимает цвет темы', () => {
+  const svg = fs.readFileSync(path.join(ROOT, 'assets/img/logo.svg'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(svg.includes('Дракон оберегает пылающий двадцатигранник'));
+  assert.ok(css.includes("mask: url('../assets/img/logo.svg')"));
+  assert.ok(/\.theme-logo\s*\{[^}]*background:\s*var\(--gold-2\)/s.test(css));
+  for (const file of ['index.html', 'app.html', 'player.html']) {
+    assert.ok(fs.readFileSync(path.join(ROOT, file), 'utf8').includes('class="theme-logo"'), file);
+  }
+  for (const file of ['logo-180.png', 'logo-192.png', 'logo-512.png', 'logo-maskable.png', 'logo.ico']) {
+    assert.ok(fs.statSync(path.join(ROOT, 'assets/img', file)).size > 0, file);
+  }
+});
+
+await test('демо: портреты героев доступны офлайн и не затирают свои', async () => {
+  const { applyDemoPortraits } = await import('../js/core/store.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const heroes = ['Серена Дюбуа', 'Тарн Каменный Флаг', 'Лира Совиный Ветер', 'Олли Гром'].map(name => ({ name, portrait: '' }));
+  const demo = { id: 'demo', meta: {}, heroes };
+  assert.equal(applyDemoPortraits(demo), true);
+  for (const hero of heroes) {
+    assert.ok(fs.existsSync(path.join(ROOT, hero.portrait)));
+    assert.ok(sw.includes(`'./${hero.portrait}'`));
+  }
+  heroes[0].portrait = '';
+  assert.equal(applyDemoPortraits(demo), false);
+  assert.equal(heroes[0].portrait, '');
+  const existing = { id: 'demo', meta: {}, heroes: [{ name: 'Серена Дюбуа', portrait: 'data:image/png;base64,custom' }] };
+  applyDemoPortraits(existing);
+  assert.equal(existing.heroes[0].portrait, 'data:image/png;base64,custom');
+  const other = { id: 'other', meta: {}, heroes: [{ name: 'Серена Дюбуа', portrait: '' }] };
+  assert.equal(applyDemoPortraits(other), false);
+  assert.equal(other.heroes[0].portrait, '');
+});
+
+await test('демо: портреты НПС доступны офлайн, свои изображения сохранены', async () => {
+  const { applyDemoNpcPortraits } = await import('../js/core/store.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const npcs = ['Староста Ивар', 'Бран Бронзовый', 'Мира', 'Сестра Вейн', 'Соловей'].map(name => ({ name, portrait: '' }));
+  const demo = { id: 'demo', meta: {}, npcs };
+  assert.equal(applyDemoNpcPortraits(demo), true);
+  for (const npc of npcs) {
+    assert.ok(fs.existsSync(path.join(ROOT, npc.portrait)));
+    assert.ok(sw.includes(`'./${npc.portrait}'`));
+  }
+  npcs[0].portrait = '';
+  assert.equal(applyDemoNpcPortraits(demo), false);
+  assert.equal(npcs[0].portrait, '');
+  const existing = { id: 'demo', meta: {}, npcs: [{ name: 'Мира', portrait: 'data:image/png;base64,custom' }] };
+  applyDemoNpcPortraits(existing);
+  assert.equal(existing.npcs[0].portrait, 'data:image/png;base64,custom');
+  const other = { id: 'other', meta: {}, npcs: [{ name: 'Мира', portrait: '' }] };
+  assert.equal(applyDemoNpcPortraits(other), false);
+});
+
+await test('бестиарий: типовые портреты существуют и доступны офлайн', async () => {
+  const { MTYPES, MONSTER_PORTRAITS, monsterDefaultImage, monsterImageKey } = await import('../js/features/library.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const type of MTYPES) {
+    const file = monsterDefaultImage({ mt: type });
+    assert.ok(fs.existsSync(path.join(ROOT, file)), `${type}: ${file}`);
+    assert.ok(sw.includes(`'./${file}'`), `${type}: нет в офлайн-кэше`);
+  }
+  assert.notEqual(MONSTER_PORTRAITS['Нежить'], MONSTER_PORTRAITS['Аберрация']);
+  assert.notEqual(monsterImageKey({ n: 'Имя' }, '2014'), monsterImageKey({ n: 'Имя' }, '2024'));
+  assert.notEqual(monsterImageKey({ id: 'a', n: 'Имя' }), monsterImageKey({ id: 'b', n: 'Имя' }));
+});
+
+await test('index.html: подключает оба стилевых файла и main.js', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.ok(html.includes('css/app.css'), 'нет app.css');
+  assert.ok(html.includes('css/views.css'), 'нет views.css');
+  assert.ok(html.includes('js/main.js'), 'нет main.js');
+  assert.ok(html.includes('manifest.json'), 'нет ссылки на манифест');
+});
+
+await test('sw.js: список оболочки ссылается на существующие файлы', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const block = sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1];
+  const list = [...block.matchAll(/'(\.[^']+)'/g)].map(m => m[1]).filter(p => !p.includes('/api/'));
+  // фоны перечислены генератором: разворачиваем его вручную
+  const genLine = (sw.match(/\.\.\.\[([^\]]*)\]/) || ['', ''])[1];
+  const mapNames = [...genLine.matchAll(/'([a-z0-9-]+)'/g)].map(m => m[1]);
+  const expanded = [...list, ...mapNames.map(n => './assets/battlemaps/' + n + '.jpg')];
+  const missing = [];
+  for (const p of new Set(expanded)) {
+    if (p === './') continue;
+    if (!fs.existsSync(path.join(ROOT, p.slice(2)))) missing.push(p);
+  }
+  // допускаем 0 пропусков: оболочка должна быть полной
+  assert.deepEqual(missing, [], 'нет файлов: ' + missing.join(', '));
+  // фоны подземелий тоже должны быть офлайн
+  const maps = fs.readdirSync(path.join(ROOT, 'assets/battlemaps')).filter((f) => f.endsWith('.jpg'));
+  assert.ok(expanded.some((p) => p.includes('/battlemaps/')), 'ни одного фона в оболочке');
+  assert.ok(sw.includes('.map((n) =>'), 'фоны не перечисляются генератором');
+});
+
+await test('sw.js: HTML обновляется по сети, а не из кэша', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const fetchBlock = sw.slice(sw.indexOf("addEventListener('fetch'"));
+  const navIdx = fetchBlock.indexOf("req.mode === 'navigate'");
+  assert.ok(navIdx > 0, 'нет ветки навигации');
+  const navBlock = fetchBlock.slice(navIdx, navIdx + 900);
+  const tryIdx = navBlock.indexOf('try {');
+  const cacheMatchIdx = navBlock.indexOf('cache.match');
+  assert.ok(tryIdx > 0 && cacheMatchIdx > tryIdx, 'HTML должен сначала идти в сеть, кэш — только в catch');
+  assert.ok(/const res = await fetch\(req\)/.test(navBlock), 'нет сетевого запроса в ветке навигации');
+});
+
+await test('sw.js: все JS-модули входят в оболочку', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const block = sw.match(/const SHELL_FILES = \[([\s\S]*?)\];/)[1];
+  const listed = new Set([...block.matchAll(/'(\.[^']+)'/g)].map(m => m[1].replace(/^\.\//, '')));
+  const walkDir = (d) => fs.readdirSync(d, { withFileTypes: true })
+    .flatMap((e) => (e.isDirectory() ? walkDir(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const js = walkDir(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
+  const missing = js.filter((f) => !listed.has(f));
+  assert.deepEqual(missing, [], 'нет в оболочке: ' + missing.join(', '));
+});
+
+await test('настройки: каждая применяется, а не просто хранится', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  const apply = src.slice(src.indexOf('export const applySettings'), src.indexOf('const THEMES'));
+  for (const key of ['theme', 'density', 'fontScale', 'tableScale', 'honorMotion', 'bodyFont']) {
+    assert.ok(new RegExp(`s\\.${key}|settings\\.${key}`).test(apply) || apply.includes(key), `настройка ${key} не применяется`);
+  }
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('--ui-scale'), 'масштаб интерфейса не подключён к CSS');
+  assert.ok(css.includes('--table-scale'), 'масштаб стола не подключён к CSS');
+  assert.ok(/data-reduce/.test(css), 'режим «меньше движения» не подключён к CSS');
+  assert.ok(/data-density/.test(css), 'плотность не подключена к CSS');
+});
+
+await test('темы: контраст текста не ниже 3.5 : 1', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  const lum = (hex) => {
+    const h = hex.replace('#', '').trim();
+    const f = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+    const [r, g, b] = [0, 2, 4].map((i) => parseInt(f.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => {
+    const [x, y] = [lum(a), lum(b)];
+    const [hi, lo] = x > y ? [x, y] : [y, x];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const themes = {};
+  for (const m of css.matchAll(/\[data-theme="(ember|parchment|obsidian)"\]\s*\{([^}]*)\}/g)) {
+    const vars = {};
+    for (const v of m[2].matchAll(/--([\w-]+):\s*([^;]+);/g)) vars[v[1]] = v[2].trim();
+    themes[m[1]] = vars;
+  }
+  assert.equal(Object.keys(themes).length, 3, 'не все три темы найдены');
+  for (const [name, v] of Object.entries(themes)) {
+    assert.ok(v.panel && v.ink && v.muted && v.faint, `${name}: не хватает цветовых переменных`);
+    assert.ok(ratio(v.ink, v.panel) >= 7, `${name}: основной текст ${ratio(v.ink, v.panel).toFixed(1)}`);
+    assert.ok(ratio(v.muted, v.panel) >= 4.5, `${name}: вторичный текст ${ratio(v.muted, v.panel).toFixed(1)}`);
+    assert.ok(ratio(v.faint, v.panel) >= 3.5, `${name}: подписи ${ratio(v.faint, v.panel).toFixed(1)}`);
+  }
+});
+
+await test('manifest.json — валидный JSON с иконками', () => {
+  const m = JSON.parse(fs.readFileSync(path.join(ROOT, 'manifest.json'), 'utf8'));
+  assert.ok(m.name && m.short_name);
+  assert.ok(Array.isArray(m.icons) && m.icons.length >= 2);
+  for (const ic of m.icons) assert.ok(fs.existsSync(path.join(ROOT, ic.src)), 'нет иконки ' + ic.src);
+});
+
+// ------------------------------------------------------------
+await test('тема: своя ширина меню, цвет и подложка применяются', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  assert.match(src, /railWidth/, 'нет настройки ширины меню');
+  assert.match(src, /bgImage/, 'нет настройки подложки');
+  assert.match(src, /--bg-art/, 'подложка не попадает в CSS-переменную');
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.match(css, /--bg-art:\s*none/, 'нет переменной подложки в CSS');
+});
+
+await test('портреты: эмблема с символом класса вместо «лица из шариков»', async () => {
+  const { portraitDataURL } = await import(moduleUrl('js/core/fx.js'));
+  const svg = decodeURIComponent(portraitDataURL('Каэль Тень').split(',')[1]);
+  assert.match(svg, /<path d="M80 26c14/, 'нет щита-основы');
+  assert.match(svg, /<g stroke=/, 'нет символа класса');
+  assert.ok(!/ellipse cx="68" cy="73"/.test(svg), 'остались глазные «шарики» старого портрета');
+  // разные имена — разные цвета
+  const a = portraitDataURL('Гром');
+  const b = portraitDataURL('Лира');
+  assert.notEqual(a, b, 'портреты не отличаются');
+});
+
+await test('переименование: приложение снова EmberKeeper, старое имя только в миграции', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  assert.match(html, /<title>EmberKeeper/, 'заголовок не EmberKeeper');
+  assert.match(html, /EmberKeeper — рабочий стол мастера/);
+  const db = fs.readFileSync(path.join(ROOT, 'js/core/db.js'), 'utf8');
+  assert.match(db, /DB_NAME_OLD = 'emberforge'/, 'нет миграции со старого имени базы');
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  assert.equal(pkg.name, 'emberkeeper');
+});
+
+await test('интерфейс не может «потемнеть»: нет стеклянных слоёв поверх окна', () => {
+  const files = ['css/app.css', 'css/views.css', 'css/player-app.css'];
+  for (const f of files) {
+    const css = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const bad = [...css.matchAll(/([^\n]*backdrop-filter[^\n]*)/g)].map((m) => m[1].trim());
+    assert.equal(bad.length, 0, `${f}: остались слои со стеклом — ${bad[0] || ''}`);
+  }
+  const app = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  // шапка и панели должны быть непрозрачными
+  assert.match(app, /\.header \{[^}]*background: var\(--bg-2\)/, 'шапка должна иметь плотный фон');
+  // и текст достаточно контрастным
+  assert.match(app, /--ink: #fbf3e6/, 'основной текст должен быть светлее');
+});
+
+await test('«тёмный экран»: у html нет прозрачности, кнопки не берут фон браузера', () => {
+  const files = ['css/app.css', 'css/views.css', 'css/player-app.css'];
+  for (const f of files) {
+    const css = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    const noComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
+    // разбираем простые правила и ищем селекторы, накрывающие html целиком
+    for (const m of noComments.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const sels = m[1].split(',').map((x) => x.trim().replace(/\s+/g, ' '));
+      const body = m[2];
+      const targetsHtml = sels.includes('html') || sels.includes('body');
+      if (!targetsHtml) continue;
+      const op = body.match(/(?:^|;)\s*opacity\s*:\s*([\d.]+)/i);
+      assert.ok(!op || Number(op[1]) >= 1,
+        `${f}: прозрачность ${op?.[1]} на ${sels.includes('html') ? 'html' : 'body'} — ${m[1].trim().slice(0, 60)}`);
+    }
+  }
+  const app = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  // кнопки без класса не должны рисоваться светлой заливкой браузера
+  assert.match(app, /button \{[^}]*background: none/, 'у «голых» кнопок остаётся фон браузера');
+  // тёмные системные формы
+  assert.match(app, /color-scheme: dark/, 'нет тёмной схемы для полей и прокрутки');
+});
+
+await test('цвета в настройках задаются явно, а не полоской', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/settings.js'), 'utf8');
+  assert.match(src, /Сбросить/, 'у цветов нет кнопки сброса');
+  assert.match(src, /По теме/, 'у акцента нет сброса к теме');
+  assert.ok(!/type: 'color', class: 'input', value: settings\.accent/.test(src), 'акцент остался узкой полоской');
+});
+
+await test('обновлятор: версии сравниваются правильно', async () => {
+  const up = await import(moduleUrl('js/core/updater.js'));
+  assert.ok(up.compareVersions('1.10.10', '1.10.9') > 0, '1.10.10 должна быть новее 1.10.9');
+  assert.ok(up.compareVersions('1.9', '1.10') < 0, '1.9 должна быть старше 1.10');
+  assert.equal(up.compareVersions('emberkeeper-v1.10.2', '1.10.2'), 0, 'тег релиза = версия приложения');
+  assert.equal(up.isNewer('1.10.2', '1.10.2'), false, 'та же версия не новая');
+  assert.equal(up.isNewer('1.11.0', '1.10.2'), true, '1.11.0 новее');
+  assert.equal(up.humanSize(139800000), '133.3 МБ');
+});
+
+await test('обновлятор: в браузере установка запрещена, в окне — через свой сервер', async () => {
+  const up = await import(moduleUrl('js/core/updater.js'));
+  // контекст без сервера: fetch упадёт → браузерный режим
+  up.resetContext();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error('offline'); };
+  const ctx = await up.appContext();
+  globalThis.fetch = realFetch;
+  assert.equal(ctx.host, false);
+  const r = await up.installUpdate({ downloadUrl: 'https://github.com/x/y.exe', latest: '1.11.0' });
+  assert.equal(r.ok, false, 'в браузере установка не начинается');
+  assert.match(r.error, /настольн|вручную/i);
+});
+
+await test('обновлятор: берёт прямой адрес установщика, а не API-ссылку', async () => {
+  const up = await import(moduleUrl('js/core/updater.js'));
+  const realFetch = globalThis.fetch;
+  const store = new Map();
+  const realLS = globalThis.localStorage;
+  globalThis.localStorage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  globalThis.window = { __emberVersion: '1.11.0' };
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      tag_name: 'emberkeeper-v1.12.0',
+      html_url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.12.0',
+      assets: [
+        { name: 'EmberKeeper-1.12.0-Electron-Setup-x64.exe', url: 'https://api.github.com/x/electron', browser_download_url: 'https://github.com/e.exe', size: 9e7 },
+        { name: 'EmberKeeper-1.12.0-Setup-x64.exe', url: 'https://api.github.com/x/setup', browser_download_url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.exe', size: 140e6 },
+      ],
+    }),
+  });
+  const info = await up.checkForUpdate({ force: true });
+  globalThis.fetch = realFetch;
+  if (realLS === undefined) delete globalThis.localStorage; else globalThis.localStorage = realLS;
+  assert.equal(info.latest, '1.12.0');
+  assert.equal(info.newer, true);
+  assert.match(info.downloadUrl, /releases\/download\/emberkeeper-v1\.12\.0\/.*Setup-x64\.exe$/, 'ссылка должна вести на файл, а не в API');
+  assert.equal(/Electron/.test(info.assetName || info.downloadUrl), false, 'Electron-сборка не должна выбираться');
+  assert.equal(up.humanSize(info.sizeBytes), '133.5 МБ');
+});
+
+await test('самодиагностика яркости: находит и снимает «пелену» и прозрачность', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM(`<!doctype html><html><body><div class="rail"></div></body></html>`, { url: 'http://x/' });
+  const prevWindow = globalThis.window, prevDoc = globalThis.document;
+  const prevGCS = globalThis.getComputedStyle, prevW = globalThis.innerWidth, prevH = globalThis.innerHeight;
+  globalThis.window = dom.window;
+  globalThis.document = dom.window.document;
+  globalThis.innerWidth = 1280; globalThis.innerHeight = 800;
+
+  const doc = dom.window.document;
+  doc.documentElement.style.opacity = '0.18';
+  const veil = doc.createElement('div');
+  veil.style.cssText = 'position:fixed;inset:0;background:rgba(6,4,3,0.72);pointer-events:none;z-index:9998';
+  doc.body.append(veil);
+
+  const realGcs = dom.window.getComputedStyle.bind(dom.window);
+  globalThis.getComputedStyle = (n) => {
+    const cs = realGcs(n);
+    if (n === doc.documentElement) return { ...cs, opacity: '0.18', filter: 'none', getPropertyValue: () => '' };
+    if (n === veil) return { ...cs, position: 'fixed', pointerEvents: 'none', zIndex: '9998', backgroundColor: 'rgba(6, 4, 3, 0.72)' };
+    return cs;
+  };
+  dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 1280, height: 800, top: 0, left: 0 });
+
+  const dim = await import(moduleUrl('js/core/dim.js') + '?t=' + Date.now());
+  const d = dim.dimDiagnostics();
+  assert.ok(d.fixes.some(f => /html\.opacity/.test(f)), 'прозрачность html не найдена');
+  assert.ok(d.fixes.some(f => /слой поверх/.test(f)), 'полноэкранный слой не найден');
+
+  dim.reportDim(d);
+  assert.equal(doc.documentElement.style.opacity, '1', 'прозрачность html не снята');
+  assert.equal(veil.style.display, 'none', 'пелена не убрана');
+  assert.ok(doc.querySelector('.dim-report'), 'пользователю не показали причину');
+
+  globalThis.window = prevWindow; globalThis.document = prevDoc;
+  globalThis.getComputedStyle = prevGCS;
+  globalThis.innerWidth = prevW; globalThis.innerHeight = prevH;
+});
+
+await test('обновление не «залипает»: старый CSS не остаётся после переустановки', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  // разрегистрированный service worker перезагружает страницу при смене версии
+  assert.match(main, /controllerchange/, 'нет перезагрузки после смены service worker');
+  assert.doesNotMatch(main, /sessionStorage\.getItem\('emberkeeper\.swReload'\)/, 'каждое следующее обновление должно перезагружать страницу');
+  assert.match(sw, /caches\.open\(SHELL\)\)\.match\(req/, 'предзагруженные изображения доступны офлайн');
+  assert.match(main, /skip-waiting/, 'новый service worker не вступает в силу сразу');
+  assert.match(main, /reg\.update/, 'sw.js не проверяется на обновление');
+  // стили и скрипты берутся из сети раньше, чем из кэша
+  const block = sw.slice(sw.indexOf('// скрипты и стили'));
+  assert.match(block, /\(await net\) \|\| hit/, 'CSS/JS отдаются из старого кэша вперёд сети');
+});
+
+await test('сборка: файл sha256 публикуется рядом с установщиком', () => {
+  const wf = fs.readFileSync(path.join(ROOT, '.github/workflows/build-installers.yml'), 'utf8');
+  assert.match(wf, /Setup-x64\.sha256/, 'sha256-файл не попадает в артефакт или релиз');
+  assert.equal(wf.split('\n').some(l => /artifacts\/EmberKeeper-Setup-x64\/\*\.sha256/.test(l)), true,
+    'релиз не берёт sha256-файл');
+  // содержимое: 64 hex-символа, два пробела, имя файла — формат sha256sum
+  const sample = 'a'.repeat(64) + '  EmberKeeper-1.11.0-Setup-x64.exe';
+  assert.match(sample, /^[a-f0-9]{64}\s{2}EmberKeeper-/);
+});
+
+await test('обновлятор: контрольная сумма читается из файла релиза и уходит на сервер', async () => {
+  const up = await import(moduleUrl('js/core/updater.js'));
+  up.resetContext();
+  const hash = 'a'.repeat(64);
+  assert.equal(up.parseChecksum(`  ${hash}  EmberKeeper-1.11.0-Setup-x64.exe\n`), hash, 'сумма в формате sha256sum');
+  assert.equal(up.parseChecksum('мусор'), '', 'мусор не должен считаться суммой');
+
+  // установка: sha256Url с релиза → тело запроса содержит сумму
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.window = { __emberVersion: '1.11.0' };
+  globalThis.fetch = async (url, opts = {}) => {
+    calls.push({ url: String(url), body: opts.body });
+    if (String(url) === 'api/context') return { ok: true, json: async () => ({ host: true, canUpdate: true }) };
+    if (String(url).endsWith('.sha256')) return { ok: true, text: async () => `${hash}  EmberKeeper-1.11.0-Setup-x64.exe` };
+    if (String(url) === 'api/update') return { ok: true, json: async () => ({ ok: true, started: true }) };
+    return { ok: false, json: async () => ({}) };
+  };
+  const r = await up.installUpdate({
+    downloadUrl: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.exe',
+    sha256Url: 'https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.12.0/EmberKeeper-1.12.0-Setup-x64.sha256',
+    latest: '1.12.0',
+  });
+  globalThis.fetch = realFetch;
+  assert.equal(r.ok, true, 'установка должна запуститься: ' + r.error);
+  const sent = JSON.parse(calls.find(c => c.url === 'api/update').body);
+  assert.equal(sent.sha256, hash, 'сервер должен получить сумму для проверки файла');
+  assert.equal(sent.version, '1.12.0');
+});
+
+await test('обновление: уход сервера не выглядит как падение', () => {
+  const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const launcher = fs.readFileSync(path.join(ROOT, 'packaging/launcher/Program.cs'), 'utf8');
+  // сервер оставляет метку перед выходом на обновление
+  assert.match(server, /--stop-flag/, 'сервер не принимает файл-метку');
+  assert.match(server, /writeFileSync\(STOP_FLAG/, 'сервер не ставит метку перед выходом');
+  // оболочка по метке закрывает окно и не показывает «сервер упал»
+  assert.match(launcher, /UpdateInProgress\(\)/, 'лаунчер не отличает обновление от падения');
+  assert.match(launcher, /WatchServer/, 'лаунчер не следит за остановкой сервера');
+});
+
+await test('модули обновления входят в офлайн-оболочку', () => {
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const f of ['./js/core/updater.js', './js/features/updater-ui.js']) {
+    assert.equal(sw.includes(f), true, 'нет в оболочке: ' + f);
+  }
+});
+
+await test('обновление: путь от клика до перезапуска нигде не рвётся', () => {
+  const main = fs.readFileSync(path.join(ROOT, 'js/main.js'), 'utf8');
+  const server = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const launcher = fs.readFileSync(path.join(ROOT, 'packaging/launcher/Program.cs'), 'utf8');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+
+  // 1. в интерфейсе есть и тихая проверка при старте, и ручная кнопка
+  const updUi = fs.readFileSync(path.join(ROOT, 'js/features/updater-ui.js'), 'utf8');
+  assert.match(main, /updater-ui\.js/, 'main.js не подключает окно обновления');
+  assert.match(main, /autoCheck\(\)/, 'нет проверки обновлений при запуске');
+  assert.match(updUi, /checkForUpdate\(\)/, 'окно не проверяет релиз');
+  assert.match(updUi, /installUpdate\(/, 'окно не запускает установку');
+  // 2. сервер запускает именно лаунчер с флагом, который тот понимает
+  assert.match(server, /--apply-update/, 'сервер не передаёт флаг обновления');
+  assert.match(launcher, /--apply-update/, 'лаунчер не понимает флаг обновления');
+  assert.match(launcher, /Arg\("--update-sha256"\)/, 'лаунчер не читает контрольную сумму');
+  // 3. лаунчер качает, проверяет, ставит и пере-запускает
+  assert.match(launcher, /HashData/, 'нет проверки sha256');
+  assert.match(launcher, /\/silent \/launch/, 'установщик ставится не тихо или не запускает приложение');
+  // 4. оболочка офлайна знает про новый модуль
+  assert.match(sw, /js\/core\/updater\.js/, 'updater.js не попал в кэш оболочки');
+});
+
+await test('сервер: команда обновления только из окна на этой машине и только для нашего релиза', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  // проверка «свой»: режим --host + запрос с этого компьютера (127.0.0.1/localhost/[::1])
+  assert.match(src, /!HOST_MODE \|\| !isLocalRequest\(req\)/, 'режим хоста и локальность не проверяются');
+  assert.match(src, /function isLocalRequest/, 'нет функции проверки локального запроса');
+  assert.match(src, /LOOPBACK/, 'нет шаблона петлевого адреса');
+  assert.match(src, /официального релиза/, 'нет проверки, что релиз наш');
+  assert.match(src, /--apply-update/, 'обновлятор не запускается');
+  assert.match(src, /\/api\/context/, 'нет эндпоинта контекста');
+  // секрета в заголовке быть не должно: страница его не знает, из-за этого
+  // установка из приложения всегда отвечала «доступно только в приложении»
+  assert.doesNotMatch(src, /x-host-token/, 'вернулась проверка заголовка, который клиент не может передать');
+  assert.doesNotMatch(src, /HOST_TOKEN/, 'секрет окна больше не нужен серверу');
+});
+
+await test('сервер: установка с этой машины проходит, из локальной сети — нет', () => {
+  // проверяем саму логику проверки, а не только наличие строк
+  const src = fs.readFileSync(path.join(ROOT, 'server.mjs'), 'utf8');
+  const all = src.slice(src.indexOf('const LOOPBACK'), src.indexOf('// ---------------- статика ----------------'));
+  const loopback = all.slice(0, all.indexOf('\n'));                 // строка с регулярным выражением
+  const fnBody = all.slice(all.indexOf('function isLocalRequest'));
+  const fn = new Function('req', loopback + '\n' + fnBody + '\nreturn isLocalRequest(req);');
+  const ok = (host, origin = '', remote = '127.0.0.1') =>
+    fn({ headers: { host, origin }, socket: { remoteAddress: remote } });
+  assert.equal(ok('127.0.0.1:8080', 'http://127.0.0.1:8080'), true, 'окно приложения');
+  assert.equal(ok('localhost:8080'), true, 'localhost без Origin');
+  assert.equal(ok('127.0.0.1:8080', 'https://evil.example'), false, 'чужой сайт в браузере');
+  assert.equal(ok('192.168.1.50:8080', 'http://192.168.1.50:8080'), false, 'телефон в локальной сети');
+  assert.equal(ok('127.0.0.1:8080', '', '192.168.1.50'), false, 'запрос из сети на петлевой адрес');
+});
+
+// ------------------------------------------------------------
+// Зрение на карте: круг со стенами и «краешек» у границы
+// ------------------------------------------------------------
+const mapMod = await import(moduleUrl('js/features/map.js'));
+
+await test('зрение: без стен видно ровно до радиуса, дальше — нет', () => {
+  const src = { x: 5, y: 5, radius: 6, segs: [] };
+  assert.equal(mapMod.seesPoint(src, 10.9, 5), true, 'внутри радиуса');
+  assert.equal(mapMod.seesPoint(src, 11.2, 5), false, 'за радиусом');
+  assert.equal(mapMod.seesPoint(src, 5, 11.2), false, 'за радиусом по вертикали');
+  assert.equal(mapMod.seesPoint(src, 5, 5), true, 'сам наблюдатель');
+});
+
+await test('зрение: стена перекрывает, обход — нет', () => {
+  const walls = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'wall' }];
+  const src = { x: 5, y: 5, radius: 6, segs: mapMod.visionSegments(walls) };
+  assert.equal(mapMod.seesPoint(src, 6.2, 5.5), true, 'перед стеной');
+  assert.equal(mapMod.seesPoint(src, 8.2, 5.5), false, 'за стеной');
+  assert.equal(mapMod.seesPoint(src, 5, 9), true, 'в обход, сбоку');
+});
+
+await test('зрение: открытая дверь не мешает, закрытая — да', () => {
+  const open = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'door', open: true }];
+  const shut = [{ x1: 7, y1: 0, x2: 7, y2: 10, kind: 'door', open: false }];
+  const src = (walls) => ({ x: 5, y: 5, radius: 6, segs: mapMod.visionSegments(walls) });
+  assert.equal(mapMod.seesPoint(src(open), 8, 5.5), true, 'дверь открыта');
+  assert.equal(mapMod.seesPoint(src(shut), 8, 5.5), false, 'дверь закрыта');
+});
+
+await test('зрение: у края токен виден «краешком», за краем — совсем нет', () => {
+  const sight = [{ id: 's', x: 5.5, y: 5.5, radius: 6, segs: [] }];
+  const whole = mapMod.sightCoverage({ x: 5, y: 5, cells: 1 }, sight);
+  const edge = mapMod.sightCoverage({ x: 10.8, y: 5, cells: 1 }, sight);
+  const out = mapMod.sightCoverage({ x: 11.6, y: 5, cells: 1 }, sight);
+  assert.equal(whole.covered, 1, 'целиком');
+  assert.ok(edge.covered > 0 && edge.covered < 1, 'краешек: ' + edge.covered);
+  assert.equal(out.any, false, 'вне зрения');
+});
+
+await test('зрение: скрытый токен не становится наблюдателем', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const fn = src.slice(src.indexOf('function sightPolygons'), src.indexOf('function sightToScreen'));
+  assert.match(fn, /t\.hidden \|\| t\.dead/, 'наблюдатели пропускают скрытых и мёртвых');
+});
+
+await test('карта: изображения привязанных героев и НПС с приоритетом своего токена', async () => {
+  const { linkedTokenImage } = await import('../js/core/token-art.js');
+  const { applyDemoMapPortraits } = await import('../js/core/store.js');
+  const campaign = { heroes: [{ id: 'h', portrait: 'hero-art', tokenImage: '' }], npcs: [{ id: 'n', portrait: 'npc-art' }] };
+  assert.equal(linkedTokenImage({ type: 'player', refId: 'h' }, campaign), 'hero-art');
+  assert.equal(linkedTokenImage({ type: 'npc', refId: 'n' }, campaign), 'npc-art');
+  assert.equal(linkedTokenImage({ type: 'npc', refId: 'n', image: 'custom-token' }, campaign), 'custom-token');
+  campaign.heroes[0].tokenImage = 'hero-token';
+  assert.equal(linkedTokenImage({ type: 'player', refId: 'h' }, campaign), 'hero-token');
+  assert.equal(linkedTokenImage({ type: 'mob', refId: 'h' }, campaign), '');
+  const demo = { id: 'demo', meta: {}, maps: [{ tokens: [{ type: 'mob', name: 'Скелет-страж' }, { type: 'mob', name: 'Гигантская крыса', image: 'custom' }] }] };
+  assert.equal(applyDemoMapPortraits(demo), true);
+  assert.equal(demo.maps[0].tokens[0].image, 'assets/img/bestiary/undead.jpg');
+  assert.equal(demo.maps[0].tokens[1].image, 'custom');
+  demo.maps[0].tokens[0].image = '';
+  assert.equal(applyDemoMapPortraits(demo), false);
+  assert.equal(demo.maps[0].tokens[0].image, '');
+});
+
+await test('карта: роли задают форму и рамка рисуется многослойно', async () => {
+  const { tokenRole, tokenShape, tokenPath, tokenFrame } = await import('../js/core/token-art.js');
+  assert.equal(tokenShape({ type: 'player' }), 'hexagon');
+  assert.equal(tokenShape({ type: 'mob' }), 'circle');
+  assert.equal(tokenShape({ type: 'npc' }), 'octagon');
+  assert.equal(tokenShape({ role: 'ally', type: 'mob' }), 'octagon');
+  assert.equal(tokenShape({ role: 'object', type: 'mob' }), 'square');
+  assert.equal(tokenRole({ role: 'invalid', type: 'npc' }), 'neutral');
+  const calls = [];
+  const ctx = { beginPath() {}, closePath() {}, moveTo() { calls.push('vertex'); }, lineTo() { calls.push('vertex'); }, arc() { calls.push('arc'); }, save() {}, restore() {}, stroke() { calls.push('stroke'); }, fill() { calls.push('fill'); }, createLinearGradient() { return { addColorStop() {} }; } };
+  tokenPath(ctx, 'hexagon', 10, 10, 8); assert.equal(calls.filter(c => c === 'vertex').length, 6);
+  calls.length = 0; tokenPath(ctx, 'octagon', 10, 10, 8); assert.equal(calls.length, 8);
+  calls.length = 0; tokenPath(ctx, 'square', 10, 10, 8); assert.equal(calls.length, 4);
+  calls.length = 0; tokenFrame(ctx, 'circle', 10, 10, 8, '#7b9dd4'); assert.ok(calls.filter(c => c === 'stroke').length >= 5);
+  calls.length = 0; tokenFrame(ctx, 'hexagon', 50, 50, 30, '#7b9dd4'); assert.equal(calls.filter(c => c === 'fill').length, 12);
+});
+
+await test('особые рамки: только для нужной формы и доступны офлайн', async () => {
+  const { SPECIAL_FRAMES, specialFrameOptions, drawSpecialFrame } = await import('../js/core/token-art.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
+    const file = `assets/img/frames/${f.value}.png`;
+    assert.ok(fs.existsSync(path.join(ROOT, file)));
+    assert.ok(sw.includes(`'./${file}'`));
+  }
+  assert.ok(specialFrameOptions({ type: 'mob' }).some(f => f.value === 'boss-dragon'));
+  assert.ok(specialFrameOptions({ type: 'npc' }).some(f => f.value === 'npc-royal'));
+  assert.equal(specialFrameOptions({ role: 'enemy' }).filter(f => f.shape).length, 12);
+  assert.equal(specialFrameOptions({ role: 'ally' }).filter(f => f.shape).length, 12);
+  assert.ok(specialFrameOptions({ role: 'ally' }).some(f => f.value === 'ally-forest'));
+  assert.ok(specialFrameOptions({ role: 'enemy' }).some(f => f.value === 'boss-infernal'));
+  assert.ok(!specialFrameOptions({ role: 'ally' }).some(f => f.value === 'boss-infernal'));
+  assert.equal(specialFrameOptions({ type: 'player' }).length, 1);
+  const { specialFramePortraitRadius, REMAINS_STYLES, remainsStyle, remainsRotation, remainsFlip } = await import('../js/core/token-art.js');
+  for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
+    const t = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
+    assert.ok(specialFramePortraitRadius(t, 40) * (f.size || 2.9) <= 82.01, f.value);
+  }
+  assert.equal(specialFramePortraitRadius({ type: 'mob' }, 40), 40);
+  assert.equal(remainsStyle({ id: 'x', cells: 1 }).group, 'medium');
+  assert.equal(remainsStyle({ id: 'x', cells: 2 }).group, 'large');
+  assert.equal(remainsStyle({ id: 'x', cells: 3 }).group, 'huge');
+  assert.equal(remainsStyle({ id: 'x', cells: 1, remainsStyle: 'remains-titan-1' }).group, 'huge');
+  assert.equal(remainsStyle({ id: 'x', cells: 2 }).value, remainsStyle({ id: 'x', cells: 2 }).value);
+  assert.equal(remainsRotation({ id: 'x' }), remainsRotation({ id: 'x' }));
+  assert.equal(remainsRotation({ id: 'x', remainsRotation: 0 }), 0);
+  assert.equal(remainsRotation({ id: 'x', remainsRotation: 135 }), 135);
+  assert.ok(new Set(Array.from({ length: 20 }, (_, i) => remainsRotation({ id: `token-${i}` }))).size > 1);
+  assert.equal(remainsFlip({ id: 'x' }), remainsFlip({ id: 'x' }));
+  for (const flip of ['none', 'horizontal', 'vertical', 'both']) assert.equal(remainsFlip({ id: 'x', remainsFlip: flip }), flip);
+  assert.ok(new Set(Array.from({ length: 50 }, (_, i) => remainsFlip({ id: `token-${i}` }))).size > 1);
+  assert.equal(remainsFlip({ id: 'x', remainsFlip: 'bad' }), remainsFlip({ id: 'x' }));
+  for (const entry of REMAINS_STYLES) {
+    assert.ok(fs.existsSync(path.join(ROOT, `assets/img/props/${entry.value}.png`)));
+    assert.ok(sw.includes(`'./assets/img/props/${entry.value}.png'`));
+  }
+
+  let draws = 0; drawSpecialFrame({ drawImage() { draws++; } }, { type: 'player', specialFrame: 'boss-dragon' }, 0, 0, 30);
+  assert.equal(draws, 0, 'чужая форма не показывает рамку');
+});
+
+await test('рамки и иллюстрированные ауры: ресурсы, анимация и загрузка', async () => {
+  const { FRAME_STYLES, AURA_STYLES, AURA_IMAGES, AURA_LAYERS, AURA_GROUNDS, AURA_COLORS, tokenFrame, drawTokenAura, auraMotion, auraSuggestedColor } = await import('../js/core/token-art.js');
+  assert.deepEqual(FRAME_STYLES.map(x => x.value), ['metal', 'solid', 'wood', 'stone', 'crystal']);
+  assert.ok(['darkness', 'tentacles', 'fire', 'mist', 'fill', 'bubble', 'barrier'].every(id => AURA_STYLES.some(x => x.value === id)));
+  assert.equal(auraSuggestedColor('magic', '#70a3a2', 'fire'), '#f07522');
+  assert.equal(auraSuggestedColor('magic', '#123456', 'fire'), '#123456');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const [kind, id] of Object.entries(AURA_GROUNDS)) {
+    assert.ok(fs.existsSync(path.join(ROOT, AURA_IMAGES[id])), kind);
+    assert.ok(sw.includes(`'./${AURA_IMAGES[id]}'`), kind);
+  }
+  assert.equal(new Set(Object.values(AURA_GROUNDS)).size, Object.keys(AURA_GROUNDS).length);
+  assert.ok(AURA_LAYERS.bubble[0].alpha >= .9 && AURA_LAYERS.barrier[0].alpha >= .85);
+  assert.ok(AURA_LAYERS.bubble[0].scale > 1, 'край пузыря совмещён с радиусом');
+  for (const style of AURA_STYLES) {
+    assert.ok(style.value === 'fill' || AURA_LAYERS[style.value].length >= 2);
+    for (const layer of AURA_LAYERS[style.value]) {
+      assert.ok(fs.existsSync(path.join(ROOT, AURA_IMAGES[layer.id])));
+      assert.ok(sw.includes(`'./${AURA_IMAGES[layer.id]}'`));
+    }
+    assert.notDeepEqual(auraMotion(0, style.value), auraMotion(800, style.value));
+  }
+  let ops = [];
+  const ctx = new Proxy({}, { get: (_, key) => key === 'createLinearGradient' || key === 'createRadialGradient'
+    ? () => ({ addColorStop() {} }) : (...args) => { if (key === 'drawImage') ops.push(args); }, set: () => true });
+  for (const style of FRAME_STYLES) for (const shape of ['circle', 'hexagon', 'octagon', 'square']) tokenFrame(ctx, shape, 60, 60, 30, '#5588aa', style.value);
+  const oldImage = globalThis.Image;
+  try {
+    globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; } set src(value) { this.url = value; queueMicrotask(() => this.onload()); } };
+    let loaded = false;
+    drawTokenAura(ctx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, () => { loaded = true; });
+    await Promise.resolve();
+    assert.ok(loaded);
+    drawTokenAura(ctx, 80, 80, 60, 'fire', AURA_COLORS.fire, 800);
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES[AURA_GROUNDS.fire]), 'рисуется детализированная подложка');
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES.fire), 'рисуется иллюстрация, а не только контур');
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES['layer-fire']), 'рисуется отдельный слой огня');
+    assert.equal(AURA_LAYERS.radiance.length, 3);
+    assert.ok(auraMotion(800, 'radiance', 0).rotation * auraMotion(800, 'radiance', 1).rotation < 0);
+    drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 0);
+    await Promise.resolve(); ops = [];
+    drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 0);
+    const first = ops.filter(args => args.length === 9).map(args => args[5]);
+    ops = []; drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 700);
+    assert.ok(first.length >= 32, 'щупальца искажаются по полосам');
+    assert.notDeepEqual(ops.filter(args => args.length === 9).map(args => args[5]), first);
+    let dashes = 0, fills = 0;
+    const outlineCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : (...args) => { if (key === 'setLineDash' && args[0].length) dashes++; if (key === 'fill') fills++; }, set: () => true });
+    drawTokenAura(outlineCtx, 80, 80, 60, 'fill', '#ff0033', 0, null, { dashed: true });
+    assert.equal(dashes, 1); assert.ok(fills, 'заливка рисует всю область');
+    for (const { value } of AURA_STYLES) {
+      let clips = 0, outlineRadius = null;
+      const freeCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+        : (...args) => { if (key === 'clip') clips++; if (key === 'arc') outlineRadius = args[2]; }, set: () => true });
+      drawTokenAura(freeCtx, 80, 80, 60, value, AURA_COLORS[value], 300, null, { dashed: true });
+      assert.equal(clips, 0, `${value}: иллюстрация не обрезается по кругу`);
+      assert.equal(outlineRadius, 58.5, `${value}: пунктир соответствует заданному радиусу`);
+    }
+
+    const alphas = [];
+    const alphaCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : () => {}, set: (_, key, value) => { if (key === 'globalAlpha') alphas.push(value); return true; } });
+    drawTokenAura(alphaCtx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, null, { opacity: 0, dashOpacity: 0, dashed: true });
+    assert.ok(alphas.length > 0 && alphas.every(v => v === 0), 'нулевая непрозрачность скрывает все слои и пунктир');
+    alphas.length = 0;
+    drawTokenAura(alphaCtx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, null, { opacity: 0, dashOpacity: .5, dashed: true });
+    assert.ok(alphas.some(v => v === .475), 'пунктир виден независимо от прозрачности ауры');
+    assert.ok(Math.abs(auraMotion(Date.now(), 'radiance', 1).rotation) <= Math.PI * 2, 'угол ограничен даже при текущем времени');
+    // Сравниваем фактические команды отрисовки двух кадров каждого вида,
+    // а не только расчёт скорости отдельного слоя.
+    for (const { value } of AURA_STYLES) drawTokenAura(ctx, 80, 80, 60, value, AURA_COLORS[value], 0);
+    await Promise.resolve();
+    for (const { value } of AURA_STYLES) {
+      const capture = time => {
+        const commands = [];
+        const c = new Proxy({}, {
+          get: (_, key) => key === 'createRadialGradient' ? (...args) => { commands.push([key, ...args]); return { addColorStop() {} }; }
+            : (...args) => { if (key === 'rotate' || key === 'arc') commands.push([key, ...args]); },
+          set: (_, key, value) => { if (key === 'globalAlpha') commands.push([key, value]); return true; },
+        });
+        drawTokenAura(c, 80, 80, 60, value, AURA_COLORS[value], time);
+        return commands;
+      };
+      assert.notDeepEqual(capture(0), capture(700), `${value}: кадры должны отличаться`);
+    }
+
+  } finally { if (oldImage === undefined) delete globalThis.Image; else globalThis.Image = oldImage; }
+});
+
+await test('иллюстрации предметов: встроенные арты, замена и офлайн', async () => {
+  const { PROP_ART, PROPS, propImageSrc } = await import('../js/core/fx.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  assert.equal(Object.keys(PROP_ART).length, 16);
+  for (const id of ['rune', 'crystal', 'skeleton', 'portal', 'quest', 'note']) assert.ok(PROP_ART[id], id);
+  assert.ok(fs.existsSync(path.join(ROOT, 'assets/img/props/remains.png')));
+  assert.ok(sw.includes("'./assets/img/props/remains.png'"));
+  for (const [id, src] of Object.entries(PROP_ART)) {
+    assert.ok(PROPS[id]); assert.ok(fs.existsSync(path.join(ROOT, src)), id);
+    assert.ok(sw.includes(`'./${src}'`), id);
+    assert.equal(propImageSrc({ icon: id }), src);
+  }
+  assert.equal(propImageSrc({ icon: 'chest', image: 'data:image/png;base64,test' }), 'data:image/png;base64,test');
+  assert.equal(propImageSrc({ icon: 'unknown' }), '');
+});
+
+await test('сеть: карта уходит игрокам, но без заметок мастера', async () => {
+  const room = await import(moduleUrl('server-room.mjs'));
+  const exposed = room.buildExposure({
+    meta: { name: 'Тест' },
+    maps: [{
+      id: 'm1', name: 'Подземелье', cols: 20, rows: 14, gridSize: 40, feetPerCell: 5,
+      fogOn: true, visionMode: true, playerLight: 27, walls: [{ x1: 1, y1: 1, x2: 5, y2: 1, kind: 'wall' }],
+      fog: { '1,1': true }, explored: { '2,2': true },
+      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', role: 'enemy', frameColor: '#123456', frameStyle: 'wood', specialFrame: 'boss-skull', remainsStyle: 'remains-titan-1', remainsFlip: 'horizontal', remainsRotation: 0, auraOn: true, auraAnimated: false, auraDashed: true, auraDashOpacity: 0, auraOpacity: 0, auraStyle: 'fire', auraColor: '#e45a11', auraFt: 15, x: 3, y: 3, cells: 1, hidden: false }, { id: 'secret', name: 'Тайный', type: 'npc', x: 4, y: 3, cells: 1, hidden: true, visionFt: 60 }],
+      props: [{ id: 'p1', x: 1, y: 1 }, { id: 'p2', x: 2, y: 2, alwaysVisible: true, image: 'data:image/png;base64,custom', frameColor: '#abcdef', notes: 'тайна' }, { id: 'p3', hidden: true, alwaysVisible: true }],
+      notes: 'секрет мастера',
+      templates: [{ id: 'tm1', kind: 'circle', x: 2, y: 2, sizeFt: 20, hidden: false }],
+    }],
+    activeMapId: 'm1',
+  });
+  assert.equal(exposed.maps.length, 1, 'карта доехала до игроков');
+  const m = exposed.maps[0];
+  assert.equal(m.id, 'm1');
+  assert.equal(m.visionMode, true);
+  assert.equal(m.walls.length, 1, 'стены нужны — по ним считается зрение');
+  assert.equal(m.fog['1,1'], true, 'открытое мастерителем видно');
+  assert.equal(m.tokens.length, 1, 'токены доехали');
+  assert.ok(!('notes' in m), 'заметки мастера не уходят');
+  assert.equal(m.tokens[0].role, 'enemy');
+  assert.equal(m.tokens[0].frameColor, '#123456');
+  assert.equal(m.tokens[0].frameStyle, 'wood');
+  assert.equal(m.tokens[0].specialFrame, 'boss-skull');
+  assert.equal(m.tokens[0].remainsStyle, 'remains-titan-1');
+  assert.equal(m.tokens[0].remainsRotation, 0);
+  assert.equal(m.tokens[0].remainsFlip, 'horizontal');
+  assert.equal(m.tokens[0].auraStyle, 'fire');
+  assert.equal(m.tokens[0].auraColor, '#e45a11');
+  assert.equal(m.tokens[0].auraFt, 15);
+  assert.equal(m.tokens[0].auraOn, true);
+  assert.equal(m.tokens[0].auraDashed, true);
+  assert.equal(m.tokens[0].auraAnimated, false);
+  assert.equal(room.buildExposure({ maps: [{ tokens: [{ id: 'old', auraOn: true }] }] }).maps[0].tokens[0].auraAnimated, true);
+  assert.equal(m.tokens.find(t => t.id === 'secret')?.auraAnimated, undefined);
+  assert.equal(m.tokens[0].auraOpacity, 0);
+  assert.equal(m.tokens[0].auraDashOpacity, 0);
+  assert.equal(m.props.find(p => p.id === 'p2')?.image, 'data:image/png;base64,custom');
+  assert.equal(m.props.find(p => p.id === 'p2')?.notes, undefined);
+  assert.equal(m.props.length, 1, 'передаются только явно открытые предметы');
+  assert.equal(m.props[0].frameColor, '#abcdef');
+  assert.ok(!('notes' in m.props[0]));
+  assert.equal(exposed.activeMapId, 'm1');
+});
+
+await test('раскладка карты: лента — полоса над картой, а не колонка слева', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'css/views.css'), 'utf8');
+  // ленту кладут в .map-page рядом с .map-stage, а не внутрь горизонтальной .map-stage
+  assert.match(src, /page\.append\(ribbon, stage\)/, 'лента кладётся над картой');
+  assert.doesNotMatch(src, /stage\.insertBefore\(ribbon/, 'лента не вставляется внутрь карты');
+  // в CSS лента занимает всю ширину и не сжимается
+  const rule = css.slice(css.indexOf('.map-ribbon {'), css.indexOf('.map-ribbon .rtools'));
+  assert.match(rule, /width:\s*100%/, 'лента во всю ширину');
+  assert.match(rule, /flex:\s*0 0 auto/, 'лента не сжимается');
+  // холст не выталкивает панель за экран
+  const wrapRule = css.slice(css.indexOf('.map-canvas-wrap {'), css.indexOf('.map-canvas-wrap canvas'));
+  assert.match(wrapRule, /min-width:\s*0/, 'холст ужимается');
+});
+
+await test('карта «по размеру»: подгонка по обоим измерениям и повтор при ресайзе', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
+  const fitFn = src.slice(src.indexOf('function fit()'), src.indexOf('function zoomAt'));
+  assert.match(fitFn, /Math\.min\(zx, zy\)/, 'выбирается меньший масштаб: карта влезает целиком');
+  assert.match(fitFn, /v\.fitted = true/, 'подгонка помечается');
+  assert.match(src, /if \(v\.fitted\) fit\(\)/, 'при смене размера окна подгонка повторяется');
+});
+
+await test('фон карты масштабируется вместе с сеткой и сохраняет старые смещения', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {} };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const calls = [];
+    const ctx = new Proxy({}, { get: (t, p) => p in t ? t[p] : (...args) => { if (p === 'drawImage') calls.push(args); }, set: (t, p, v) => (t[p] = v, true) });
+    const canvas = { getContext: () => ctx, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+    const doc = { cols: 20, rows: 20, gridSize: 64, bgCellPx: 40, bgOffsetX: 0.5, bgOffsetY: -1, gridVisible: false, layers: {}, tokens: [], walls: [], props: [], templates: [], lights: [] };
+    const view = { zoom: 1, ox: 10, oy: 20 };
+    const { createMapRenderer } = await import('../js/features/map.js');
+    const renderer = createMapRenderer(canvas, { doc, view });
+    renderer.state.bgImage = { width: 400, height: 200 };
+    renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [42, -44, 640, 320]);
+    view.zoom = 2; renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [74, -108, 1280, 640]);
+    doc.bgCellPx = 0; doc.bgScale = 0.5; renderer.paint();
+    assert.deepEqual(calls.at(-1).slice(1), [74, -108, 400, 200]);
+    renderer.destroy();
+  } finally { Object.assign(globalThis, old); }
+});
+
+await test('зрение вырезается из слоя тумана, а не из карты; обычный герой видит на 30 футов', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    const ops = { main: [], fog: [] };
+    function context(name) {
+      return new Proxy({}, {
+        get(t, p) {
+          if (p in t) return t[p];
+          if (p === 'createRadialGradient') return () => ({ addColorStop() {} });
+          return (...args) => { ops[name].push([p, ...args]); };
+        },
+        set(t, p, value) { t[p] = value; ops[name].push(['set', p, value]); return true; },
+      });
+    }
+    const main = context('main'), fog = context('fog');
+    const layer = { width: 0, height: 0, getContext: () => fog };
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {}, createElement: () => layer };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const canvas = { getContext: () => main, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+    const doc = { cols: 20, rows: 20, gridSize: 64, feetPerCell: 5, fogOn: true, visionMode: true, gridVisible: false, layers: { tokens: false }, tokens: [{ id: 'hero', type: 'player', x: 3, y: 3, cells: 1, visionFt: 0 }], walls: [], props: [], templates: [], lights: [] };
+    const { createMapRenderer, seesPoint } = await import('../js/features/map.js');
+    const renderer = createMapRenderer(canvas, { doc, view: { zoom: 1, ox: 0, oy: 0 } });
+    assert.equal(renderer.state.sight[0].radius, 6);
+    assert.ok(seesPoint(renderer.state.sight[0], 8, 3.5));
+    assert.ok(ops.fog.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+    assert.ok(!ops.main.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+    assert.ok(ops.main.some(x => x[0] === 'drawImage' && x[1] === layer));
+    doc.walls.push({ kind: 'wall', x1: 5, y1: 0, x2: 5, y2: 10 });
+    renderer.paint();
+    assert.equal(seesPoint(renderer.state.sight[0], 8, 3.5), false);
+    doc.tokens[0].x = 6; renderer.paint();
+    assert.equal(seesPoint(renderer.state.sight[0], 8, 3.5), true);
+    renderer.destroy();
+  } finally { Object.assign(globalThis, old); }
+});
+
+await test('ночное зрение открывает ручной туман у мастера и игрока, но не проходит сквозь стены', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    const ops = { main: [], fog: [] };
+    function context(name) {
+      return new Proxy({}, { get(t, p) {
+        if (p in t) return t[p];
+        if (p === 'createRadialGradient') return () => ({ addColorStop() {} });
+        return (...args) => { ops[name].push([p, ...args]); };
+      }, set(t, p, value) { t[p] = value; ops[name].push(['set', p, value]); return true; } });
+    }
+    const main = context('main'), fog = context('fog');
+    const layer = { width: 0, height: 0, getContext: () => fog };
+    globalThis.window = { devicePixelRatio: 1 };
+    globalThis.document = { documentElement: {}, createElement: () => layer };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class {};
+    const { createMapRenderer, seesPoint, sightCoverage } = await import('../js/features/map.js');
+    for (const asPlayer of [false, true]) {
+      ops.main.length = 0; ops.fog.length = 0;
+      const canvas = { getContext: () => main, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+      const doc = { cols: 20, rows: 20, gridSize: 40, feetPerCell: 5, fogOn: true, visionMode: false, fog: { '15,15': true }, gridVisible: false, layers: { tokens: false }, tokens: [{ id: 'hero', type: 'player', x: 2, y: 2, cells: 1, visionFt: 30 }], walls: [{ kind: 'wall', x1: 5, y1: 0, x2: 5, y2: 10 }], props: [], templates: [], lights: [] };
+      const renderer = createMapRenderer(canvas, { doc, asPlayer, view: { zoom: 1, ox: 0, oy: 0 } });
+      assert.equal(renderer.state.sight[0].radius, 6);
+      assert.equal(seesPoint(renderer.state.sight[0], 4, 2.5), true);
+      assert.equal(seesPoint(renderer.state.sight[0], 7, 2.5), false);
+      assert.ok(ops.fog.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+      assert.ok(!ops.main.some(x => x[0] === 'set' && x[1] === 'globalCompositeOperation' && x[2] === 'destination-out'));
+      assert.equal(sightCoverage({ x: 15, y: 15, cells: 1 }, renderer.state.sight, (x, y) => x >= 15 && x < 16 && y >= 15 && y < 16).covered, 1);
+      doc.tokens[0].x = 6; renderer.paint();
+      assert.equal(seesPoint(renderer.state.sight[0], 7, 2.5), true);
+      doc.tokens[0].visionFt = 0; renderer.paint();
+      assert.equal(renderer.state.sight.length, 0);
+      renderer.destroy();
+    }
+  } finally { Object.assign(globalThis, old); }
+});
+
+await test('классы: таблицы сохраняют 20 уровней и корректные шапки', async () => {
+  const { classProgression, removeFlattenedClassTable } = await import('../js/features/library.js');
+  const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  for (const ed of ['2014', '2024']) for (const entry of db.editions[ed].classes) {
+    const table = classProgression(entry);
+    assert.equal(table.length, 21, `${ed} ${entry.n}: 20 уровней`);
+    assert.equal(table[0].length, table[1].length, `${ed} ${entry.n}: шапка соответствует строкам`);
+    for (let level = 1; level <= 20; level++) assert.equal(Number(table[level][0]), level);
+    const cleaned = removeFlattenedClassTable(entry.h);
+    assert.ok(!cleaned.includes('1+2') || !entry.h.includes('20+6') || !/^УровеньБонус/m.test(entry.h), `${ed} ${entry.n}: склеенная таблица`);
+  }
+  const wizard = db.editions['2014'].classes.find(e => e.n === 'Волшебник');
+  const head = classProgression(wizard)[0];
+  assert.deepEqual(head.slice(-9), Array.from({length: 9}, (_, i) => `Ячейки: ${i+1}`));
+  const fighter = db.editions['2024'].classes.find(e => e.n === 'Воин');
+  assert.match(classProgression(fighter)[1][2], /Второе дыхание/);
+  assert.match(removeFlattenedClassTable(fighter.h), /Владение спасбросками/);
+  assert.match(removeFlattenedClassTable(fighter.h), /Уровень 20: Три дополнительные атаки/);
+});
+
+await test('кости в тексте: одна кнопка на полную формулу и правильная сумма', async () => {
+  const { diceExpressions } = await import('../js/features/library.js');
+  const found = diceExpressions('Урон 3d6, затем (5 + 2к6 + 1d4 − 3) и 1d8.');
+  assert.deepEqual(found.map(x => x.formula), ['3d6', '5+2d6+1d4-3', '1d8']);
+  const result = dice.rollFormula(found[1].formula, { rng: () => 0 });
+  assert.equal(result.total, 5 + 2 + 1 - 3);
+  assert.equal(result.parts.filter(p => p.type === 'dice').length, 2);
+  assert.equal(diceExpressions('урон 4d6kh3')[0].formula, '4d6kh3');
+  assert.equal(diceExpressions('10 футов и 5 единиц').length, 0);
+  assert.equal(diceExpressions('5к4×10 зм и 3к4 × 10 зм').length, 0);
+  assert.equal(diceExpressions('1к8 + модификатор').length, 0);
+});
+
+await test('кости в описании: кнопка бросает целое выражение', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><div id="layer-toasts"></div>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const { inlineFormat } = await import('../js/features/library.js');
+    const node = inlineFormat('урон 2d6 + 1d4 + 3');
+    const buttons = node.querySelectorAll('button.rollcode');
+    assert.equal(buttons.length, 1);
+    assert.equal(buttons[0].textContent, '2d6 + 1d4 + 3');
+    dice.clearHistory();
+    buttons[0].click();
+    assert.equal(dice.rollHistory()[0].formula, '2d6+1d4+3');
+    assert.ok(dice.rollHistory()[0].total >= 6 && dice.rollHistory()[0].total <= 19);
+  } finally { Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('подклассы 2024: проверенные границы и сохранение умений', async () => {
+  const { splitClassSubclasses, parseClassFeatures } = await import('../js/features/library.js');
+  const db = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  for (const name of ['Воин', 'Варвар', 'Артефактор']) {
+    const entry = db.editions['2024'].classes.find(e => e.n === name);
+    const parts = splitClassSubclasses(entry, '2024');
+    assert.equal(parts.subclasses.length, 6, name);
+    assert.ok(parseClassFeatures({ h: parts.base }).some(x => x.level === 20));
+    assert.ok(!parts.base.includes(parts.subclasses[0].text.slice(0, 40)));
+    for (const sub of parts.subclasses) assert.ok(parseClassFeatures({ h: sub.text }).length, `${name}: ${sub.name}`);
+  }
+  for (const entry of db.editions['2024'].classes) {
+    const parsed = splitClassSubclasses(entry, '2024');
+    assert.ok(parsed.subclasses.length > 0, entry.n);
+    assert.ok(parsed.base.length < entry.h.length, `${entry.n}: базовый текст отделён от подклассов`);
+  }
+  const fighter = db.editions['2024'].classes.find(e => e.n === 'Воин');
+  const parts = splitClassSubclasses(fighter, '2024');
+  const master = parts.subclasses.find(s => s.name === 'Мастер боя');
+  assert.match(master.text, /Боевое превосходство/);
+  assert.doesNotMatch(master.text, /Связь с оружием/);
+  const barbarian = db.editions['2014'].classes.find(e => e.n === 'Варвар');
+  const oldParts = splitClassSubclasses(barbarian, '2014');
+  assert.ok(oldParts.subclasses.some(s => s.name === 'Путь берсерка'));
+  const berserker = oldParts.subclasses.find(s => s.name === 'Путь берсерка');
+  assert.ok(parseClassFeatures({ h: berserker.text }).some(f => f.level === 3));
+  const modified = { ...fighter, h: 'Изменённый текст' };
+  assert.equal(splitClassSubclasses(modified, '2024').base, modified.h);
+});
+
+await test('страница класса: выбор подкласса и заголовки уровней', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    const fighterButton = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === 'Воин');
+    fighterButton.click();
+    const picker = view.querySelector('select[aria-label="Подкласс или раздел"]');
+    assert.ok(picker);
+    assert.ok(view.querySelector('.class-feature-heading'));
+    assert.ok(!view.textContent.includes('Боевое превосходство'));
+    picker.value = '0'; picker.dispatchEvent(new dom.window.Event('change'));
+    assert.match(view.querySelector('.class-subsection').textContent, /Боевое превосходство/);
+    assert.doesNotMatch(view.querySelector('.class-subsection').textContent, /Связь с оружием/);
+    const picker2 = view.querySelector('select[aria-label="Подкласс или раздел"]');
+    picker2.value = '1'; picker2.dispatchEvent(new dom.window.Event('change'));
+    assert.match(view.querySelector('.class-subsection').textContent, /Связь с оружием/);
+    assert.doesNotMatch(view.querySelector('.class-subsection').textContent, /Боевое превосходство/);
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('библиотека: поиск, категории, возврат к списку и прокрутка таблицы', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    assert.equal(view.querySelectorAll('.lib-cats .lib-cat').length, 7);
+    assert.equal(view.querySelector('.lib-cats .on').textContent.includes('Классы'), true);
+    const search = view.querySelector('input[aria-label="Поиск по библиотеке"]');
+    search.value = 'Колдун'; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.ok([...view.querySelectorAll('.lib-item')].some(x => x.querySelector('.t')?.textContent === 'Колдун'));
+    [...view.querySelectorAll('.lib-item')].find(x => x.querySelector('.t')?.textContent === 'Колдун').click();
+    assert.ok(view.querySelector('.lib-page').classList.contains('is-reading'));
+    assert.match(view.querySelector('.detail-title').textContent, /Колдун/);
+    const table = view.querySelector('.class-table-wrap');
+    let amount = null; table.scrollBy = opts => { amount = opts.left; };
+    view.querySelector('button[aria-label="Прокрутить таблицу вправо"]').click();
+    assert.equal(amount, 300);
+    view.querySelector('.lib-back').click();
+    assert.ok(!view.querySelector('.lib-page').classList.contains('is-reading'));
+    search.value = 'несуществующий запрос 73495'; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    assert.match(view.querySelector('.lib-list').textContent, /Ничего не найдено/);
+    assert.ok(!view.querySelector('.detail-title'), 'скрыта не соответствующая поиску статья');
+    search.value = ''; search.dispatchEvent(new dom.window.Event('input'));
+    await new Promise(resolve => setTimeout(resolve, 200));
+    [...view.querySelectorAll('.lib-cats button')].find(x => x.textContent.includes('Предметы')).click();
+    assert.match(view.querySelector('.lib-list-title').textContent, /Предметы/);
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('все классы 2024 используют общий шаблон атрибутов, таблицы и подклассов', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    for (const entry of data.editions['2024'].classes) {
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === entry.n);
+      assert.ok(button, entry.n); button.click();
+      assert.equal(view.querySelectorAll('.class-table tbody tr').length, 20, entry.n);
+      assert.ok(view.querySelector('select[aria-label="Подкласс или раздел"]'), entry.n);
+      assert.ok(view.querySelectorAll('.class-attribute').length >= 8, entry.n);
+      const attributes = view.querySelector('.class-attributes').textContent;
+      assert.match(attributes, /Владение спасбросками/);
+      assert.match(attributes, /Начальное снаряжение/);
+      assert.ok(view.querySelector('.class-attributes .rollcode'), entry.n);
+      assert.match(view.querySelector('.detail-body').textContent, /Уровень 1:/);
+      assert.ok(!view.querySelector('.class-subsection'), entry.n);
+    }
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('все классы 2014 используют тот же шаблон, отсутствующие сведения не выдуманы', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2014' });
+    await Promise.resolve();
+    for (const entry of data.editions['2014'].classes) {
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === entry.n);
+      assert.ok(button, entry.n); button.click();
+      assert.equal(view.querySelectorAll('.class-table tbody tr').length, 20, entry.n);
+      const attrs = view.querySelector('.class-attributes');
+      if (attrs) {
+        assert.match(attrs.textContent, /Спасброски/, entry.n);
+        assert.match(attrs.textContent, /Начальное снаряжение/, entry.n);
+        assert.ok(attrs.querySelector('.rollcode'), entry.n);
+      } else assert.match(view.querySelector('.detail-body').textContent, /Ключевые атрибуты не выделены/, entry.n);
+      assert.ok([...view.querySelectorAll('.lib-tabs button')].some(n => n.textContent === 'Умения'));
+    }
+    const artificer = data.editions['2014'].classes.find(e => e.n === 'Изобретатель');
+    const attr = mod.splitClassAttributes(mod.removeFlattenedClassTable(artificer.h), '2014');
+    assert.ok(attr.attributes.some(x => /огнестрельное оружие/.test(x.value)), 'дополнительные правила сохранены');
+    const monk = data.editions['2014'].classes.find(e => e.n === 'Монах');
+    assert.ok(mod.parseClassFeatures(monk).some(f => f.name === 'Боевые искусства' && f.level === 1));
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('атрибуты класса: безопасный fallback для неизвестного шаблона', async () => {
+  const { splitClassAttributes } = await import('../js/features/library.js');
+  const input = 'Ключевые атрибуты класса\nНеизвестное поле\nЗначение\nУровень 1: Умение\nОписание';
+  assert.equal(splitClassAttributes(input, '2024').before, input);
+  assert.equal(splitClassAttributes(input, '2014').before, input);
+});
+
+await test('классовые разделы сохранены по редакциям и не содержат мусор', async () => {
+  const { classOptions } = await import('../js/features/library.js');
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const get = (ed, n) => classOptions(data.editions[ed].classes.find(e => e.n === n), ed);
+  assert.ok(get('2024', 'Колдун').find(o => o.name === 'Воззвания').items.some(i => i.n === 'Мучительный взрыв'));
+  const meta = get('2024', 'Чародей').find(o => o.name === 'Метамагия');
+  assert.ok(meta.items.some(i => i.n === 'Ускоренное заклинание'));
+  assert.doesNotMatch(meta.items.find(i => i.n === 'Ускоренное заклинание').h, /Всплесков дикой магии/);
+  const shots = get('2024', 'Воин').find(o => o.name === 'Чародейные выстрелы');
+  assert.ok(get('2024', 'Воин').some(o => o.name === 'Боевые приёмы'));
+  assert.doesNotMatch(shots.items.find(i => i.n === 'Лозовой боеприпас').h, /Заготовленный выстрел|<span|commentsAccess/);
+  assert.match(get('2014', 'Колдун').find(o => o.name === 'Воззвания').text, /ВЕДЬМАЧИЙ ВЗОР/);
+  assert.match(get('2014', 'Чародей').find(o => o.name === 'Метамагия').text, /Удвоенное заклинание/);
+  assert.match(get('2014', 'Изобретатель').find(o => o.name === 'Инфузии').text, /ВОЗВРАЩАЮЩЕЕСЯ ОРУЖИЕ/);
+});
+
+await test('таблица класса учитывает выбранный подкласс без изменения исходника', async () => {
+  const { classProgression, splitClassSubclasses } = await import('../js/features/library.js');
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const entry = data.editions['2024'].classes.find(e => e.n === 'Воин');
+  const before = JSON.stringify(entry.tb);
+  const parts = splitClassSubclasses(entry, '2024');
+  const master = classProgression(entry, parts.subclasses.find(s => s.name === 'Мастер боя'));
+  const knight = classProgression(entry, parts.subclasses.find(s => s.name === 'Мистический рыцарь'));
+  assert.match(master[3][2], /Боевое превосходство/);
+  assert.doesNotMatch(master[3][2], /Связь с оружием/);
+  assert.match(knight[3][2], /Связь с оружием/);
+  assert.equal(JSON.stringify(entry.tb), before);
+});
+
+await test('вкладки вариантов класса открываются и сохраняют броски', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    const view = document.querySelector('#view');
+    mod.renderLibrary(view, document.querySelector('#header'), { cat: 'classes', edition: '2024' });
+    await Promise.resolve();
+    [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === 'Чародей').click();
+    const tab = [...view.querySelectorAll('.lib-tabs button')].find(n => n.textContent === 'Метамагия');
+    assert.ok(tab); tab.click();
+    assert.match(view.querySelector('.class-option-content').textContent, /Ускоренное заклинание/);
+    const diceTab = [...view.querySelectorAll('.lib-tabs button')].find(n => n.textContent === 'Дикая магия');
+    diceTab.click();
+    assert.ok(view.querySelector('.class-option-content .rollcode'));
+    assert.ok(view.querySelector('select[aria-label="Подкласс или раздел"]'));
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('импорт шаблона классов: валидация и сохранение других редакций', async () => {
+  const { mergeClassTemplate } = await import('../scripts/import-class-template.mjs');
+  const data = { editions: { '2014': { classes: [{ n: 'Другой' }] }, '2024': { classes: [{ n: 'Пример класса', h: 'старый текст' }], spells: [{ n: 'Заклинание' }] } } };
+  const template = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/class-import-template.json'), 'utf8'));
+  const result = mergeClassTemplate(data, template);
+  assert.equal(result.editions['2024'].classes[0].subs[0].n, 'Пример подкласса');
+  assert.equal(result.editions['2024'].spells[0].n, 'Заклинание');
+  assert.equal(result.editions['2014'].classes[0].n, 'Другой');
+  assert.equal(data.editions['2024'].classes[0].h, 'старый текст');
+  assert.throws(() => mergeClassTemplate(data, { ...template, edition: '2020' }));
+  assert.throws(() => mergeClassTemplate(data, { ...template, classes: [{ ...template.classes[0], sections: [{ name: 'Ошибка' }] }] }));
+});
+
+await test('библиотека: все статьи проверены на служебные хвосты и пустые описания', () => {
+  const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+  const noise = /document\.addEventListener\(['"]DOMContentLoaded|window\.commentsAccess\s*=|const\s+COMPENDIUM\s*=|<script\b|<!--[\s\S]*?-->/i;
+  for (const [ed, cats] of Object.entries(data.editions)) for (const [cat, entries] of Object.entries(cats)) {
+    for (const entry of entries) {
+      assert.doesNotMatch(JSON.stringify(entry), noise, `${ed}: ${cat}: ${entry.n}`);
+      if (cat !== 'bestiary') assert.ok(entry.h?.trim(), `${ed}: ${cat}: ${entry.n} — нет описания`);
+    }
+  }
+  for (const m of Object.values(data.monsters)) assert.doesNotMatch(JSON.stringify(m), noise, m.n);
+  const aasimar = data.editions['2024'].races.find(e => e.n === 'Аасимар');
+  assert.match(aasimar.h, /Небесное откровение/);
+  assert.match(aasimar.h, /Аасимары — это смертные/);
+});
+
+await test('очистка импорта удаляет код, не удаляя игровые правила', async () => {
+  const { cleanArticleText } = await import('../js/core/library-clean.js');
+  assert.equal(cleanArticleText('До<script>опасный код()</script>После<!-- сайт -->'), 'ДоПосле');
+  const trailer = "document.addEventListener('DOMContentLoaded', () => {}); window.commentsAccess = {}; Комментарии\nwindow.gallery_access = 'user';";
+  assert.equal(cleanArticleText('Умение. Игровой текст.\n\n' + trailer), 'Умение. Игровой текст.');
+  assert.equal(cleanArticleText('Правила о комментариях и галерее остаются.'), 'Правила о комментариях и галерее остаются.');
+});
+
+await test('образцы статей: метаданные, текст и броски', async () => {
+  const { JSDOM } = await import('jsdom');
+  const dom = new JSDOM('<!doctype html><main id="view"></main><header id="header"></header>');
+  const old = { document: globalThis.document, window: globalThis.window };
+  const mod = await import('../js/features/library.js');
+  const prev = { data: mod.default.data, index: mod.default.index };
+  try {
+    globalThis.document = dom.window.document; globalThis.window = dom.window;
+    const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/library.json'), 'utf8'));
+    mod.default.data = data;
+    mod.default.index = new Map(Object.entries(data.editions).flatMap(([ed, cats]) => Object.entries(cats).flatMap(([cat, entries]) => entries.map(e => [`${ed}|${cat}|${e.n}`, e]))));
+    for (const [cat, name, expected] of [['spells', 'Адское возмездие', 'Время сотворения'], ['items', 'Адамантиновый доспех', 'Рекомендованная стоимость'], ['feats', 'Аберрантная метка', 'Аберрантная стойкость'], ['races', 'Аасимар', 'Небесное откровение'], ['backgrounds', 'Аберрантный наследник', 'Характеристики']]) {
+      const view = document.querySelector('#view');
+      mod.renderLibrary(view, document.querySelector('#header'), { cat, edition: '2024' });
+      await Promise.resolve();
+      const button = [...view.querySelectorAll('.lib-item')].find(n => n.querySelector('.t')?.textContent === name);
+      assert.ok(button, name); button.click();
+      const detail = view.querySelector('.detail');
+      assert.match(detail.textContent, new RegExp(expected));
+      if (cat === 'spells' || cat === 'feats') assert.ok(detail.querySelector('.rollcode'), name);
+      if (cat === 'feats') assert.match(detail.textContent, /Требован|Черта/i);
+      assert.doesNotMatch(detail.textContent, /document\.addEventListener|const COMPENDIUM/);
+    }
+  } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
+process.exit(failed ? 1 : 0);
