@@ -4,7 +4,7 @@
 // ============================================================
 
 import { uid, todayISO, nowISO } from '../core/util.js';
-import { Campaign, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
+import { Campaign, applyDemoPortraits, applyDemoNpcPortraits, applyDemoMapPortraits, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
 import { db } from '../core/db.js';
 
 export const DEMO_ID = 'demo';
@@ -101,8 +101,8 @@ export async function seedDemo() {
       color: '#a487c9',
     },
   ];
-  // портреты-эмблемы
   c.heroes = heroes;
+  applyDemoPortraits(c);
 
   // ---------- НПС ----------
   c.npcs = [
@@ -162,6 +162,7 @@ export async function seedDemo() {
       color: '#7c2a2c',
     },
   ];
+  applyDemoNpcPortraits(c);
   // связи
   c.relations = {
     nodes: [
@@ -268,6 +269,7 @@ export async function seedDemo() {
   map2.pins = [{ id: uid('pin_'), x: 21.5, y: 12.2, title: 'Колодец', text: 'Песня складывается в имя «Мира». Если бросить в колодец монету — она исчезает, не долетев до дна.' }];
 
   c.maps = [map1, map2];
+  applyDemoMapPortraits(c);
   c.meta.activeMapId = map1.id;
 
   // ---------- сцены ----------

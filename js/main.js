@@ -65,7 +65,7 @@ function buildRail() {
   const active = Router.parse().path;
   rail.replaceChildren(
     el('div', { class: 'rail-brand', onclick: () => Router.go('home'), style: { cursor: 'pointer' } },
-      el('img', { src: 'assets/img/logo.svg', alt: '', onerror: (e) => e.target.replaceWith(el('span', { style: { fontSize: '24px' } }, '🔥')) }),
+      el('span', { class: 'theme-logo', 'aria-hidden': 'true' }),
       el('div', {},
         el('div', { class: 'name' }, 'EmberKeeper'),
         el('div', { class: 'sub' }, 'стол мастера'),
@@ -541,11 +541,10 @@ async function bootApp() {
     // service worker перехватывает управление, перезагружаем страницу один раз —
     // иначе «обновил, а ничего не изменилось».
     const hadController = !!navigator.serviceWorker.controller;
-    let reloaded = sessionStorage.getItem('emberkeeper.swReload') === '1';
+    let reloaded = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (!hadController || reloaded) return;
       reloaded = true;
-      sessionStorage.setItem('emberkeeper.swReload', '1');
       location.reload();
     });
     navigator.serviceWorker.register('sw.js').then((reg) => {

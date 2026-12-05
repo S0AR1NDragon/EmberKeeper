@@ -2,9 +2,9 @@
 // EmberKeeper · библиотека dnd.su: поиск, фильтры, статьи, статблоки
 // ============================================================
 
-import { el, icon, artIcon, debounce } from '../core/util.js';
+import { el, icon, artIcon, debounce, imageToDataURL } from '../core/util.js';
 import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
-import { App, bus } from '../core/store.js';
+import { App, bus, flush } from '../core/store.js';
 import { quickRoll, parseFormula } from './dice.js';
 import { cleanArticleText } from '../core/library-clean.js';
 
@@ -28,6 +28,80 @@ export const MONSTER_COLORS = {
   'Фея': '#2f6b5f', 'Дракон': '#7a4a1f', 'Небожитель': '#b08b3a', 'Планарий': '#6a5a9a',
   'Монстр': '#6b4a3a',
 };
+
+// Изображения-заглушки хранятся в оболочке и доступны без сети.
+export const MONSTER_PORTRAITS = {
+  'Нежить': 'undead.jpg', 'Аберрация': 'aberration.jpg', 'Дракон': 'dragon.jpg',
+  'Зверь': 'beast.jpg', 'Животное': 'beast.jpg', 'Монстр': 'beast.jpg',
+  'Великан': 'giant.jpg', 'Гоблиноид': 'giant.jpg', 'Исчадие': 'fiend.jpg',
+  'Конструкт': 'construct.jpg', 'Растение': 'plant.jpg', 'Элементаль': 'elemental.jpg',
+  'Небожитель': 'celestial.jpg', 'Фея': 'celestial.jpg', 'Планарий': 'celestial.jpg', 'Слизь': 'ooze.svg',
+};
+export function monsterImageKey(m, edition = '') {
+  return m.id ? JSON.stringify(['homebrew', String(m.id)]) : JSON.stringify(['official', String(edition || m.ed || '2014'), String(m.n || '')]);
+}
+export function monsterDefaultImage(m) {
+  if (m.mt === 'Гуманоид') return 'assets/img/ui-art/user.png';
+  return 'assets/img/bestiary/' + (MONSTER_PORTRAITS[m.mt] || 'beast.jpg');
+}
+export function monsterImage(m, edition = '', campaign = App.c) {
+  const stored = campaign?.meta?.monsterImages?.[monsterImageKey(m, edition)];
+  return typeof stored === 'string' && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(stored) ? stored : monsterDefaultImage(m);
+}
+
+// Картинки принадлежат кампании, входят в резервную копию и не меняют справочник.
+export function monsterPortraitEditor(m, edition = '') {
+  const campaign = App.c;
+  const key = monsterImageKey(m, edition);
+  const preview = el('img', { class: 'monster-portrait-image', src: monsterImage(m, edition, campaign), alt: `Изображение: ${m.n || 'существо'}` });
+  const status = el('div', { class: 'tiny muted', 'aria-live': 'polite' });
+  const file = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', class: 'monster-portrait-file', 'aria-label': 'Выбрать изображение существа' });
+  const updateStatus = () => { status.textContent = campaign?.meta?.monsterImages?.[key] ? 'Своя картинка · сохранена в кампании' : 'Заглушка по типу · можно заменить'; };
+  async function save(value) {
+    if (!campaign) return;
+    const images = campaign.meta.monsterImages || (campaign.meta.monsterImages = {});
+    const old = images[key];
+    if (value) images[key] = value; else delete images[key];
+    try {
+      await campaign.saveMeta();
+      await flush(`campaign:${campaign.id}:meta`);
+      preview.src = monsterImage(m, edition, campaign);
+      updateStatus();
+    } catch (error) {
+      if (old) images[key] = old; else delete images[key];
+      campaign.saveMeta();
+      toast('Не удалось сохранить изображение: ' + error.message, { type: 'err' });
+    }
+  }
+  file.addEventListener('change', async () => {
+    const selected = file.files?.[0];
+    if (!selected) return;
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(selected.type) || selected.size > 8 * 1024 * 1024) {
+      toast('Выберите PNG, JPEG, WebP или GIF размером до 8 МБ', { type: 'warn' }); file.value = ''; return;
+    }
+    status.textContent = 'Обработка изображения…';
+    try {
+      const data = await imageToDataURL(selected, 384, .8);
+      if (!/^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(data) || data.length > 500000) throw new Error('картинка слишком большая или не поддерживается');
+      await new Promise((resolve, reject) => {
+        const img = new Image();
+        const timer = setTimeout(() => reject(new Error('не удалось прочитать картинку')), 3000);
+        img.onload = () => { clearTimeout(timer); img.naturalWidth && img.naturalHeight ? resolve() : reject(new Error('пустая картинка')); };
+        img.onerror = () => { clearTimeout(timer); reject(new Error('повреждённая картинка')); };
+        img.src = data;
+      });
+      await save(data);
+    } catch (error) { updateStatus(); toast('Не удалось загрузить изображение: ' + error.message, { type: 'err' }); }
+    file.value = '';
+  });
+  updateStatus();
+  return el('div', { class: 'monster-portrait-editor' },
+    preview, el('div', { class: 'monster-portrait-controls' },
+      el('div', { class: 'row tight' },
+        el('button', { class: 'btn sm', type: 'button', onclick: () => file.click() }, icon('image'), 'Заменить картинку'),
+        el('button', { class: 'btn sm', type: 'button', onclick: () => save('') }, icon('undo'), 'Вернуть заглушку')),
+      status, el('div', { class: 'tiny muted' }, 'Новые фишки на карте получат эту картинку; уже добавленные не меняются.'), file));
+}
 
 const library = {
   data: null,
@@ -85,7 +159,7 @@ function matches(hay, q) {
 // ---------------- страница ----------------
 
 export function renderLibrary(view, header, opts = {}) {
-  const { cat: initialCat = 'spells', edition: initialEd = '2014', q: initialQ = '' } = opts || {};
+  const { cat: initialCat = 'spells', edition: initialEd = '2014', q: initialQ = '' } = { ...header?.params, ...opts };
   view.classList.add('no-scroll');
   const state = {
     cat: CATS.some(c => c.id === initialCat) ? initialCat : 'spells',
@@ -449,7 +523,7 @@ export function renderLibrary(view, header, opts = {}) {
   }
 
   function renderMonsterDetail(entry) {
-    const m = library.monster(entry.n, state.ed) || {};
+    const m = { ...entry, ...(library.monster(entry.n, state.ed) || {}) };
     const color = MONSTER_COLORS[m.mt] || '#6b4a3a';
     const abil = m.abilities || {};
     const mod = (v) => Math.floor(((v || 10) - 10) / 2);
@@ -459,7 +533,7 @@ export function renderLibrary(view, header, opts = {}) {
 
     const head = el('div', { class: 'monster-head' },
       el('div', { class: 'monster-title-row' },
-        el('div', { class: 'monster-emblem', style: { background: color } }, icon(iconForType(m.mt))),
+        el('img', { class: 'monster-emblem monster-emblem-image', src: monsterImage(m, state.ed), alt: '' }),
         el('div', {},
           el('h2', { class: 'detail-title' }, m.n || entry.n),
           el('div', { class: 'detail-en' }, [m.size, m.mt, m.e].filter(Boolean).join(' · ') || entry.e || ''),
@@ -470,6 +544,7 @@ export function renderLibrary(view, header, opts = {}) {
           m.xp ? el('span', { class: 'x' }, `${m.xp} оп`): null,
         ),
       ),
+      monsterPortraitEditor(m, state.ed),
       el('div', { class: 'monster-stats' },
         stat('КД', m.ac || '—'),
         stat('Хиты', m.hp || '—'),
@@ -512,7 +587,7 @@ export function renderLibrary(view, header, opts = {}) {
     }
 
     const foot = el('div', { class: 'detail-actions' },
-      btn('На карту', { icon: 'map', cls: 'primary', onClick: () => addMonsterToMap(m) }),
+      btn('На карту', { icon: 'map', cls: 'primary', onClick: () => addMonsterToMap(m, state.ed) }),
       btn('В инициативу', { icon: 'clash', onClick: () => addMonsterToInit(m) }),
       btn('Своя версия', { icon: 'edit', onClick: () => openHomebrewFrom(m) }),
     );
@@ -827,14 +902,14 @@ export function classFeaturesByLevel(feats) {
 
 // ---------------- действия из статьи ----------------
 
-export function addMonsterToMap(m) {
+export function addMonsterToMap(m, edition = '') {
   const c = App.c;
   if (!c) return;
   const map = c.activeMap;
   if (!map) return;
   const { newToken } = window.__emberModel;
   const t = newToken({
-    name: m.n, type: 'mob', refId: m.n,
+    name: m.n, type: 'mob', refId: m.n, image: monsterImage(m, edition, c),
     hp: m.hp || 10, maxHp: m.hp || 10, ac: m.ac || 10, init: m.init || 0,
     cells: m.size === 'Большой' ? 2 : m.size === 'Огромный' ? 3 : m.size === 'Громадный' ? 4 : 1,
     color: MONSTER_COLORS[m.mt] || '#7c2a2c',
@@ -885,6 +960,7 @@ export async function openLibraryEntry(ed, cat, name) {
   if (cat === 'bestiary') {
     const m = entry;
     fakeHost.append(el('h2', { class: 'detail-title' }, m.n),
+      monsterPortraitEditor(m, ed),
       el('div', { class: 'chips' }, badge('ОП ' + (m.cr || '—'), 'gold'), badge(m.mt || ''), badge(m.size || '')),
       el('div', { class: 'monster-stats', style: { marginTop: '12px' } },
         statBox('КД', m.ac), statBox('Хиты', m.hp), statBox('Инициатива', m.init)),

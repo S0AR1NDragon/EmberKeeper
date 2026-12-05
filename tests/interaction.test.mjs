@@ -156,6 +156,26 @@ for (let i = 0; i < c.initiative.length; i++) {
 }
 check('инициатива: после круга раунд увеличился', () => c.meta.round === roundBefore + 1);
 
+/* ---------- смерть и оживление из инициативы ---------- */
+{
+  const tokens = c.maps[0].tokens;
+  const decoy = { id: 'bone-test-decoy', type: 'mob', hp: 12, maxHp: 12, x: 1, y: 1, cells: 1 };
+  const actual = { id: 'bone-test-target', type: 'npc', role: 'ally', hp: 12, maxHp: 12, x: 2, y: 1, cells: 1, dead: false };
+  // У старого токена без refId не должно случайно совпасть отсутствие heroId.
+  tokens.unshift(decoy); tokens.push(actual);
+  const combatant = { id: 'bone-test-initiative', tokenId: actual.id, name: 'Проверка останков', hp: 12, maxHp: 12, init: 4, isPc: false };
+  c.initiative.push(combatant);
+  await init.renderInitiative(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
+  let hp = view.querySelector('#init-bone-test-initiative .hp-inline input');
+  if (hp) { hp.value = '0'; hp.dispatchEvent(new window.Event('change')); }
+  check('инициатива: ноль хитов создаёт останки нужного союзника', () => !!hp && actual.dead === true && decoy.hp === 12 && !decoy.dead);
+  hp = view.querySelector('#init-bone-test-initiative .hp-inline input');
+  if (hp) { hp.value = '4'; hp.dispatchEvent(new window.Event('change')); }
+  check('инициатива: лечение возвращает облик', () => actual.hp === 4 && actual.dead === false);
+  c.initiative = c.initiative.filter(cb => cb !== combatant);
+  c.maps[0].tokens = tokens.filter(t => t !== decoy && t !== actual);
+}
+
 /* ---------- урон через модель ---------- */
 const target = c.initiative.find((x) => x.maxHp > 10);
 const hp0 = target.hp;
@@ -218,6 +238,132 @@ if (xp1 > xp0) {
   check('карта: Delete без выделения не падает', () => true);
   // экран уходит — экземпляр обязан снять свои обработчики с document
   mapInst?.destroy?.();
+}
+
+/* ---------- портреты старых фишек и экран игроков ---------- */
+{
+  const { campaignSnapshot } = await import(url('js/features/live.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const hero = c.heroes[0], npc = c.npcs[0];
+  const oldHeroPortrait = hero.portrait, oldNpcPortrait = npc.portrait;
+  const existing = m.tokens.slice();
+  hero.portrait = 'assets/img/demo/serena.jpg'; npc.portrait = 'assets/img/demo/ivar.jpg';
+  const h = { id: 'portrait-test-h', type: 'player', refId: hero.id, image: '', x: 1, y: 1, cells: 1 };
+  const n = { id: 'portrait-test-n', type: 'npc', refId: npc.id, image: '', x: 2, y: 2, cells: 1 };
+  const custom = { id: 'portrait-test-c', type: 'npc', refId: npc.id, image: 'data:image/png;base64,custom', x: 3, y: 3, cells: 1 };
+  m.tokens.push(h, n, custom);
+  const exposed = buildExposure(campaignSnapshot()).maps.find(map => map.id === m.id);
+  check('карта: портреты старых фишек героев и НПС доходят до игроков', () => exposed.tokens.find(t => t.id === h.id).image === hero.portrait && exposed.tokens.find(t => t.id === n.id).image === npc.portrait && exposed.tokens.find(t => t.id === custom.id).image === custom.image);
+  const canvas = document.createElement('canvas');
+  const render = mapMod.createMapRenderer(canvas, { doc: m, view: { ox: 0, oy: 0, zoom: 1 } });
+  render.tokenImage(h); render.tokenImage(n);
+  check('карта: рендерер загружает портреты старых фишек', () => render.state.tokenImages.has(hero.portrait) && render.state.tokenImages.has(npc.portrait));
+  render.destroy();
+  m.tokens = existing; hero.portrait = oldHeroPortrait; npc.portrait = oldNpcPortrait;
+}
+
+/* ---------- иллюстрации предметов карты ---------- */
+{
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'); const drawn = [];
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'drawImage' ? image => { if (image?.url) drawn.push(image.url); } : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const doc = { cols: 5, rows: 5, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {},
+    tokens: [], walls: [], props: [{ x: 1, y: 1, cells: 1, icon: 'chest' }, { x: 2, y: 1, cells: 1, icon: 'potion', image: 'data:image/png;base64,custom' }], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  await wait(30); rend.paint();
+  check('предметы: встроенный арт и собственная картинка отображаются на карте', () => drawn.includes('assets/img/props/chest.jpg') && drawn.includes('data:image/png;base64,custom'));
+  rend.destroy(); globalThis.Image = previousImage;
+}
+
+/* ---------- останки поверженных персонажей ---------- */
+{
+  check('останки: только для неигровых персонажей, не предметов', () =>
+    mapMod.isDeadCreature({ type: 'mob', dead: true }) && mapMod.isDeadCreature({ type: 'npc', role: 'ally', dead: true }) &&
+    !mapMod.isDeadCreature({ type: 'player', dead: true }) && !mapMod.isDeadCreature({ type: 'mob', role: 'object', dead: true }) &&
+    !mapMod.isDeadCreature({ type: 'mob', dead: false }));
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'), drawn = [], rotations = [], scales = []; let strokes = 0;
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'drawImage' ? (...args) => { if (args[0]?.url) drawn.push(args); } : k === 'rotate' ? angle => { rotations.push(angle); } : k === 'scale' ? (...args) => { scales.push(args); } : k === 'stroke' ? () => { strokes++; } : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const dead = { id: 'bones', type: 'npc', role: 'ally', x: 1, y: 1, cells: 2, remainsStyle: 'remains-titan-1', remainsRotation: 90, remainsFlip: 'horizontal', dead: true, image: 'data:image/png;base64,portrait', auraOn: true };
+  const doc = { cols: 6, rows: 6, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {}, tokens: [dead], walls: [], props: [], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 }, asPlayer: true });
+  await wait(40); doc.tokens = []; strokes = 0; rend.paint(); const baselineStrokes = strokes; doc.tokens = [dead]; drawn.length = 0; strokes = 0; rend.paint();
+  check('останки: видны игрокам без портрета и рамки, масштабируются по клеткам', () => {
+    const remains = drawn.find(args => args[0].url === 'assets/img/props/remains-titan-1.png');
+    return !!remains && remains[3] > 64 * 2 && !drawn.some(args => args[0].url === dead.image) && strokes === baselineStrokes;
+  });
+  check('останки: поворот применяется к изображению', () => rotations.some(angle => Math.abs(angle - Math.PI / 2) < 1e-9));
+  check('останки: отражение применяется к изображению', () => scales.some(([x, y]) => x === -1 && y === 1));
+  dead.dead = false; drawn.length = 0; rend.paint(); await wait(40); drawn.length = 0; rend.paint();
+  check('останки: после оживления возвращается исходный портрет', () => drawn.some(args => args[0].url === dead.image) && !drawn.some(args => args[0].url === 'assets/img/props/remains-titan-1.png'));
+  rend.destroy(); globalThis.Image = previousImage;
+}
+
+/* ---------- непрозрачность останков скрытых фишек ---------- */
+{
+  const oldImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; this.complete = true; } set src(v) { this.url = v; queueMicrotask(() => this.onload?.()); } };
+  const canvas = document.createElement('canvas'), alphas = [], labels = [], stack = []; let alpha = 1;
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'save' ? () => { stack.push(alpha); } : k === 'restore' ? () => { alpha = stack.pop() ?? 1; }
+        : k === 'drawImage' ? img => { if (img?.url?.includes('/remains')) alphas.push(alpha); }
+          : k === 'fillText' ? text => { labels.push(text); } : () => {},
+    set: (_, k, v) => { if (k === 'globalAlpha') alpha = v; return true; } });
+  canvas.getContext = () => ctx;
+  const dead = { id: 'test', type: 'mob', x: 1, y: 1, cells: 1, dead: true, remainsStyle: 'remains' };
+  const doc = { cols: 4, rows: 4, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {}, tokens: [dead], walls: [], props: [], templates: [], lights: [] };
+  const r = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  await wait(30); alphas.length = 0; r.paint(); const ordinary = alphas.at(-1);
+  dead.hidden = true; alphas.length = 0; labels.length = 0; r.paint();
+  check('останки: скрытые и обычные одинаково непрозрачны для мастера', () => ordinary === 1 && alphas.at(-1) === 1 && labels.includes('◌'));
+  r.destroy();
+  const player = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 }, asPlayer: true });
+  await wait(30); alphas.length = 0; player.paint();
+  check('останки: скрытый токен не виден игрокам', () => alphas.length === 0);
+  player.destroy(); globalThis.Image = oldImage;
+}
+
+/* ---------- таймер анимации карты ---------- */
+{
+  const canvas = document.createElement('canvas');
+  const oldHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  Object.defineProperty(document, 'hidden', { configurable: true, value: false });
+  const previousImage = globalThis.Image;
+  globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; } set src(value) { this.url = value; queueMicrotask(() => this.onload?.()); } };
+  let paints = 0, rotation = 0; const rotations = [], ringFrames = [], stack = [];
+  const ctx = new Proxy({}, { get: (_, k) => k === 'measureText' ? () => ({ width: 10 })
+    : k === 'createLinearGradient' || k === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : k === 'clearRect' ? () => { paints++; } : k === 'save' ? () => stack.push(rotation)
+        : k === 'restore' ? () => { rotation = stack.pop() ?? 0; }
+          : k === 'rotate' ? angle => { rotation += angle; rotations.push(angle); }
+            : k === 'drawImage' ? image => { if (image?.url?.endsWith('/radiance-ring.png')) ringFrames.push(rotation); }
+              : () => {}, set: () => true });
+  canvas.getContext = () => ctx;
+  const doc = { cols: 5, rows: 5, gridSize: 64, feetPerCell: 5, gridVisible: false, fogOn: false, layers: {},
+    tokens: [{ type: 'mob', x: 1, y: 1, cells: 1, auraOn: true, auraStyle: 'radiance', auraFt: 5 }], walls: [], props: [], templates: [], lights: [] };
+  const rend = mapMod.createMapRenderer(canvas, { doc, view: { ox: 0, oy: 0, zoom: 1 } });
+  const initial = paints;
+  await wait(230);
+  check('ауры: карта автоматически обновляет кадры', () => paints > initial + 1);
+  check('священный свет: на карте меняется изображение между кадрами', () => ringFrames.length >= 2 && new Set(ringFrames).size > 1 && rotations.every(a => Math.abs(a) <= 2 * Math.PI));
+  doc.tokens[0].auraAnimated = false; rend.paint(); const frozen = paints; await wait(160);
+  check('ауры: отключение останавливает таймер', () => paints === frozen);
+  ringFrames.length = 0; rend.paint(); await wait(70); rend.paint();
+  check('ауры: отключённая анимация показывает один и тот же кадр', () => ringFrames.length >= 2 && new Set(ringFrames).size === 1);
+  doc.tokens[0].auraAnimated = true; rend.paint(); const resumed = paints; await wait(160);
+  check('ауры: после включения кадры снова обновляются', () => paints > resumed + 1);
+  rend.destroy(); globalThis.Image = previousImage; const stopped = paints; await wait(160);
+  check('ауры: таймер останавливается после закрытия карты', () => paints === stopped);
+  if (oldHidden) Object.defineProperty(document, 'hidden', oldHidden); else delete document.hidden;
 }
 
 /* ---------- карта: наглядное управление ---------- */
@@ -320,6 +466,53 @@ if (xp1 > xp0) {
   await wait(80);
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
+  const roleSelect = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'enemy') && [...s.options].some(o => o.value === 'object'));
+  check('карта: выбор формы по роли доступен', () => !!roleSelect);
+  tok.type = 'mob';
+  if (roleSelect) { roleSelect.value = 'enemy'; roleSelect.dispatchEvent(new window.Event('change')); }
+  const frameInput = view.querySelector('input[aria-label="Цвет рамки токена"]');
+  check('карта: выбор цвета рамки доступен', () => !!frameInput);
+  if (frameInput) { frameInput.value = '#3579ac'; frameInput.dispatchEvent(new window.Event('change')); }
+  const frameStyle = view.querySelector('select[aria-label="Материал рамки токена"]');
+  if (frameStyle) { frameStyle.value = 'wood'; frameStyle.dispatchEvent(new window.Event('change')); }
+  const remainsSelect = view.querySelector('select[aria-label="Вид останков"]');
+  if (remainsSelect) { remainsSelect.value = 'remains-titan-2'; remainsSelect.dispatchEvent(new window.Event('change')); }
+  const remainsRotation = view.querySelector('select[aria-label="Поворот останков"]');
+  if (remainsRotation) { remainsRotation.value = '135'; remainsRotation.dispatchEvent(new window.Event('change')); }
+  const remainsFlip = view.querySelector('select[aria-label="Отражение останков"]');
+  if (remainsFlip) { remainsFlip.value = 'both'; remainsFlip.dispatchEvent(new window.Event('change')); }
+  const specialFrame = view.querySelector('select[aria-label="Особая рамка"]');
+  if (specialFrame) { specialFrame.value = 'boss-infernal'; specialFrame.dispatchEvent(new window.Event('change')); }
+  const auraStyle = view.querySelector('select[aria-label="Вид ауры"]');
+  if (auraStyle) { auraStyle.value = 'tentacles'; auraStyle.dispatchEvent(new window.Event('change')); }
+  const auraColor = view.querySelector('input[aria-label="Цвет ауры"]');
+  if (auraColor) { auraColor.value = '#7744bb'; auraColor.dispatchEvent(new window.Event('change')); }
+  const auraToggle = [...view.querySelectorAll('label.check')].find(el => el.textContent.trim() === 'Аура')?.querySelector('input');
+  if (auraToggle) { auraToggle.checked = true; auraToggle.dispatchEvent(new window.Event('change')); }
+  const animAura = view.querySelector('input[aria-label="Анимация ауры"]');
+  if (animAura) { animAura.checked = false; animAura.dispatchEvent(new window.Event('change')); }
+  const dashedAura = view.querySelector('input[aria-label="Пунктирная граница ауры"]');
+  if (dashedAura) { dashedAura.checked = true; dashedAura.dispatchEvent(new window.Event('change')); }
+  const transparency = view.querySelector('input[aria-label="Прозрачность ауры"]');
+  if (transparency) { transparency.value = '60'; transparency.dispatchEvent(new window.Event('input', { bubbles: true })); transparency.dispatchEvent(new window.Event('change')); }
+  const dashTransparency = view.querySelector('input[aria-label="Прозрачность пунктира"]');
+  if (dashTransparency) { dashTransparency.value = '70'; dashTransparency.dispatchEvent(new window.Event('input', { bubbles: true })); dashTransparency.dispatchEvent(new window.Event('change')); }
+  check('карта: доступны материалы и анимированные ауры', () => !!frameStyle && !!auraStyle && !!auraColor && !!auraToggle && tok.frameStyle === 'wood' && tok.specialFrame === 'boss-infernal' && tok.remainsStyle === 'remains-titan-2' && tok.remainsRotation === 135 && tok.remainsFlip === 'both' && tok.auraStyle === 'tentacles' && tok.auraOn && !!animAura && tok.auraAnimated === false && tok.auraDashed && tok.auraOpacity === .4 && !!dashTransparency && Math.abs(tok.auraDashOpacity - .3) < 1e-9);
+  await wait(500);
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const visible = buildExposure({ maps: [m] }).maps[0].tokens.find(t => t.id === tok.id);
+  check('карта: роль и цвет сохраняются и передаются игрокам', () => tok.role === 'enemy' && tok.frameColor === '#3579ac' && visible?.role === 'enemy' && visible.frameColor === '#3579ac' && visible.frameStyle === 'wood' && visible.specialFrame === 'boss-infernal' && visible.remainsStyle === 'remains-titan-2' && visible.remainsRotation === 135 && visible.remainsFlip === 'both' && visible.auraOn && visible.auraAnimated === false && visible.auraStyle === 'tentacles' && visible.auraColor === '#7744bb' && visible.auraDashed && visible.auraOpacity === .4 && Math.abs(visible.auraDashOpacity - .3) < 1e-9);
+  const { flushAll, Campaign } = await import(url('js/core/store.js'));
+  await flushAll(); const persisted = new Campaign(c.id); await persisted.load();
+  check('карта: роль и рамка переживают перезагрузку', () => persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraStyle === 'tentacles' && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraAnimated === false && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsRotation === 135 && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsFlip === 'both' && Math.abs(persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraDashOpacity - .3) < 1e-9);
+  const resetAura = [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Сбросить цвет');
+  resetAura?.click();
+  check('карта: сброс возвращает стандартный цвет текущей ауры', () => tok.auraColor === '#8258a7');
+  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Оформление')?.click();
+  await wait(200);
+  const designer = document.querySelector('[role="dialog"]');
+  check('оформление токена: доступны материалы и виды аур', () => !!designer?.querySelector('select[aria-label="Особая рамка"]') && !!designer?.querySelector('select[aria-label="Материал рамки"]') && !!designer?.querySelector('select[aria-label="Вид ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность пунктира"]') && !!designer?.querySelector('input[aria-label="Анимация ауры"]') && !!designer?.querySelector('select[aria-label="Вид останков"]') && !!designer?.querySelector('select[aria-label="Поворот останков"]') && !!designer?.querySelector('select[aria-label="Отражение останков"]'));
+  designer?.querySelector('button[aria-label="Закрыть"]')?.click();
   m.tokens = m.tokens.filter((t) => t !== tok);
   mapInst?.destroy?.();
 }
@@ -514,6 +707,53 @@ check('демо: у связей есть типы', () => {
   const exposed = buildExposure({ meta: { clock: { name: 'Секрет', visible: false }, clocks: [{ name: 'Открытая', max: 12, value: 4 }, { name: 'Скрытая', visible: false }] } });
   check('шкалы: сервер не раскрывает скрытые шкалы', () => exposed.meta.clocks.length === 1 && exposed.meta.clocks[0].name === 'Открытая' && !JSON.stringify(exposed).includes('Секрет') && !JSON.stringify(exposed).includes('Скрытая'));
   c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.clockGroups = originalGroups; c.meta.stageMode = oldStage;
+}
+
+/* ---------- портреты бестиария ---------- */
+{
+  const { monsterDefaultImage, monsterImage, monsterImageKey, monsterPortraitEditor, addMonsterToMap } = await import(url('js/features/library.js'));
+  const { Campaign: SavedCampaign, flushAll } = await import(url('js/core/store.js'));
+  const { buildExposure } = await import(url('server-room.mjs'));
+  const originalImages = c.meta.monsterImages;
+  c.meta.monsterImages = {};
+  const zombie = { n: 'Тестовый зомби', mt: 'Нежить', ed: '2014', hp: 10, ac: 8 };
+  const other = { n: 'Другой зомби', mt: 'Нежить', ed: '2014', hp: 10, ac: 8 };
+  const enemy = { n: 'Аберация', mt: 'Аберрация', ed: '2014', hp: 10, ac: 8 };
+  const beforeTokens = [...c.activeMap.tokens];
+  check('портреты: нежить и аберрация получают разные заглушки', () => monsterDefaultImage(zombie).includes('undead.jpg') && monsterDefaultImage(enemy).includes('aberration.jpg'));
+  const editor = monsterPortraitEditor(zombie, '2014');
+  document.body.append(editor);
+  const oldImage = globalThis.Image;
+  globalThis.Image = class {
+    constructor() { this.width = 1; this.height = 1; this.naturalWidth = 1; this.naturalHeight = 1; }
+    set src(value) { this._src = value; queueMicrotask(() => this.onload?.()); }
+    get src() { return this._src; }
+  };
+  const upload = editor.querySelector('input[type=file]');
+  const image = new window.File(['fake-png'], 'portrait.png', { type: 'image/png' });
+  Object.defineProperty(upload, 'files', { configurable: true, value: [image] });
+  upload.dispatchEvent(new window.Event('change'));
+  await wait(150);
+  const custom = monsterImage(zombie, '2014');
+  check('портреты: картинка выбранного монстра сохранена отдельно', () => custom.startsWith('data:image/png;base64,') && monsterImage(other, '2014') === monsterDefaultImage(other) && monsterImage(zombie, '2024') === monsterDefaultImage(zombie));
+  addMonsterToMap(zombie, '2014');
+  check('портреты: своя картинка переносится на карту и игрокам', () => {
+    const token = c.activeMap.tokens.at(-1);
+    const exposed = buildExposure({ maps: [c.activeMap] });
+    return token.image === custom && exposed.maps[0].tokens.find(t => t.id === token.id)?.image === custom;
+  });
+  await flushAll();
+  const saved = new SavedCampaign(c.id); await saved.load();
+  const backup = await c.exportAll();
+  check('портреты: картинка входит в кампанию и резервную копию', () => saved.meta.monsterImages[monsterImageKey(zombie, '2014')] === custom && backup.data.meta.monsterImages[monsterImageKey(zombie, '2014')] === custom);
+  editor.querySelectorAll('button')[1].click(); await wait(150);
+  check('портреты: сброс возвращает типовую заглушку', () => monsterImage(zombie, '2014') === monsterDefaultImage(zombie));
+  addMonsterToMap(enemy, '2014');
+  check('портреты: заглушка переносится на карту', () => c.activeMap.tokens.at(-1).image === monsterDefaultImage(enemy));
+  globalThis.Image = oldImage;
+  editor.remove(); c.activeMap.tokens = beforeTokens; c.saveMaps();
+  if (originalImages === undefined) delete c.meta.monsterImages; else c.meta.monsterImages = originalImages;
+  c.saveMeta();
 }
 
 /* ---------- настройки внешнего вида ---------- */

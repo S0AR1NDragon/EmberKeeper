@@ -6,6 +6,52 @@
 import { db, settings } from './db.js';
 import { uid, deepClone, nowISO } from './util.js';
 
+// Одноразовое обновление только встроенной демонстрационной кампании.
+const DEMO_PORTRAITS = {
+  'Серена Дюбуа': 'assets/img/demo/serena.jpg',
+  'Тарн Каменный Флаг': 'assets/img/demo/tarn.jpg',
+  'Лира Совиный Ветер': 'assets/img/demo/lyra.jpg',
+  'Олли Гром': 'assets/img/demo/ollie.jpg',
+};
+export function applyDemoPortraits(campaign) {
+  if (campaign.id !== 'demo' || campaign.meta.demoPortraitsInstalled) return false;
+  for (const hero of campaign.heroes) {
+    if (!hero.portrait && DEMO_PORTRAITS[hero.name]) hero.portrait = DEMO_PORTRAITS[hero.name];
+  }
+  campaign.meta.demoPortraitsInstalled = true;
+  return true;
+}
+
+const DEMO_NPC_PORTRAITS = {
+  'Староста Ивар': 'assets/img/demo/ivar.jpg',
+  'Бран Бронзовый': 'assets/img/demo/bran.jpg',
+  'Мира': 'assets/img/demo/mira.jpg',
+  'Сестра Вейн': 'assets/img/demo/vayne.jpg',
+  'Соловей': 'assets/img/demo/nightingale.jpg',
+};
+export function applyDemoNpcPortraits(campaign) {
+  if (campaign.id !== 'demo' || campaign.meta.demoNpcPortraitsInstalled) return false;
+  for (const npc of campaign.npcs) {
+    if (!npc.portrait && DEMO_NPC_PORTRAITS[npc.name]) npc.portrait = DEMO_NPC_PORTRAITS[npc.name];
+  }
+  campaign.meta.demoNpcPortraitsInstalled = true;
+  return true;
+}
+
+const DEMO_MONSTER_PORTRAITS = {
+  'Гоблин-разведчик': 'assets/img/ui-art/user.png',
+  'Скелет-страж': 'assets/img/bestiary/undead.jpg',
+  'Гигантская крыса': 'assets/img/bestiary/beast.jpg',
+};
+export function applyDemoMapPortraits(campaign) {
+  if (campaign.id !== 'demo' || campaign.meta.demoMapPortraitsInstalled) return false;
+  for (const map of campaign.maps) for (const token of map.tokens || []) {
+    if (token.type === 'mob' && !token.image && DEMO_MONSTER_PORTRAITS[token.name]) token.image = DEMO_MONSTER_PORTRAITS[token.name];
+  }
+  campaign.meta.demoMapPortraitsInstalled = true;
+  return true;
+}
+
 const listeners = new Map();
 
 export const bus = {
@@ -167,6 +213,13 @@ export const App = {
     if (!reg?.list?.some(c => c.id === id)) throw new Error('Кампания не найдена в списке.');
     const campaign = new Campaign(id);
     await campaign.load();
+    const heroesUpdated = applyDemoPortraits(campaign);
+    const npcsUpdated = applyDemoNpcPortraits(campaign);
+    const mapsUpdated = applyDemoMapPortraits(campaign);
+    if (heroesUpdated) campaign.saveHeroes();
+    if (npcsUpdated) campaign.saveNpcs();
+    if (mapsUpdated) campaign.saveMaps();
+    if (heroesUpdated || npcsUpdated || mapsUpdated) campaign.saveMeta();
     const next = { ...reg, active: id };
     if (!await db.set(REG_KEY, next)) throw new Error('Не удалось сохранить выбранную кампанию.');
     this.registry = next;
@@ -455,7 +508,7 @@ export function newToken(partial = {}) {
     image: '',
     rotation: 0,
     flipX: false, flipY: false,
-    auraOn: false, auraFt: 10, auraColor: '#70a3a2',
+    auraOn: false, auraAnimated: true, auraFt: 10, auraColor: '#70a3a2', auraOpacity: 1, auraDashOpacity: 1,
     lightOn: false, lightFt: 30, lightColor: '#ffd79b',
     visionFt: 0,
     hp: 10, maxHp: 10,

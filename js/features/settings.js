@@ -379,7 +379,7 @@ export function renderSettings(view, header) {
         section('about', 'О программе'),
         el('div', { class: 'panel', style: { padding: '16px' } },
           el('div', { class: 'row', style: { gap: '14px', alignItems: 'center' } },
-            el('img', { src: 'assets/img/logo.svg', style: { width: '54px', height: '54px' }, onerror: (e) => e.target.remove() }),
+            el('span', { class: 'theme-logo', 'aria-hidden': 'true', style: { width: '54px', height: '54px' } }),
             el('div', {},
               el('div', { style: { fontFamily: 'var(--font-display)', fontSize: '22px' } }, 'EmberKeeper'),
               el('div', { class: 'tiny muted' }, `Версия ${APP_VERSION} · ${engineName()} · офлайн-инструмент мастера D&D 5e`),

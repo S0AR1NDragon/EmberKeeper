@@ -197,13 +197,17 @@ export function buildExposure(campaign) {
         .map((t) => ({
           id: t.id, name: t.name || '', type: t.type || 'npc',
           x: t.x, y: t.y, cells: t.cells || 1, color: t.color || '#d99b4a',
+          role: t.role || '', frameColor: t.frameColor || '', frameStyle: t.frameStyle || 'metal', specialFrame: t.specialFrame || 'none', remainsStyle: t.remainsStyle || '', remainsFlip: ['none', 'horizontal', 'vertical', 'both'].includes(t.remainsFlip) ? t.remainsFlip : '', remainsRotation: typeof t.remainsRotation === 'number' && Number.isFinite(t.remainsRotation) ? t.remainsRotation : null,
+          auraOn: !!t.auraOn, auraAnimated: t.auraAnimated !== false, auraDashed: !!t.auraDashed, auraDashOpacity: typeof t.auraDashOpacity === 'number' && Number.isFinite(t.auraDashOpacity) ? Math.max(0, Math.min(1, t.auraDashOpacity)) : 1, auraOpacity: typeof t.auraOpacity === 'number' && Number.isFinite(t.auraOpacity) ? Math.max(0, Math.min(1, t.auraOpacity)) : 1, auraFt: t.auraFt || 10, auraColor: t.auraColor || '#70a3a2', auraStyle: t.auraStyle || 'magic',
           hp: t.hp, maxHp: t.maxHp, dead: !!t.dead, hidden: !!t.hidden,
           visionFt: t.visionFt || 0, lightOn: !!t.lightOn, lightFt: t.lightFt || 0,
-          rotation: t.rotation || 0, flipX: !!t.flipX, flipY: !!t.flipY,
+          rotation: t.rotation || 0, imgScale: t.imgScale || 1, flipX: !!t.flipX, flipY: !!t.flipY,
           image: t.image || '',
         })),
-      // пропсы игроку не нужны: это мебель и декор мастера
-      props: [],
+      props: (Array.isArray(m.props) ? m.props : []).filter(p => !p.hidden && p.alwaysVisible).map(p => ({
+        id: p.id, x: p.x, y: p.y, cells: p.cells || 1, icon: p.icon || 'chest',
+        image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', alwaysVisible: !!p.alwaysVisible,
+      })),
       templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
     })),
     activeMapId: c.activeMapId || null,

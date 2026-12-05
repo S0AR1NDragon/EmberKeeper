@@ -2,9 +2,10 @@
 // EmberKeeper · карта: сетка, туман, свет, стены, токены, шаблоны
 // ============================================================
 
-import { el, icon, clamp, uid, debounce, deepClone, initials } from '../core/util.js';
-import { portraitDataURL, drawPropIcon, PROPS } from '../core/fx.js';
+import { el, icon, clamp, uid, debounce, deepClone, initials, imageToDataURL } from '../core/util.js';
+import { portraitDataURL, drawPropIcon, PROPS, PROP_ART, propImageSrc } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
+import { tokenRole, tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, remainsStyle, REMAINS_STYLES, remainsRotation, REMAINS_ROTATIONS, remainsFlip, REMAINS_FLIPS } from '../core/token-art.js';
 import { settings as SettingsStore } from '../core/db.js';
 import { btn, toast, openModal, confirmDialog, promptDialog, field, input, select, textarea, copy, contextMenu, hasModal } from '../core/ui.js';
 
@@ -257,9 +258,13 @@ export function sightCoverage(t, sight, extraVisible = null) {
 // отрисовка карты (общая для мастера и экрана игроков)
 // ============================================================
 
+export function isDeadCreature(t) { return !!t.dead && t.type !== 'player' && tokenRole(t) !== 'object'; }
+
 export function createMapRenderer(canvas, opts = {}) {
   let ctx = canvas.getContext('2d');
   let fogCanvas = null;
+  let animationTimer = null;
+  let destroyed = false;
   const state = {
     doc: opts.doc || null,
     dpr: window.devicePixelRatio || 1,
@@ -293,15 +298,17 @@ export function createMapRenderer(canvas, opts = {}) {
   }
 
   function tokenImage(token) {
-    if (!token.image) return null;
-    if (state.tokenImages.has(token.image)) {
-      const v = state.tokenImages.get(token.image);
-      return v instanceof Image ? (v.complete ? v : null) : null;
+    const src = linkedTokenImage(token, App.c);
+    if (!src) return null;
+    if (state.tokenImages.has(src)) {
+      const v = state.tokenImages.get(src);
+      return v instanceof Image ? (v.complete && v.naturalWidth > 0 && v.naturalHeight > 0 ? v : null) : null;
     }
     const img = new Image();
     img.onload = () => paint();
-    img.src = token.image;
-    state.tokenImages.set(token.image, img);
+    img.onerror = () => { state.tokenImages.set(src, null); paint(); };
+    state.tokenImages.set(src, img);
+    img.src = src;
     return null;
   }
 
@@ -437,6 +444,13 @@ export function createMapRenderer(canvas, opts = {}) {
 
     // линейка / сборка стены / выделение
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
+    const animated = doc.layers?.tokens !== false && doc.tokens.some(t => t.auraOn && !isDeadCreature(t) && t.auraAnimated !== false && t.auraOpacity !== 0 && !(opts.asPlayer && t.hidden));
+    const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (animated && !animationTimer && !destroyed && !reducedMotion) {
+      animationTimer = setTimeout(() => { animationTimer = null; if (!destroyed) paint(); }, document.hidden ? 1000 : 60);
+    } else if ((!animated || reducedMotion) && animationTimer) {
+      clearTimeout(animationTimer); animationTimer = null;
+    }
   }
 
   function drawHexGrid(g, ox, oy, cols, rows) {
@@ -508,17 +522,26 @@ export function createMapRenderer(canvas, opts = {}) {
     for (const p of doc.props) {
       if (opts.asPlayer && p.hidden) continue;
       const cx = gx(p.x + p.cells / 2), cy = gy(p.y + p.cells / 2);
-      const r = g * p.cells * 0.42;
+      const r = g * (p.cells || 1) * 0.49;
       if (r < 2) continue;
       const meta = PROPS[p.icon] || { color: p.color || '#b08948' };
       ctx.save();
       ctx.globalAlpha = opts.asPlayer ? 0.9 : 1;
       ctx.fillStyle = 'rgba(10,8,6,.42)';
-      ctx.beginPath(); ctx.arc(cx, cy + r * 0.15, r * 1.15, 0, 7); ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = Math.max(1, r * 0.1);
-      ctx.fillStyle = 'rgba(20,16,12,.72)';
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill(); ctx.stroke();
-      drawPropIcon(ctx, p.icon, cx, cy, r * 0.72, p.color || meta.color);
+      tokenPath(ctx, 'square', cx, cy + r * .12, r * 1.04); ctx.fill();
+      ctx.fillStyle = 'rgba(20,16,12,.9)';
+      tokenPath(ctx, 'square', cx, cy, r); ctx.fill();
+      const src = propImageSrc(p);
+      const img = src ? tokenImage({ image: src }) : null;
+      if (img) {
+        ctx.save(); tokenPath(ctx, 'square', cx, cy, r); ctx.clip();
+        const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+        const sx = ((img.naturalWidth || img.width) - side) / 2, sy = ((img.naturalHeight || img.height) - side) / 2;
+        const half = r * Math.SQRT1_2;
+        ctx.drawImage(img, sx, sy, side, side, cx - half, cy - half, half * 2, half * 2);
+        ctx.restore();
+      } else drawPropIcon(ctx, p.icon, cx, cy, r * 0.55, p.color || meta.color);
+      tokenFrame(ctx, 'square', cx, cy, r, p.frameColor || p.color || meta.color, p.frameStyle);
       ctx.restore();
     }
   }
@@ -618,6 +641,19 @@ export function createMapRenderer(canvas, opts = {}) {
 
   function drawTokens(doc, gx, gy, g, sight) {
     const ordered = [...doc.tokens].sort((a, b) => (a.dead ? 0 : 1) - (b.dead ? 0 : 1));
+    // Ауры — отдельный слой под всеми фишками, чтобы заливка не закрывала соседей.
+    for (const t of ordered) {
+      if (!t.auraOn || isDeadCreature(t) || (t.auraOpacity === 0 && (!t.auraDashed || t.auraDashOpacity === 0)) || (opts.asPlayer && t.hidden)) continue;
+      const manualVisible = !doc.visionMode ? (x, y) => !!doc.fog?.[keyOf(Math.floor(x), Math.floor(y))] : null;
+      if (sight?.length && !sightCoverage(t, sight, manualVisible).any) continue;
+      const cells = t.cells || 1;
+      const cx = gx(t.x + cells / 2), cy = gy(t.y + cells / 2);
+      const radius = Math.max(g * cells * .46, (Math.max(0, Number(t.auraFt) || 10) / (doc.feetPerCell || 5)) * g);
+      ctx.save();
+      if (sight?.length) clipToSight(gx, gy, g, sight, doc);
+      drawTokenAura(ctx, cx, cy, radius, t.auraStyle, t.auraColor, t.auraAnimated === false || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : performance.now(), paint, { dashed: t.auraDashed, opacity: t.auraOpacity, dashOpacity: t.auraDashOpacity });
+      ctx.restore();
+    }
     for (const t of ordered) {
       if (opts.asPlayer && t.hidden) continue;
       const cx = gx(t.x + t.cells / 2), cy = gy(t.y + t.cells / 2);
@@ -633,47 +669,72 @@ export function createMapRenderer(canvas, opts = {}) {
       // и на этом краешке появляется вопросительный знак — «кто-то есть, но кто — не ясно»
       const partial = sight?.length && cover.covered < 0.999;
       if (partial) clipToSight(gx, gy, g, sight, doc);
-      // аура
-      if (t.auraOn) {
-        ctx.strokeStyle = hexA(t.auraColor || '#70a3a2', 0.55);
-        ctx.lineWidth = Math.max(1.5, g * 0.05);
-        ctx.setLineDash([Math.max(3, g * 0.1), Math.max(2, g * 0.08)]);
-        ctx.beginPath(); ctx.arc(cx, cy, (t.auraFt / 5) * g, 0, 7); ctx.stroke();
-        ctx.setLineDash([]);
+      const shape = tokenShape(t);
+      if (isDeadCreature(t)) {
+        // Токен остаётся интерактивным; изображение лишь заменяет его вид и пропадает при оживлении.
+        const remainsArt = remainsStyle(t);
+        const remains = tokenImage({ image: `assets/img/props/${remainsArt.value}.png` });
+        if (remains) {
+          const size = g * (t.cells || 1) * remainsArt.scale;
+          const flip = remainsFlip(t);
+          ctx.save(); ctx.translate(cx, cy); ctx.rotate(remainsRotation(t) * Math.PI / 180);
+          ctx.scale(flip === 'horizontal' || flip === 'both' ? -1 : 1, flip === 'vertical' || flip === 'both' ? -1 : 1);
+          ctx.drawImage(remains, -size / 2, -size / 2, size, size); ctx.restore();
+        } else {
+          ctx.fillStyle = '#d7c9ad'; ctx.font = `${Math.max(12, r)}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('☠', cx, cy);
+        }
+        if (partial) {
+          ctx.globalAlpha = 1; ctx.font = `700 ${Math.max(9, Math.min(14, g * .22))}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.fillStyle = '#fff'; ctx.fillText('?', cx, cy + r);
+        }
+        // Мастер видит пометку скрытого токена, но сами кости остаются непрозрачными.
+        if (t.hidden && !opts.asPlayer) {
+          ctx.font = `700 ${Math.max(10, Math.min(16, g * .24))}px sans-serif`;
+          ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillStyle = '#f0c27b'; ctx.fillText('◌', cx, cy - r * .8);
+        }
+        if (selected) {
+          ctx.globalAlpha = 1; ctx.strokeStyle = '#f0c27b'; ctx.lineWidth = Math.max(2, g * .05);
+          ctx.setLineDash([Math.max(3, g * .12), Math.max(2, g * .08)]);
+          tokenPath(ctx, shape, cx, cy, r + Math.max(3, g * .1)); ctx.stroke(); ctx.setLineDash([]);
+        }
+        ctx.restore();
+        continue;
       }
+      const artR = specialFramePortraitRadius(t, r);
       // тень
       ctx.fillStyle = 'rgba(0,0,0,.45)';
-      ctx.beginPath(); ctx.ellipse(cx, cy + r * 0.25, r * 0.98, r * 0.86, 0, 0, 7); ctx.fill();
+      tokenPath(ctx, shape, cx, cy + artR * .12, artR); ctx.fill();
       // тело
       const img = tokenImage(t);
       ctx.save();
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.closePath(); ctx.clip();
+      tokenPath(ctx, shape, cx, cy, artR); ctx.clip();
       if (img) {
         ctx.translate(cx, cy);
         ctx.rotate((t.rotation || 0) * Math.PI / 180);
         ctx.scale(t.flipX ? -1 : 1, t.flipY ? -1 : 1);
-        const s = (r * 2) / Math.min(img.width, img.height);
+        const s = (artR * 2) / Math.min(img.width, img.height) * (t.imgScale || 1);
         ctx.drawImage(img, -img.width * s / 2, -img.height * s / 2, img.width * s, img.height * s);
       } else {
         if (t.type === 'player') {
           const pi = tokenPortrait(t);
-          if (pi) ctx.drawImage(pi, cx - r, cy - r, r * 2, r * 2);
-          else { ctx.fillStyle = t.color || '#d99b4a'; ctx.fillRect(cx - r, cy - r, r * 2, r * 2); }
+          if (pi) ctx.drawImage(pi, cx - artR, cy - artR, artR * 2, artR * 2);
+          else { ctx.fillStyle = t.color || '#d99b4a'; ctx.fillRect(cx - artR, cy - artR, artR * 2, artR * 2); }
         } else {
-          const grad = ctx.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+          const grad = ctx.createLinearGradient(cx - artR, cy - artR, cx + artR, cy + artR);
           grad.addColorStop(0, t.color || '#d99b4a');
           grad.addColorStop(1, shade(t.color || '#d99b4a'));
-          ctx.fillStyle = grad; ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
+          ctx.fillStyle = grad; ctx.fillRect(cx - artR, cy - artR, artR * 2, artR * 2);
         }
       }
       ctx.restore();
-      // ободок
-      ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7);
-      ctx.strokeStyle = t.dead ? 'rgba(140,140,140,.7)' : (t.type === 'player' ? 'rgba(240,194,123,.85)' : 'rgba(255,255,255,.28)');
-      ctx.lineWidth = Math.max(1.5, g * 0.055); ctx.stroke();
-      if (t.type === 'player') {
-        ctx.beginPath(); ctx.arc(cx, cy, r + Math.max(1, g * 0.03), 0, 7);
-        ctx.strokeStyle = 'rgba(217,155,74,.5)'; ctx.lineWidth = Math.max(1, g * 0.03); ctx.stroke();
+      tokenFrame(ctx, shape, cx, cy, artR, t.frameColor || t.color || '#b08948', t.frameStyle);
+      if (t.specialFrame && t.specialFrame !== 'none') {
+        ctx.save();
+        if (sight?.length) clipToSight(gx, gy, g, sight, doc);
+        drawSpecialFrame(ctx, t, cx, cy, artR, paint);
+        ctx.restore();
       }
       if (t.dead) {
         ctx.strokeStyle = 'rgba(210,74,58,.85)'; ctx.lineWidth = Math.max(2, g * 0.06);
@@ -682,7 +743,7 @@ export function createMapRenderer(canvas, opts = {}) {
       }
       if (t.hidden && !opts.asPlayer) {
         ctx.globalAlpha = 0.55;
-        ctx.fillStyle = '#000'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, 7); ctx.fill();
+        ctx.fillStyle = '#000'; tokenPath(ctx, shape, cx, cy, r); ctx.fill();
         ctx.globalAlpha = 1;
         ctx.font = `${Math.max(8, r * 0.5)}px sans-serif`;
         ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -715,7 +776,7 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.strokeStyle = '#f0c27b';
         ctx.lineWidth = Math.max(2, g * 0.05);
         ctx.setLineDash([Math.max(3, g * 0.12), Math.max(2, g * 0.08)]);
-        ctx.beginPath(); ctx.arc(cx, cy, r + Math.max(3, g * 0.1), 0, 7); ctx.stroke();
+        tokenPath(ctx, shape, cx, cy, r + Math.max(3, g * 0.1)); ctx.stroke();
         ctx.setLineDash([]);
       }
       // подсветка текущего хода
@@ -872,7 +933,7 @@ export function createMapRenderer(canvas, opts = {}) {
     },
     setSel(sel) { state.sel = sel; paint(); },
     setHover(h) { state.hover = h; },
-    destroy() { ro.disconnect(); },
+    destroy() { destroyed = true; if (animationTimer) clearTimeout(animationTimer); animationTimer = null; ro.disconnect(); },
     tokenImage, portraitCache,
   };
 }
@@ -1543,7 +1604,9 @@ export function renderMap(view, header) {
     const onChange = () => {
       t.name = nameI.value;
       t.maxHp = Math.max(1, parseInt(maxI.value, 10) || 1);
-      t.hp = clamp(parseInt(hpI.value, 10) || 0, 0, t.maxHp);
+      const nextHp = clamp(parseInt(hpI.value, 10) || 0, 0, t.maxHp);
+      if (nextHp !== t.hp && t.type !== 'player' && tokenRole(t) !== 'object') t.dead = nextHp === 0;
+      t.hp = nextHp;
       t.ac = parseInt(acI.value, 10) || 10;
       t.init = parseInt(initI.value, 10) || 0;
       t.notes = notesI.value;
@@ -1623,7 +1686,7 @@ export function renderMap(view, header) {
     const m = openModal({
       title: 'Предмет на карте', size: 'sm',
       body: el('div', { class: 'stack-2' },
-        field('Название', nameI), field('Иконка', iconSel), field('Размер (клетки)', cellsI),
+        field('Название', nameI), field('Вид предмета', iconSel), field('Размер (клетки)', cellsI),
         el('div', { class: 'row' },
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.hidden || null }), 'Скрыт от игроков'),
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.alwaysVisible || null }), 'Виден вне обзора'),
@@ -1793,7 +1856,7 @@ export function renderMap(view, header) {
             class: 'prop-pick', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '7px 3px', borderRadius: '9px', border: '1px solid var(--line-soft)', cursor: 'pointer', fontSize: '9px', color: 'var(--muted)' },
           },
             el('input', { type: 'radio', name: 'prop', value: id, 'data-prop': id, checked: i === 0 || null, style: { display: 'none' }, onchange: (e) => { panel.querySelectorAll('.prop-pick').forEach(x => x.style.borderColor = 'var(--line-soft)'); e.target.closest('.prop-pick').style.borderColor = 'var(--gold)'; } }),
-            el('span', { style: { fontSize: '15px' } }, propEmoji(id)),
+            propThumbnail(id),
             v.label,
           )),
         ),
@@ -1827,6 +1890,12 @@ export function renderMap(view, header) {
       ),
       foot: [el('button', { class: 'btn primary', onclick: () => mm.close() }, 'Понятно')],
     });
+  }
+
+  function propThumbnail(id) {
+    return PROP_ART[id]
+      ? el('img', { src: PROP_ART[id], alt: '', loading: 'lazy', style: { width: '40px', height: '40px', objectFit: 'cover', borderRadius: '6px' } })
+      : el('span', { style: { fontSize: '23px' } }, propEmoji(id));
   }
 
   function propEmoji(id) {
@@ -1887,8 +1956,8 @@ export function renderMap(view, header) {
       scheduleSave(); renderer.paint(); refreshPanel();
       syncLinked(t);
     };
-    hpInput.addEventListener('change', () => { t.hp = clamp(parseInt(hpInput.value, 10) || 0, 0, t.maxHp); update(); scheduleSave(); renderer.paint(); syncLinked(t); });
-    maxInput.addEventListener('change', () => { t.maxHp = Math.max(1, parseInt(maxInput.value, 10) || 1); t.hp = clamp(t.hp, 0, t.maxHp); hpInput.value = t.hp; update(); scheduleSave(); renderer.paint(); syncLinked(t); });
+    hpInput.addEventListener('change', () => { t.hp = clamp(parseInt(hpInput.value, 10) || 0, 0, t.maxHp); if (t.type !== 'player' && tokenRole(t) !== 'object') t.dead = t.hp === 0; update(); scheduleSave(); renderer.paint(); syncLinked(t); });
+    maxInput.addEventListener('change', () => { t.maxHp = Math.max(1, parseInt(maxInput.value, 10) || 1); t.hp = clamp(t.hp, 0, t.maxHp); if (t.type !== 'player' && tokenRole(t) !== 'object') t.dead = t.hp === 0; hpInput.value = t.hp; update(); scheduleSave(); renderer.paint(); syncLinked(t); });
 
     const nameIn = el('input', { class: 'input', value: t.name, onchange: (e) => { t.name = e.target.value; scheduleSave(); renderer.paint(); refreshPanel(); } });
 
@@ -1917,6 +1986,17 @@ export function renderMap(view, header) {
           onclick: () => { t.type = k; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); refreshPanel(); },
         }, { player: 'Игрок', npc: 'НПС', mob: 'Моб' }[k])),
       ),
+      field('Роль и форма', select([
+        { value: 'hero', label: 'Герой · шестиугольник' }, { value: 'enemy', label: 'Враг · круг' },
+        { value: 'ally', label: 'Союзник · восьмиугольник' }, { value: 'neutral', label: 'Нейтральный · восьмиугольник' },
+        { value: 'object', label: 'Предмет · квадрат' },
+      ], tokenRole(t), { onchange: e => { t.role = e.target.value; scheduleSave(); renderer.paint(); refreshPanel(); } })),
+      field('Цвет рамки', el('input', { type: 'color', class: 'input sm', value: t.frameColor || t.color || '#b08948', 'aria-label': 'Цвет рамки токена', onchange: e => { t.frameColor = e.target.value; scheduleSave(); renderer.paint(); } })),
+      field('Материал рамки', select(FRAME_STYLES, t.frameStyle || 'metal', { 'aria-label': 'Материал рамки токена', onchange: e => { t.frameStyle = e.target.value; scheduleSave(); renderer.paint(); } })),
+      specialFrameOptions(t).length > 1 ? field('Особая рамка', select(specialFrameOptions(t), t.specialFrame || 'none', { 'aria-label': 'Особая рамка', onchange: e => { t.specialFrame = e.target.value; scheduleSave(); renderer.paint(); } })) : null,
+      t.type !== 'player' && tokenRole(t) !== 'object' ? field('Останки', select([{ value: 'auto', label: 'Автоматически по размеру' }, ...REMAINS_STYLES], t.remainsStyle || 'auto', { 'aria-label': 'Вид останков', onchange: e => { t.remainsStyle = e.target.value === 'auto' ? '' : e.target.value; scheduleSave(); renderer.paint(); } })) : null,
+      t.type !== 'player' && tokenRole(t) !== 'object' ? field('Поворот останков', select(REMAINS_ROTATIONS, typeof t.remainsRotation === 'number' && Number.isFinite(t.remainsRotation) ? String(t.remainsRotation) : 'auto', { 'aria-label': 'Поворот останков', onchange: e => { t.remainsRotation = e.target.value === 'auto' ? null : Number(e.target.value); scheduleSave(); renderer.paint(); } })) : null,
+      t.type !== 'player' && tokenRole(t) !== 'object' ? field('Отражение останков', select(REMAINS_FLIPS, REMAINS_FLIPS.some(o => o.value === t.remainsFlip) ? t.remainsFlip : 'auto', { 'aria-label': 'Отражение останков', onchange: e => { t.remainsFlip = e.target.value === 'auto' ? '' : e.target.value; scheduleSave(); renderer.paint(); } })) : null,
       el('div', { class: 'stack-2' },
         el('div', { class: 'spread' }, el('span', { class: 'tiny muted' }, 'Хиты'), el('div', { class: 'hp-inline' }, hpInput, el('span', { class: 'muted' }, '/'), maxInput)),
         hpBar,
@@ -1944,6 +2024,18 @@ export function renderMap(view, header) {
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.auraOn || null, onchange: (e) => { t.auraOn = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Аура'),
           el('input', { class: 'input xs', style: { width: '58px' }, type: 'number', value: String(t.auraFt || 10), title: 'Радиус ауры, фт', onchange: (e) => { t.auraFt = parseInt(e.target.value, 10) || 10; scheduleSave(); renderer.paint(); } }),
         ),
+        field('Вид ауры', select(AURA_STYLES, AURA_STYLES.some(a => a.value === t.auraStyle) ? t.auraStyle : 'magic', { 'aria-label': 'Вид ауры', onchange: e => { t.auraColor = auraSuggestedColor(t.auraStyle, t.auraColor, e.target.value); t.auraStyle = e.target.value; scheduleSave(); renderer.paint(); } })),
+        field('Цвет ауры', el('div', { class: 'row tight' },
+          el('input', { type: 'color', class: 'input sm', value: t.auraColor || '#70a3a2', 'aria-label': 'Цвет ауры', onchange: e => { t.auraColor = e.target.value; scheduleSave(); renderer.paint(); } }),
+          btn('Сбросить цвет', { size: 'sm', onClick: () => { t.auraColor = AURA_COLORS[t.auraStyle] || AURA_COLORS.magic; scheduleSave(); renderer.paint(); } }))),
+        field('Прозрачность ауры', el('div', { class: 'row tight' },
+          el('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round((1 - (typeof t.auraOpacity === 'number' ? clamp(t.auraOpacity, 0, 1) : 1)) * 100), 'aria-label': 'Прозрачность ауры', oninput: e => { t.auraOpacity = 1 - Number(e.target.value) / 100; e.target.nextElementSibling.textContent = e.target.value + '%'; saveLater(); renderer.paint(); }, onchange: () => scheduleSave() }),
+          el('span', { class: 'tiny muted' }, Math.round((1 - (typeof t.auraOpacity === 'number' ? clamp(t.auraOpacity, 0, 1) : 1)) * 100) + '%'))),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', 'aria-label': 'Анимация ауры', checked: t.auraAnimated !== false, onchange: e => { t.auraAnimated = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Анимация ауры'),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', 'aria-label': 'Пунктирная граница ауры', checked: t.auraDashed || null, onchange: e => { t.auraDashed = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Пунктирная граница ауры'),
+        field('Прозрачность пунктира', el('div', { class: 'row tight' },
+          el('input', { type: 'range', min: 0, max: 100, step: 1, value: Math.round((1 - (typeof t.auraDashOpacity === 'number' ? clamp(t.auraDashOpacity, 0, 1) : 1)) * 100), 'aria-label': 'Прозрачность пунктира', oninput: e => { t.auraDashOpacity = 1 - Number(e.target.value) / 100; e.target.nextElementSibling.textContent = e.target.value + '%'; saveLater(); renderer.paint(); }, onchange: () => scheduleSave() }),
+          el('span', { class: 'tiny muted' }, Math.round((1 - (typeof t.auraDashOpacity === 'number' ? clamp(t.auraDashOpacity, 0, 1) : 1)) * 100) + '%'))),
         el('div', { class: 'row tight' },
           el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.lightOn || null, onchange: (e) => { t.lightOn = e.target.checked; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } }), 'Свет'),
           el('input', { class: 'input xs', style: { width: '58px' }, type: 'number', value: String(t.lightFt || 30), title: 'Радиус света, фт', onchange: (e) => { t.lightFt = parseInt(e.target.value, 10) || 30; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } }),
@@ -1979,13 +2071,24 @@ export function renderMap(view, header) {
       ...Object.keys(PROPS).map(id => el('button', {
         class: 'btn sm', style: pr.icon === id ? { borderColor: 'var(--gold)', color: 'var(--gold)' } : {},
         title: PROPS[id].label,
-        onclick: () => { pr.icon = id; pr.name = pr.name === (PROPS[pr.icon]?.label) ? PROPS[id].label : pr.name; scheduleSave(); renderer.paint(); refreshPanel(); },
-      }, el('span', {}, propEmoji(id)))),
+        onclick: () => { const oldLabel = PROPS[pr.icon]?.label; pr.icon = id; if (pr.name === oldLabel) pr.name = PROPS[id].label; scheduleSave(); renderer.paint(); refreshPanel(); },
+      }, propThumbnail(id))),
     );
+    const upload = el('input', { type: 'file', accept: 'image/*', 'aria-label': 'Изображение предмета', style: { display: 'none' }, onchange: async e => {
+      const file = e.target.files?.[0];
+      if (!file || !file.type.startsWith('image/')) return;
+      try { pr.image = await imageToDataURL(file, 640); scheduleSave(); renderer.paint(); refreshPanel(); }
+      catch { toast('Не удалось загрузить изображение', { type: 'warn' }); }
+    } });
     return el('div', { class: 'inspector' },
       el('div', { class: 'kicker' }, 'Предмет'),
       field('Название', nameI),
       field('Размер (клетки)', sizeI),
+      field('Цвет рамки', el('input', { type: 'color', class: 'input sm', value: pr.frameColor || pr.color || '#b08948', 'aria-label': 'Цвет рамки предмета', onchange: e => { pr.frameColor = e.target.value; scheduleSave(); renderer.paint(); } })),
+      field('Материал рамки', select(FRAME_STYLES, pr.frameStyle || 'metal', { 'aria-label': 'Материал рамки предмета', onchange: e => { pr.frameStyle = e.target.value; scheduleSave(); renderer.paint(); } })),
+      el('div', { class: 'row tight' }, upload,
+        btn('Своя картинка', { icon: 'image', size: 'sm', onClick: () => upload.click() }),
+        pr.image ? btn('Сбросить', { size: 'sm', onClick: () => { pr.image = ''; scheduleSave(); renderer.paint(); refreshPanel(); } }) : null),
       iconsHost,
       el('div', { class: 'row tight' },
         el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.hidden || null, onchange: (e) => { pr.hidden = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Скрыт'),

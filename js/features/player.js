@@ -273,7 +273,7 @@ export function renderPlayer(view, header) {
     setTimeout(() => {
       if (!state.connected) {
         stage.replaceChildren(el('div', { class: 'pv-welcome' },
-          el('div', { class: 'mark' }, el('img', { src: 'assets/img/logo.svg', width: 64, height: 64, alt: '' })),
+          el('div', { class: 'mark' }, el('span', { class: 'theme-logo', 'aria-hidden': 'true' })),
           el('h1', {}, 'EmberKeeper · экран игрока'),
           el('p', {}, 'Этот экран показывает то, что мастер выводит на «Стол». Откройте «Стол» на устройстве мастера и выберите режим.'),
           el('div', { class: 'tiny muted' }, 'Соединение: BroadcastChannel внутри браузера или WebSocket по LAN.'),

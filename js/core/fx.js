@@ -162,7 +162,16 @@ export const PROPS = {
   quest: { label: 'Квест', color: '#f0c27b' },
   note: { label: 'Заметка', color: '#e9dcc3' },
   grave: { label: 'Могила', color: '#6f6f78' },
+  rune: { label: 'Магическая руна', color: '#a777e8' },
+  crystal: { label: 'Кристалл', color: '#70b9e2' },
+  skeleton: { label: 'Скелет', color: '#cbbda6' },
+  portal: { label: 'Портал', color: '#7c8ce5' },
 };
+
+// Готовые иллюстрации для предметов карты. Пользовательское изображение имеет приоритет.
+export const PROP_ART = Object.fromEntries(['chest', 'door', 'stairs', 'bed', 'fire', 'barrel', 'potion', 'weapon', 'trap', 'grave', 'quest', 'note', 'rune', 'crystal', 'skeleton', 'portal']
+  .map(id => [id, `assets/img/props/${id}.jpg`]));
+export function propImageSrc(prop) { return prop?.image || PROP_ART[prop?.icon] || ''; }
 
 /** примитивный рисунок иконки предмета на canvas (2D-контекст) */
 export function drawPropIcon(ctx, icon, cx, cy, r, color) {

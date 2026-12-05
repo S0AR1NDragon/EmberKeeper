@@ -127,7 +127,7 @@ export function renderHome(view, header) {
   const page = el('div', { class: 'page' },
     el('section', { class: 'hero' },
       el('div', { class: 'hero-brand' },
-        el('img', { src: 'assets/img/logo.svg', alt: '', onerror: (e) => { e.target.style.display = 'none'; } }),
+        el('span', { class: 'theme-logo', 'aria-hidden': 'true' }),
         el('div', {},
           el('div', { class: 'kicker' }, `${hi}${dm ? ', ' + dm : ''} · ${fmtDate(Date.now(), false)}`),
           el('h1', { class: 'hero-title' }, 'Кампания ', el('em', {}, m.name || 'без названия')),

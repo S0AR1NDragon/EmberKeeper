@@ -191,6 +191,7 @@ export function renderHeroes(view, header) {
       if (!f) return;
       h.portrait = await imageToDataURL(f, 512, 0.85);
       c.saveHeroes(); drawSheet(); drawList();
+      bus.emit('hero:changed', h); bus.emit('map:changed');
       toastOk('Портрет обновлён');
     };
 
@@ -563,7 +564,7 @@ export function renderHeroes(view, header) {
     const map = c.activeMap;
     if (!map) return;
     const { newToken: mk } = window.__emberModel;
-    const t = mk({ name: h.name, type: 'player', refId: h.id, hp: h.hp, maxHp: h.maxHp, ac: h.ac, init: h.initiative || 0, color: h.color, image: h.tokenImage || '', visionFt: h.darkvision || 0 });
+    const t = mk({ name: h.name, type: 'player', refId: h.id, hp: h.hp, maxHp: h.maxHp, ac: h.ac, init: h.initiative || 0, color: h.color, image: h.tokenImage || h.portrait || '', visionFt: h.darkvision || 0 });
     const occ = new Set(map.tokens.map(x => `${Math.round(x.x)},${Math.round(x.y)}`));
     let x = 2, y = 2;
     outer: for (let r = 0; r < map.rows; r++) for (let cc = 0; cc < map.cols; cc++) if (!occ.has(`${cc},${r}`)) { x = cc; y = r; break outer; }

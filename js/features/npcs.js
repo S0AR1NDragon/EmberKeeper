@@ -181,7 +181,7 @@ export function renderNpcs(view, header) {
               const file = await chooseFile('image/*');
               if (!file) return;
               n2.portrait = await imageToDataURL(file, 512, 0.85);
-              c.saveNpcs(); paint();
+              c.saveNpcs(); paint(); bus.emit('map:changed');
             },
           }),
           el('div', { class: 'grow stack-2' },

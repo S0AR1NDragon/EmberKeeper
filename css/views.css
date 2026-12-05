@@ -1143,3 +1143,10 @@ html[data-appearance="manuscript"] :is(.party-member, .clock-group) { border: 3p
 .module .section-icon > svg.section-icon-line, .gen-item .section-icon > svg.section-icon-line { width: 27px; height: 27px; }
 .lib-cat .section-icon { width: 32px; height: 32px; }
 .lib-cat .section-icon > svg.section-icon-line { width: 21px; height: 21px; }
+.hero-brand .theme-logo { width: 52px; height: 52px; }
+/* Портрет существа и личная замена для текущей кампании. */
+.monster-emblem-image { object-fit: cover; box-shadow: inset 0 -8px 18px rgba(0,0,0,.25); }
+.monster-portrait-editor { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel-2); }
+.monster-portrait-image { width: 92px; height: 92px; border-radius: 12px; object-fit: cover; background: var(--panel-3); flex: none; }
+.monster-portrait-controls { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; min-width: 180px; }
+.monster-portrait-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }

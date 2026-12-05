@@ -7,6 +7,7 @@ import { el, icon } from '../core/util.js';
 import { btn, toast, toastOk, toastWarn, openModal, field, input, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { publicClocks } from '../core/clocks.js';
+import { linkedTokenImage } from '../core/token-art.js';
 
 
 const LAN_KEY = 'emberkeeper.lan';
@@ -45,7 +46,7 @@ export function campaignSnapshot() {
       gridSize: m.gridSize, feetPerCell: m.feetPerCell, gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: m.fogOn, visionMode: m.visionMode, playerLight: m.playerLight,
       walls: m.walls, fog: m.fog, explored: m.explored,
-      tokens: m.tokens, props: m.props, templates: m.templates,
+      tokens: (m.tokens || []).map(t => ({ ...t, image: linkedTokenImage(t, c) })), props: m.props, templates: m.templates,
       background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
       bgOffsetX: m.bgOffsetX || 0, bgOffsetY: m.bgOffsetY || 0,
       snap: m.snap !== false, layers: m.layers || {},

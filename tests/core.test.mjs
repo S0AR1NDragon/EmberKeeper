@@ -300,6 +300,88 @@ await test('иллюстрированные значки: файлы прису
   }
 });
 
+await test('оформление иллюстраций зависит от темы и не влияет на минималистичные значки', () => {
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(css.includes('html:not([data-section-icons="minimal"]) .section-icon'));
+  assert.ok(css.includes('color-mix(in srgb, var(--accent)'));
+  assert.ok(css.includes('[data-theme="palette-light"]):not([data-section-icons="minimal"])'));
+  assert.ok(css.includes('mask: var(--art-icon-mask)'));
+  assert.ok(css.includes('mix-blend-mode: color'));
+  assert.ok(css.includes('grayscale(.25) contrast(1.08)'));
+  assert.ok(css.includes('.section-icon:not(.art-icon-missing)::before'));
+  assert.ok(css.includes('.section-icon:not(.art-icon-missing)::after'));
+  const util = fs.readFileSync(path.join(ROOT, 'js/core/util.js'), 'utf8');
+  assert.ok(util.includes("setProperty('--art-icon-mask'"));
+});
+
+await test('логотип: дракон используется во всех оболочках и принимает цвет темы', () => {
+  const svg = fs.readFileSync(path.join(ROOT, 'assets/img/logo.svg'), 'utf8');
+  const css = fs.readFileSync(path.join(ROOT, 'css/app.css'), 'utf8');
+  assert.ok(svg.includes('Дракон оберегает пылающий двадцатигранник'));
+  assert.ok(css.includes("mask: url('../assets/img/logo.svg')"));
+  assert.ok(/\.theme-logo\s*\{[^}]*background:\s*var\(--gold-2\)/s.test(css));
+  for (const file of ['index.html', 'app.html', 'player.html']) {
+    assert.ok(fs.readFileSync(path.join(ROOT, file), 'utf8').includes('class="theme-logo"'), file);
+  }
+  for (const file of ['logo-180.png', 'logo-192.png', 'logo-512.png', 'logo-maskable.png', 'logo.ico']) {
+    assert.ok(fs.statSync(path.join(ROOT, 'assets/img', file)).size > 0, file);
+  }
+});
+
+await test('демо: портреты героев доступны офлайн и не затирают свои', async () => {
+  const { applyDemoPortraits } = await import('../js/core/store.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const heroes = ['Серена Дюбуа', 'Тарн Каменный Флаг', 'Лира Совиный Ветер', 'Олли Гром'].map(name => ({ name, portrait: '' }));
+  const demo = { id: 'demo', meta: {}, heroes };
+  assert.equal(applyDemoPortraits(demo), true);
+  for (const hero of heroes) {
+    assert.ok(fs.existsSync(path.join(ROOT, hero.portrait)));
+    assert.ok(sw.includes(`'./${hero.portrait}'`));
+  }
+  heroes[0].portrait = '';
+  assert.equal(applyDemoPortraits(demo), false);
+  assert.equal(heroes[0].portrait, '');
+  const existing = { id: 'demo', meta: {}, heroes: [{ name: 'Серена Дюбуа', portrait: 'data:image/png;base64,custom' }] };
+  applyDemoPortraits(existing);
+  assert.equal(existing.heroes[0].portrait, 'data:image/png;base64,custom');
+  const other = { id: 'other', meta: {}, heroes: [{ name: 'Серена Дюбуа', portrait: '' }] };
+  assert.equal(applyDemoPortraits(other), false);
+  assert.equal(other.heroes[0].portrait, '');
+});
+
+await test('демо: портреты НПС доступны офлайн, свои изображения сохранены', async () => {
+  const { applyDemoNpcPortraits } = await import('../js/core/store.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const npcs = ['Староста Ивар', 'Бран Бронзовый', 'Мира', 'Сестра Вейн', 'Соловей'].map(name => ({ name, portrait: '' }));
+  const demo = { id: 'demo', meta: {}, npcs };
+  assert.equal(applyDemoNpcPortraits(demo), true);
+  for (const npc of npcs) {
+    assert.ok(fs.existsSync(path.join(ROOT, npc.portrait)));
+    assert.ok(sw.includes(`'./${npc.portrait}'`));
+  }
+  npcs[0].portrait = '';
+  assert.equal(applyDemoNpcPortraits(demo), false);
+  assert.equal(npcs[0].portrait, '');
+  const existing = { id: 'demo', meta: {}, npcs: [{ name: 'Мира', portrait: 'data:image/png;base64,custom' }] };
+  applyDemoNpcPortraits(existing);
+  assert.equal(existing.npcs[0].portrait, 'data:image/png;base64,custom');
+  const other = { id: 'other', meta: {}, npcs: [{ name: 'Мира', portrait: '' }] };
+  assert.equal(applyDemoNpcPortraits(other), false);
+});
+
+await test('бестиарий: типовые портреты существуют и доступны офлайн', async () => {
+  const { MTYPES, MONSTER_PORTRAITS, monsterDefaultImage, monsterImageKey } = await import('../js/features/library.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const type of MTYPES) {
+    const file = monsterDefaultImage({ mt: type });
+    assert.ok(fs.existsSync(path.join(ROOT, file)), `${type}: ${file}`);
+    assert.ok(sw.includes(`'./${file}'`), `${type}: нет в офлайн-кэше`);
+  }
+  assert.notEqual(MONSTER_PORTRAITS['Нежить'], MONSTER_PORTRAITS['Аберрация']);
+  assert.notEqual(monsterImageKey({ n: 'Имя' }, '2014'), monsterImageKey({ n: 'Имя' }, '2024'));
+  assert.notEqual(monsterImageKey({ id: 'a', n: 'Имя' }), monsterImageKey({ id: 'b', n: 'Имя' }));
+});
+
 await test('index.html: подключает оба стилевых файла и main.js', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(html.includes('css/app.css'), 'нет app.css');
@@ -573,6 +655,8 @@ await test('обновление не «залипает»: старый CSS н�
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   // разрегистрированный service worker перезагружает страницу при смене версии
   assert.match(main, /controllerchange/, 'нет перезагрузки после смены service worker');
+  assert.doesNotMatch(main, /sessionStorage\.getItem\('emberkeeper\.swReload'\)/, 'каждое следующее обновление должно перезагружать страницу');
+  assert.match(sw, /caches\.open\(SHELL\)\)\.match\(req/, 'предзагруженные изображения доступны офлайн');
   assert.match(main, /skip-waiting/, 'новый service worker не вступает в силу сразу');
   assert.match(main, /reg\.update/, 'sw.js не проверяется на обновление');
   // стили и скрипты берутся из сети раньше, чем из кэша
@@ -737,6 +821,192 @@ await test('зрение: скрытый токен не становится н
   assert.match(fn, /t\.hidden \|\| t\.dead/, 'наблюдатели пропускают скрытых и мёртвых');
 });
 
+await test('карта: изображения привязанных героев и НПС с приоритетом своего токена', async () => {
+  const { linkedTokenImage } = await import('../js/core/token-art.js');
+  const { applyDemoMapPortraits } = await import('../js/core/store.js');
+  const campaign = { heroes: [{ id: 'h', portrait: 'hero-art', tokenImage: '' }], npcs: [{ id: 'n', portrait: 'npc-art' }] };
+  assert.equal(linkedTokenImage({ type: 'player', refId: 'h' }, campaign), 'hero-art');
+  assert.equal(linkedTokenImage({ type: 'npc', refId: 'n' }, campaign), 'npc-art');
+  assert.equal(linkedTokenImage({ type: 'npc', refId: 'n', image: 'custom-token' }, campaign), 'custom-token');
+  campaign.heroes[0].tokenImage = 'hero-token';
+  assert.equal(linkedTokenImage({ type: 'player', refId: 'h' }, campaign), 'hero-token');
+  assert.equal(linkedTokenImage({ type: 'mob', refId: 'h' }, campaign), '');
+  const demo = { id: 'demo', meta: {}, maps: [{ tokens: [{ type: 'mob', name: 'Скелет-страж' }, { type: 'mob', name: 'Гигантская крыса', image: 'custom' }] }] };
+  assert.equal(applyDemoMapPortraits(demo), true);
+  assert.equal(demo.maps[0].tokens[0].image, 'assets/img/bestiary/undead.jpg');
+  assert.equal(demo.maps[0].tokens[1].image, 'custom');
+  demo.maps[0].tokens[0].image = '';
+  assert.equal(applyDemoMapPortraits(demo), false);
+  assert.equal(demo.maps[0].tokens[0].image, '');
+});
+
+await test('карта: роли задают форму и рамка рисуется многослойно', async () => {
+  const { tokenRole, tokenShape, tokenPath, tokenFrame } = await import('../js/core/token-art.js');
+  assert.equal(tokenShape({ type: 'player' }), 'hexagon');
+  assert.equal(tokenShape({ type: 'mob' }), 'circle');
+  assert.equal(tokenShape({ type: 'npc' }), 'octagon');
+  assert.equal(tokenShape({ role: 'ally', type: 'mob' }), 'octagon');
+  assert.equal(tokenShape({ role: 'object', type: 'mob' }), 'square');
+  assert.equal(tokenRole({ role: 'invalid', type: 'npc' }), 'neutral');
+  const calls = [];
+  const ctx = { beginPath() {}, closePath() {}, moveTo() { calls.push('vertex'); }, lineTo() { calls.push('vertex'); }, arc() { calls.push('arc'); }, save() {}, restore() {}, stroke() { calls.push('stroke'); }, fill() { calls.push('fill'); }, createLinearGradient() { return { addColorStop() {} }; } };
+  tokenPath(ctx, 'hexagon', 10, 10, 8); assert.equal(calls.filter(c => c === 'vertex').length, 6);
+  calls.length = 0; tokenPath(ctx, 'octagon', 10, 10, 8); assert.equal(calls.length, 8);
+  calls.length = 0; tokenPath(ctx, 'square', 10, 10, 8); assert.equal(calls.length, 4);
+  calls.length = 0; tokenFrame(ctx, 'circle', 10, 10, 8, '#7b9dd4'); assert.ok(calls.filter(c => c === 'stroke').length >= 5);
+  calls.length = 0; tokenFrame(ctx, 'hexagon', 50, 50, 30, '#7b9dd4'); assert.equal(calls.filter(c => c === 'fill').length, 12);
+});
+
+await test('особые рамки: только для нужной формы и доступны офлайн', async () => {
+  const { SPECIAL_FRAMES, specialFrameOptions, drawSpecialFrame } = await import('../js/core/token-art.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
+    const file = `assets/img/frames/${f.value}.png`;
+    assert.ok(fs.existsSync(path.join(ROOT, file)));
+    assert.ok(sw.includes(`'./${file}'`));
+  }
+  assert.ok(specialFrameOptions({ type: 'mob' }).some(f => f.value === 'boss-dragon'));
+  assert.ok(specialFrameOptions({ type: 'npc' }).some(f => f.value === 'npc-royal'));
+  assert.equal(specialFrameOptions({ role: 'enemy' }).filter(f => f.shape).length, 12);
+  assert.equal(specialFrameOptions({ role: 'ally' }).filter(f => f.shape).length, 12);
+  assert.ok(specialFrameOptions({ role: 'ally' }).some(f => f.value === 'ally-forest'));
+  assert.ok(specialFrameOptions({ role: 'enemy' }).some(f => f.value === 'boss-infernal'));
+  assert.ok(!specialFrameOptions({ role: 'ally' }).some(f => f.value === 'boss-infernal'));
+  assert.equal(specialFrameOptions({ type: 'player' }).length, 1);
+  const { specialFramePortraitRadius, REMAINS_STYLES, remainsStyle, remainsRotation, remainsFlip } = await import('../js/core/token-art.js');
+  for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
+    const t = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
+    assert.ok(specialFramePortraitRadius(t, 40) * (f.size || 2.9) <= 82.01, f.value);
+  }
+  assert.equal(specialFramePortraitRadius({ type: 'mob' }, 40), 40);
+  assert.equal(remainsStyle({ id: 'x', cells: 1 }).group, 'medium');
+  assert.equal(remainsStyle({ id: 'x', cells: 2 }).group, 'large');
+  assert.equal(remainsStyle({ id: 'x', cells: 3 }).group, 'huge');
+  assert.equal(remainsStyle({ id: 'x', cells: 1, remainsStyle: 'remains-titan-1' }).group, 'huge');
+  assert.equal(remainsStyle({ id: 'x', cells: 2 }).value, remainsStyle({ id: 'x', cells: 2 }).value);
+  assert.equal(remainsRotation({ id: 'x' }), remainsRotation({ id: 'x' }));
+  assert.equal(remainsRotation({ id: 'x', remainsRotation: 0 }), 0);
+  assert.equal(remainsRotation({ id: 'x', remainsRotation: 135 }), 135);
+  assert.ok(new Set(Array.from({ length: 20 }, (_, i) => remainsRotation({ id: `token-${i}` }))).size > 1);
+  assert.equal(remainsFlip({ id: 'x' }), remainsFlip({ id: 'x' }));
+  for (const flip of ['none', 'horizontal', 'vertical', 'both']) assert.equal(remainsFlip({ id: 'x', remainsFlip: flip }), flip);
+  assert.ok(new Set(Array.from({ length: 50 }, (_, i) => remainsFlip({ id: `token-${i}` }))).size > 1);
+  assert.equal(remainsFlip({ id: 'x', remainsFlip: 'bad' }), remainsFlip({ id: 'x' }));
+  for (const entry of REMAINS_STYLES) {
+    assert.ok(fs.existsSync(path.join(ROOT, `assets/img/props/${entry.value}.png`)));
+    assert.ok(sw.includes(`'./assets/img/props/${entry.value}.png'`));
+  }
+
+  let draws = 0; drawSpecialFrame({ drawImage() { draws++; } }, { type: 'player', specialFrame: 'boss-dragon' }, 0, 0, 30);
+  assert.equal(draws, 0, 'чужая форма не показывает рамку');
+});
+
+await test('рамки и иллюстрированные ауры: ресурсы, анимация и загрузка', async () => {
+  const { FRAME_STYLES, AURA_STYLES, AURA_IMAGES, AURA_LAYERS, AURA_GROUNDS, AURA_COLORS, tokenFrame, drawTokenAura, auraMotion, auraSuggestedColor } = await import('../js/core/token-art.js');
+  assert.deepEqual(FRAME_STYLES.map(x => x.value), ['metal', 'solid', 'wood', 'stone', 'crystal']);
+  assert.ok(['darkness', 'tentacles', 'fire', 'mist', 'fill', 'bubble', 'barrier'].every(id => AURA_STYLES.some(x => x.value === id)));
+  assert.equal(auraSuggestedColor('magic', '#70a3a2', 'fire'), '#f07522');
+  assert.equal(auraSuggestedColor('magic', '#123456', 'fire'), '#123456');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const [kind, id] of Object.entries(AURA_GROUNDS)) {
+    assert.ok(fs.existsSync(path.join(ROOT, AURA_IMAGES[id])), kind);
+    assert.ok(sw.includes(`'./${AURA_IMAGES[id]}'`), kind);
+  }
+  assert.equal(new Set(Object.values(AURA_GROUNDS)).size, Object.keys(AURA_GROUNDS).length);
+  assert.ok(AURA_LAYERS.bubble[0].alpha >= .9 && AURA_LAYERS.barrier[0].alpha >= .85);
+  assert.ok(AURA_LAYERS.bubble[0].scale > 1, 'край пузыря совмещён с радиусом');
+  for (const style of AURA_STYLES) {
+    assert.ok(style.value === 'fill' || AURA_LAYERS[style.value].length >= 2);
+    for (const layer of AURA_LAYERS[style.value]) {
+      assert.ok(fs.existsSync(path.join(ROOT, AURA_IMAGES[layer.id])));
+      assert.ok(sw.includes(`'./${AURA_IMAGES[layer.id]}'`));
+    }
+    assert.notDeepEqual(auraMotion(0, style.value), auraMotion(800, style.value));
+  }
+  let ops = [];
+  const ctx = new Proxy({}, { get: (_, key) => key === 'createLinearGradient' || key === 'createRadialGradient'
+    ? () => ({ addColorStop() {} }) : (...args) => { if (key === 'drawImage') ops.push(args); }, set: () => true });
+  for (const style of FRAME_STYLES) for (const shape of ['circle', 'hexagon', 'octagon', 'square']) tokenFrame(ctx, shape, 60, 60, 30, '#5588aa', style.value);
+  const oldImage = globalThis.Image;
+  try {
+    globalThis.Image = class { constructor() { this.width = this.naturalWidth = 640; this.height = this.naturalHeight = 640; } set src(value) { this.url = value; queueMicrotask(() => this.onload()); } };
+    let loaded = false;
+    drawTokenAura(ctx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, () => { loaded = true; });
+    await Promise.resolve();
+    assert.ok(loaded);
+    drawTokenAura(ctx, 80, 80, 60, 'fire', AURA_COLORS.fire, 800);
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES[AURA_GROUNDS.fire]), 'рисуется детализированная подложка');
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES.fire), 'рисуется иллюстрация, а не только контур');
+    assert.ok(ops.some(args => args[0].url === AURA_IMAGES['layer-fire']), 'рисуется отдельный слой огня');
+    assert.equal(AURA_LAYERS.radiance.length, 3);
+    assert.ok(auraMotion(800, 'radiance', 0).rotation * auraMotion(800, 'radiance', 1).rotation < 0);
+    drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 0);
+    await Promise.resolve(); ops = [];
+    drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 0);
+    const first = ops.filter(args => args.length === 9).map(args => args[5]);
+    ops = []; drawTokenAura(ctx, 80, 80, 60, 'tentacles', AURA_COLORS.tentacles, 700);
+    assert.ok(first.length >= 32, 'щупальца искажаются по полосам');
+    assert.notDeepEqual(ops.filter(args => args.length === 9).map(args => args[5]), first);
+    let dashes = 0, fills = 0;
+    const outlineCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : (...args) => { if (key === 'setLineDash' && args[0].length) dashes++; if (key === 'fill') fills++; }, set: () => true });
+    drawTokenAura(outlineCtx, 80, 80, 60, 'fill', '#ff0033', 0, null, { dashed: true });
+    assert.equal(dashes, 1); assert.ok(fills, 'заливка рисует всю область');
+    for (const { value } of AURA_STYLES) {
+      let clips = 0, outlineRadius = null;
+      const freeCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+        : (...args) => { if (key === 'clip') clips++; if (key === 'arc') outlineRadius = args[2]; }, set: () => true });
+      drawTokenAura(freeCtx, 80, 80, 60, value, AURA_COLORS[value], 300, null, { dashed: true });
+      assert.equal(clips, 0, `${value}: иллюстрация не обрезается по кругу`);
+      assert.equal(outlineRadius, 58.5, `${value}: пунктир соответствует заданному радиусу`);
+    }
+
+    const alphas = [];
+    const alphaCtx = new Proxy({}, { get: (_, key) => key === 'createRadialGradient' ? () => ({ addColorStop() {} })
+      : () => {}, set: (_, key, value) => { if (key === 'globalAlpha') alphas.push(value); return true; } });
+    drawTokenAura(alphaCtx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, null, { opacity: 0, dashOpacity: 0, dashed: true });
+    assert.ok(alphas.length > 0 && alphas.every(v => v === 0), 'нулевая непрозрачность скрывает все слои и пунктир');
+    alphas.length = 0;
+    drawTokenAura(alphaCtx, 80, 80, 60, 'fire', AURA_COLORS.fire, 0, null, { opacity: 0, dashOpacity: .5, dashed: true });
+    assert.ok(alphas.some(v => v === .475), 'пунктир виден независимо от прозрачности ауры');
+    assert.ok(Math.abs(auraMotion(Date.now(), 'radiance', 1).rotation) <= Math.PI * 2, 'угол ограничен даже при текущем времени');
+    // Сравниваем фактические команды отрисовки двух кадров каждого вида,
+    // а не только расчёт скорости отдельного слоя.
+    for (const { value } of AURA_STYLES) drawTokenAura(ctx, 80, 80, 60, value, AURA_COLORS[value], 0);
+    await Promise.resolve();
+    for (const { value } of AURA_STYLES) {
+      const capture = time => {
+        const commands = [];
+        const c = new Proxy({}, {
+          get: (_, key) => key === 'createRadialGradient' ? (...args) => { commands.push([key, ...args]); return { addColorStop() {} }; }
+            : (...args) => { if (key === 'rotate' || key === 'arc') commands.push([key, ...args]); },
+          set: (_, key, value) => { if (key === 'globalAlpha') commands.push([key, value]); return true; },
+        });
+        drawTokenAura(c, 80, 80, 60, value, AURA_COLORS[value], time);
+        return commands;
+      };
+      assert.notDeepEqual(capture(0), capture(700), `${value}: кадры должны отличаться`);
+    }
+
+  } finally { if (oldImage === undefined) delete globalThis.Image; else globalThis.Image = oldImage; }
+});
+
+await test('иллюстрации предметов: встроенные арты, замена и офлайн', async () => {
+  const { PROP_ART, PROPS, propImageSrc } = await import('../js/core/fx.js');
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  assert.equal(Object.keys(PROP_ART).length, 16);
+  for (const id of ['rune', 'crystal', 'skeleton', 'portal', 'quest', 'note']) assert.ok(PROP_ART[id], id);
+  assert.ok(fs.existsSync(path.join(ROOT, 'assets/img/props/remains.png')));
+  assert.ok(sw.includes("'./assets/img/props/remains.png'"));
+  for (const [id, src] of Object.entries(PROP_ART)) {
+    assert.ok(PROPS[id]); assert.ok(fs.existsSync(path.join(ROOT, src)), id);
+    assert.ok(sw.includes(`'./${src}'`), id);
+    assert.equal(propImageSrc({ icon: id }), src);
+  }
+  assert.equal(propImageSrc({ icon: 'chest', image: 'data:image/png;base64,test' }), 'data:image/png;base64,test');
+  assert.equal(propImageSrc({ icon: 'unknown' }), '');
+});
+
 await test('сеть: карта уходит игрокам, но без заметок мастера', async () => {
   const room = await import(moduleUrl('server-room.mjs'));
   const exposed = room.buildExposure({
@@ -745,8 +1015,8 @@ await test('сеть: карта уходит игрокам, но без зам
       id: 'm1', name: 'Подземелье', cols: 20, rows: 14, gridSize: 40, feetPerCell: 5,
       fogOn: true, visionMode: true, playerLight: 27, walls: [{ x1: 1, y1: 1, x2: 5, y2: 1, kind: 'wall' }],
       fog: { '1,1': true }, explored: { '2,2': true },
-      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', x: 3, y: 3, cells: 1, hidden: false }, { id: 'secret', name: 'Тайный', type: 'npc', x: 4, y: 3, cells: 1, hidden: true, visionFt: 60 }],
-      props: [{ id: 'p1', x: 1, y: 1 }],
+      tokens: [{ id: 't1', name: 'Гоблин', type: 'npc', role: 'enemy', frameColor: '#123456', frameStyle: 'wood', specialFrame: 'boss-skull', remainsStyle: 'remains-titan-1', remainsFlip: 'horizontal', remainsRotation: 0, auraOn: true, auraAnimated: false, auraDashed: true, auraDashOpacity: 0, auraOpacity: 0, auraStyle: 'fire', auraColor: '#e45a11', auraFt: 15, x: 3, y: 3, cells: 1, hidden: false }, { id: 'secret', name: 'Тайный', type: 'npc', x: 4, y: 3, cells: 1, hidden: true, visionFt: 60 }],
+      props: [{ id: 'p1', x: 1, y: 1 }, { id: 'p2', x: 2, y: 2, alwaysVisible: true, image: 'data:image/png;base64,custom', frameColor: '#abcdef', notes: 'тайна' }, { id: 'p3', hidden: true, alwaysVisible: true }],
       notes: 'секрет мастера',
       templates: [{ id: 'tm1', kind: 'circle', x: 2, y: 2, sizeFt: 20, hidden: false }],
     }],
@@ -760,7 +1030,28 @@ await test('сеть: карта уходит игрокам, но без зам
   assert.equal(m.fog['1,1'], true, 'открытое мастерителем видно');
   assert.equal(m.tokens.length, 1, 'токены доехали');
   assert.ok(!('notes' in m), 'заметки мастера не уходят');
-  assert.equal(m.props.length, 0, 'декор мастера не уходит');
+  assert.equal(m.tokens[0].role, 'enemy');
+  assert.equal(m.tokens[0].frameColor, '#123456');
+  assert.equal(m.tokens[0].frameStyle, 'wood');
+  assert.equal(m.tokens[0].specialFrame, 'boss-skull');
+  assert.equal(m.tokens[0].remainsStyle, 'remains-titan-1');
+  assert.equal(m.tokens[0].remainsRotation, 0);
+  assert.equal(m.tokens[0].remainsFlip, 'horizontal');
+  assert.equal(m.tokens[0].auraStyle, 'fire');
+  assert.equal(m.tokens[0].auraColor, '#e45a11');
+  assert.equal(m.tokens[0].auraFt, 15);
+  assert.equal(m.tokens[0].auraOn, true);
+  assert.equal(m.tokens[0].auraDashed, true);
+  assert.equal(m.tokens[0].auraAnimated, false);
+  assert.equal(room.buildExposure({ maps: [{ tokens: [{ id: 'old', auraOn: true }] }] }).maps[0].tokens[0].auraAnimated, true);
+  assert.equal(m.tokens.find(t => t.id === 'secret')?.auraAnimated, undefined);
+  assert.equal(m.tokens[0].auraOpacity, 0);
+  assert.equal(m.tokens[0].auraDashOpacity, 0);
+  assert.equal(m.props.find(p => p.id === 'p2')?.image, 'data:image/png;base64,custom');
+  assert.equal(m.props.find(p => p.id === 'p2')?.notes, undefined);
+  assert.equal(m.props.length, 1, 'передаются только явно открытые предметы');
+  assert.equal(m.props[0].frameColor, '#abcdef');
+  assert.ok(!('notes' in m.props[0]));
   assert.equal(exposed.activeMapId, 'm1');
 });
 

@@ -927,3 +927,54 @@ html[data-section-icons="minimal"] .section-icon > svg.section-icon-line,
 html[data-section-icons="minimal"] :is(.nav-item.active, .mobilebar button.active) .section-icon > svg { color: var(--gold); }
 .mobilebar .section-icon { width: 29px; height: 29px; }
 .mobilebar .section-icon > svg.section-icon-line { width: 22px; height: 22px; }
+
+/* Мягкое цветовое свечение связывает иллюстрации с любой выбранной темой,
+   не перекрашивая сами картинки и не добавляя одинаковые квадратные рамки. */
+html:not([data-section-icons="minimal"]) .section-icon {
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 25%, var(--panel-2)) 0%, color-mix(in srgb, var(--accent) 10%, var(--panel)) 52%, transparent 73%);
+}
+html:not([data-section-icons="minimal"]) .section-icon > .art-icon {
+  filter: grayscale(.25) contrast(1.08) drop-shadow(0 1px 2px color-mix(in srgb, var(--bg) 70%, transparent));
+}
+html:is([data-theme="parchment"], [data-theme="palette-light"]):not([data-section-icons="minimal"]) .section-icon {
+  background: radial-gradient(circle, color-mix(in srgb, var(--accent) 22%, var(--panel-2)) 0%, color-mix(in srgb, var(--accent) 9%, var(--panel)) 52%, transparent 73%);
+}
+/* Цветовой слой обрезан по рисунку; режим color сохраняет его свет и тени. */
+html:not([data-section-icons="minimal"]) .section-icon {
+  position: relative;
+  isolation: isolate;
+}
+html:not([data-section-icons="minimal"]) .section-icon:not(.art-icon-missing)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--accent);
+  opacity: .45;
+  mix-blend-mode: color;
+  -webkit-mask: var(--art-icon-mask) center / contain no-repeat;
+  mask: var(--art-icon-mask) center / contain no-repeat;
+}
+/* Дополнительная прозрачная заливка окрашивает и светлые детали,
+   которые режим color оставил бы почти белыми. */
+html:not([data-section-icons="minimal"]) .section-icon:not(.art-icon-missing)::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--accent);
+  opacity: .07;
+  -webkit-mask: var(--art-icon-mask) center / contain no-repeat;
+  mask: var(--art-icon-mask) center / contain no-repeat;
+}
+/* SVG-маска наследует цвет выбранной темы, включая свои акцентные цвета. */
+.theme-logo {
+  display: inline-block; flex: none; width: 64px; height: 64px;
+  background: var(--gold-2);
+  -webkit-mask: url('../assets/img/logo.svg') center / contain no-repeat;
+  mask: url('../assets/img/logo.svg') center / contain no-repeat;
+}
+.rail-brand .theme-logo { width: 40px; height: 40px; }
+@media (min-width: 901px) { html[data-nav-layout="top"] .rail-brand .theme-logo { width: 34px; height: 34px; } }

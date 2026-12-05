@@ -147,8 +147,8 @@ export function renderInitiative(view, header) {
       if (h) { h.hp = cb.hp; h.maxHp = cb.maxHp; c.saveHeroes(); }
     }
     // токен
-    const tok = (c.maps || []).flatMap(m => m.tokens).find(t => t.refId === cb.heroId || t.id === cb.tokenId);
-    if (tok) { tok.hp = cb.hp; tok.maxHp = cb.maxHp; c.saveMaps(); }
+    const tok = (c.maps || []).flatMap(m => m.tokens).find(t => (cb.heroId && t.refId === cb.heroId) || (cb.tokenId && t.id === cb.tokenId));
+    if (tok) { tok.hp = cb.hp; tok.maxHp = cb.maxHp; if (tok.type !== 'player' && tok.role !== 'object') tok.dead = tok.hp === 0; c.saveMaps(); }
     bus.emit('init:changed');
     bus.emit('map:changed');
   }

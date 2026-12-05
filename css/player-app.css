@@ -477,3 +477,5 @@ html, body.pa-body {
 .pa-tab > .section-icon > svg.section-icon-line { width: 22px; height: 22px; }
 .pa-cat > .section-icon { width: 28px; height: 28px; }
 .pa-cat > .section-icon > svg.section-icon-line { width: 20px; height: 20px; }
+/* Экран входа игрока остаётся тёмным даже при светлой системной теме. */
+.pa-mark .theme-logo { background: color-mix(in srgb, var(--gold-2) 55%, white); }

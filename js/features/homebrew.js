@@ -8,7 +8,7 @@ import {
   select, emptyState,
 } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
-import { addMonsterToMap, addMonsterToInit, crNum, xpForCr, MONSTER_COLORS } from './library.js';
+import { addMonsterToMap, addMonsterToInit, crNum, xpForCr, MONSTER_COLORS, monsterImage, monsterImageKey, monsterPortraitEditor } from './library.js';
 
 const MT = ['Аберрация', 'Великан', 'Гуманоид', 'Гоблиноид', 'Дракон', 'Животное', 'Зверь',
   'Исчадие', 'Конструкт', 'Нежить', 'Небожитель', 'Растение', 'Слизь', 'Фея', 'Элементаль', 'Монстр'];
@@ -43,9 +43,10 @@ export function renderBestiary(view, header) {
   view.replaceChildren(el('div', { class: 'page lib-page' }, layout));
 
   header.replaceChildren(
-    el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Бестиарий'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'свои и официальные')),
+    el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Бестиарий'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'свои существа')),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
+      btn('Существа из библиотеки', { icon: 'book', size: 'sm', onClick: () => header.navigate('library', { cat: 'bestiary' }) }),
       btn('Импорт JSON', { icon: 'upload', size: 'sm', onClick: importMine }),
       btn('Экспорт моих', { icon: 'download', size: 'sm', onClick: exportMine }),
       btn('＋ Монстр', { icon: 'plus', size: 'sm', cls: 'primary', onClick: () => openHomebrewEditor() }),
@@ -55,7 +56,6 @@ export function renderBestiary(view, header) {
   function all() {
     const mine = (c.homebrew || []).map(m => ({ ...m, _mine: true }));
     if (state.onlyMine) return mine;
-    const base = (App.library?.data?.editions?.['2014']?.bestiary || []);
     return mine;
   }
 
@@ -118,7 +118,7 @@ export function renderBestiary(view, header) {
     detailHost.replaceChildren(el('div', { class: 'detail' },
       el('div', { class: 'monster-head' },
         el('div', { class: 'monster-title-row' },
-          el('div', { class: 'monster-emblem', style: { background: color } }, icon('skull')),
+          el('img', { class: 'monster-emblem monster-emblem-image', src: monsterImage(m), alt: '' }),
           el('div', {},
             el('h2', { class: 'detail-title' }, m.n || 'Без имени'),
             el('div', { class: 'detail-en' }, [m.size, m.mt, m.from ? 'версия «' + m.from + '»' : 'домашний'].filter(Boolean).join(' · ')),
@@ -129,6 +129,7 @@ export function renderBestiary(view, header) {
             el('span', { class: 'x' }, `${m.xp || xpForCr(m.cr)} оп`),
           ),
         ),
+        monsterPortraitEditor(m),
         el('div', { class: 'monster-stats' },
           el('div', { class: 'mstat' }, el('div', { class: 'k' }, 'КД'), el('div', { class: 'v' }, String(m.ac ?? '—'))),
           el('div', { class: 'mstat' }, el('div', { class: 'k' }, 'Хиты'), el('div', { class: 'v' }, String(m.hp ?? '—'))),
@@ -158,10 +159,13 @@ export function renderBestiary(view, header) {
         btn('Изменить', { icon: 'edit', onClick: () => openHomebrewEditor(m) }),
         btn('Дублировать', { icon: 'copy', onClick: () => {
           const cp = deepClone(m); cp.id = uid('hb_'); cp.n = m.n + ' (копия)';
+          const portrait = c.meta.monsterImages?.[monsterImageKey(m)];
+          if (portrait) { c.meta.monsterImages[monsterImageKey(cp)] = portrait; c.saveMeta(); }
           c.homebrew.push(cp); c.saveHomebrew(); state.selected = cp.id; drawList(); drawDetail(); drawTypeNav();
         } }),
         btn('Удалить', { icon: 'trash', cls: 'danger', onClick: async () => {
           if (await confirmDialog({ title: 'Удалить монстра?', text: m.n, danger: true, ok: 'Удалить' })) {
+            if (c.meta.monsterImages) { delete c.meta.monsterImages[monsterImageKey(m)]; c.saveMeta(); }
             c.homebrew = c.homebrew.filter(x => x.id !== m.id);
             c.saveHomebrew(); state.selected = null; drawList(); drawDetail(); drawTypeNav();
           }

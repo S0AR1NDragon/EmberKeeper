@@ -56,11 +56,18 @@ export function artIcon(name) {
   const asset = ART_ICONS[name];
   if (!asset) return icon(name);
   const line = icon(name, 'i section-icon-line');
+  const src = `assets/img/ui-art/${asset}.png`;
   const image = el('img', {
-    class: 'art-icon', src: `assets/img/ui-art/${asset}.png`, alt: '', 'aria-hidden': 'true',
+    class: 'art-icon', src, alt: '', 'aria-hidden': 'true',
     onerror: e => { e.currentTarget.remove(); line.classList.add('image-fallback'); },
   });
-  return el('span', { class: 'section-icon', 'aria-hidden': 'true' }, image, line);
+  const wrapper = el('span', { class: 'section-icon', 'aria-hidden': 'true' }, image, line);
+  // Пути фиксированы реестром ART_ICONS; CSS-маска повторяет прозрачность рисунка.
+  let maskSrc = src;
+  try { maskSrc = new URL(src, document.baseURI).href; } catch { /* document without a hierarchical base */ }
+  wrapper.style.setProperty('--art-icon-mask', `url("${maskSrc}")`);
+  image.addEventListener('error', () => wrapper.classList.add('art-icon-missing'));
+  return wrapper;
 }
 
 export const uid = (prefix = '') =>
