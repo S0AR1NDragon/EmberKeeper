@@ -1,40 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="EmberKeeper">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Дракон обвивает горящий двадцатигранный кубик">
   <defs>
-    <radialGradient id="core" cx=".42" cy=".34" r=".72">
-      <stop offset="0" stop-color="#ffe6b0"/>
-      <stop offset=".45" stop-color="#f0a04b"/>
-      <stop offset="1" stop-color="#b8431f"/>
-    </radialGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#f6d79c"/>
-      <stop offset=".5" stop-color="#c8913f"/>
-      <stop offset="1" stop-color="#8a5a26"/>
-    </linearGradient>
-    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
-      <feGaussianBlur stdDeviation="2.4" result="b"/>
-      <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
-    </filter>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#ffe1a0"/><stop offset="1" stop-color="#d28632"/></linearGradient>
+    <linearGradient id="fire" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#ffe0a0"/><stop offset="1" stop-color="#ef672c"/></linearGradient>
   </defs>
-
-  <!-- внешнее кольцо-наковальня -->
-  <path d="M32 3.5 55 12v18c0 13.5-9.6 24.4-23 30.5C18.6 54.4 9 43.5 9 30V12z"
-        fill="#1b1510" stroke="url(#ring)" stroke-width="2.6" stroke-linejoin="round"/>
-  <!-- насечки по кольцу -->
-  <g stroke="#8a5a26" stroke-width="1.1" opacity=".85">
-    <path d="M32 6.8v4.4M19.6 11.2l1.9 4M44.4 11.2l-1.9 4M12.2 20.4l4.2 1.4M51.8 20.4l-4.2 1.4M13.6 33.6l4.3-.8M50.4 33.6l-4.3-.8"/>
-  </g>
-  <!-- пламя -->
-  <path d="M32 15.5c5.6 5.8 9.6 10.4 9.6 16.6 0 5.6-4.3 9.9-9.6 9.9s-9.6-4.3-9.6-9.9c0-3.9 1.9-6.7 4.2-9.1.6 2.6 1.8 4.2 3 4.6-.6-4.3.2-8.5 2.4-12.1z"
-        fill="url(#core)" filter="url(#glow)"/>
-  <path d="M32 26.4c2.3 2.8 3.8 4.7 3.8 7.3 0 2.5-1.7 4.4-3.8 4.4s-3.8-1.9-3.8-4.4c0-1.7.7-2.9 1.6-3.9.4 1.1.9 1.8 1.4 2-.1-1.8.2-3.7.8-5.4z"
-        fill="#fff3d0" opacity=".85"/>
-  <!-- искры -->
-  <g fill="#f6d79c">
-    <circle cx="23" cy="18.5" r="1.1" opacity=".9"/>
-    <circle cx="42" cy="21.5" r=".9" opacity=".75"/>
-    <circle cx="40.4" cy="34.5" r=".7" opacity=".6"/>
-    <circle cx="22.6" cy="35" r=".7" opacity=".6"/>
-  </g>
-  <!-- наковальня-подставка -->
-  <path d="M24 49h16l-2.2 3.4h-3l-.8 4.1h-4l-.8-4.1h-3z" fill="#3a2a1c" stroke="url(#ring)" stroke-width="1.4" stroke-linejoin="round"/>
+  <!-- Лаконичный силуэт дракона образует незамкнутое кольцо вокруг кубика. -->
+  <path d="M92 41 C49 49 25 86 27 126 C29 180 69 218 125 222 C180 226 221 192 226 148 C229 122 220 101 203 88 C215 109 217 130 209 146 C198 177 173 190 151 193 C175 198 191 193 203 184 C188 211 155 226 123 222" fill="none" stroke="url(#gold)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M94 41 L75 29 L79 48 L62 54 L70 64 L67 76 L86 72 L96 79 L113 73 L104 65 L107 54 L96 53 Z" fill="url(#gold)" stroke="#e6a749" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M77 58 L84 56 M98 67 L106 70" fill="none" stroke="#1a130f" stroke-width="4" stroke-linecap="round"/>
+  <!-- D20: шесть рёбер и три внутренних треугольника. -->
+  <path d="M128 81 L170 105 L170 153 L128 178 L86 153 L86 105 Z" fill="#17130f" stroke="url(#gold)" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M128 81 L108 111 L86 105 M128 81 L148 111 L170 105 M86 153 L108 111 L148 111 L170 153 M86 153 L128 178 L170 153 M108 111 L128 178 L148 111" fill="none" stroke="url(#gold)" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M128 70 C117 61 123 51 127 44 C128 51 132 54 136 56 C138 50 136 42 134 35 C147 44 151 53 148 62 C146 67 142 71 138 74" fill="url(#fire)"/>
 </svg>

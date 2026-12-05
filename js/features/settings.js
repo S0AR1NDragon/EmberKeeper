@@ -16,10 +16,11 @@ const saveSettings = (patch) => SettingsStore.patch(patch);
 export const applySettings = (s) => {
   const root = document.documentElement;
   root.dataset.theme = s.theme || 'ember';
+  root.dataset.palette = ['blue', 'green', 'violet', 'teal', 'red', 'amber', 'rose', 'slate'].includes(s.palette) ? s.palette : 'blue';
   if (s.accent && /^#[0-9a-f]{6}$/i.test(s.accent)) {
     root.style.setProperty('--accent', s.accent);
     root.style.setProperty('--accent-2', `color-mix(in srgb, ${s.accent} 70%, white)`);
-    root.style.setProperty('--gold', `color-mix(in srgb, ${s.accent} ${s.theme === 'parchment' ? '85%, black' : '65%, white'})`);
+    root.style.setProperty('--gold', `color-mix(in srgb, ${s.accent} ${['parchment', 'palette-light'].includes(s.theme) ? '85%, black' : '65%, white'})`);
     root.style.setProperty('--gold-2', s.accent);
     root.style.setProperty('--ember', s.accent);
     const n = parseInt(s.accent.slice(1), 16);
@@ -91,6 +92,17 @@ const THEMES = [
   { id: 'obsidian', name: 'Обсидиан', desc: 'холодный тёмный, бирюза', colors: ['#0c0e11', '#171b21', '#6fb0aa', '#a487c9'] },
 ];
 
+const PALETTES = [
+  { id: 'blue', name: 'Синяя', color: '#3984dc' },
+  { id: 'green', name: 'Зелёная', color: '#3b995e' },
+  { id: 'violet', name: 'Фиолетовая', color: '#9360cb' },
+  { id: 'teal', name: 'Бирюзовая', color: '#278b91' },
+  { id: 'red', name: 'Красная', color: '#ba4d5b' },
+  { id: 'amber', name: 'Янтарная', color: '#c27d2b' },
+  { id: 'rose', name: 'Розовая', color: '#c4518e' },
+  { id: 'slate', name: 'Стальная', color: '#667f9e' },
+];
+
 const FONTS = [
   { id: 'display', label: 'Quicksand (дисплей)' },
   { id: 'body', label: 'Nunito (текст)' },
@@ -101,9 +113,9 @@ const FONTS = [
 
 const APPEARANCES = [
   { id: 'classic', name: 'Классика', desc: 'Чистый интерфейс без иллюстраций' },
-  { id: 'arcane', name: 'Атлас звёзд', desc: 'Магические созвездия и тонкие линии', image: 'assets/img/appearance-arcane.jpg' },
-  { id: 'forest', name: 'Зачарованный лес', desc: 'Туманный лес и мягкое свечение', image: 'assets/img/appearance-forest.jpg' },
-  { id: 'manuscript', name: 'Атлас путешественника', desc: 'Старинная карта и книжные рамки', image: 'assets/img/appearance-manuscript.jpg' },
+  { id: 'arcane', name: 'Атлас звёзд', desc: 'Тонкие магические рамки и строгие окна', image: 'assets/img/appearance-arcane.jpg' },
+  { id: 'forest', name: 'Зачарованный лес', desc: 'Мягкие формы и асимметричные панели', image: 'assets/img/appearance-forest.jpg' },
+  { id: 'manuscript', name: 'Атлас путешественника', desc: 'Книжные окна и двойные рамки', image: 'assets/img/appearance-manuscript.jpg' },
 ];
 
 const NAV_ITEMS = [
@@ -116,6 +128,23 @@ const NAV_ITEMS = [
 export function renderSettings(view, header) {
   let settings = getSettings();
   const c = App.c;
+  function pickTheme(theme, palette = '') {
+    settings.theme = theme;
+    if (palette) settings.palette = palette;
+    // Свои цвета иначе скрывают фон и панели выбранной темы.
+    delete settings.accent; delete settings.bgColor; delete settings.panelColor;
+    saveSettings(settings); applySettings(settings);
+    page.querySelectorAll('[data-theme-choice]').forEach(card => {
+      const on = card.dataset.themeChoice === theme && (!card.dataset.paletteChoice || card.dataset.paletteChoice === palette);
+      card.classList.toggle('on', on);
+      card.setAttribute('aria-pressed', String(on));
+    });
+    const picker = page.querySelector('#accentPicker');
+    if (picker) picker.value = '#d2542f';
+    const label = page.querySelector('#accentLabel');
+    if (label) label.textContent = 'по теме';
+    page.querySelectorAll('[data-custom-color-label]').forEach(label => { label.textContent = 'по теме'; });
+  }
 
   const page = el('div', { class: 'page' },
     el('div', { class: 'page-head' },
@@ -137,14 +166,14 @@ export function renderSettings(view, header) {
         section('look', 'Вид'),
         el('div', { class: 'panel', style: { padding: '16px' } },
           el('div', { class: 'kicker' }, 'Оформление интерфейса'),
-          el('p', { class: 'tiny muted' }, 'Выберите стиль: он меняет иллюстрацию главного экрана, рамки и детали интерфейса. Тему и цвета можно настроить отдельно.'),
+          el('p', { class: 'tiny muted' }, 'Выберите стиль: он меняет окна, карточки, кнопки, меню, рамки и иллюстрацию главного экрана. Тему и цвета можно настроить отдельно.'),
           el('div', { class: 'appearance-grid' }, ...APPEARANCES.map(a => {
             const selected = (settings.appearance || 'classic') === a.id;
             const card = el('button', { type: 'button', class: 'appearance-card' + (selected ? ' on' : ''), 'data-appearance-choice': a.id, 'aria-pressed': String(selected), onclick: () => {
               settings.appearance = a.id; saveSettings(settings); applySettings(settings);
               page.querySelectorAll('[data-appearance-choice]').forEach(b => { const on = b.dataset.appearanceChoice === a.id; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
             } },
-              el('div', { class: 'appearance-art' + (a.id === 'classic' ? ' appearance-art-classic' : ''), ...(a.image ? { style: { backgroundImage: `url("${a.image}")` } } : {}) }, el('span', {}, a.id === 'classic' ? '✦' : '')),
+              el('div', { class: 'appearance-art' + (a.id === 'classic' ? ' appearance-art-classic' : ''), ...(a.image ? { style: { backgroundImage: `url("${a.image}")` } } : {}) }, el('span', { class: 'appearance-example', 'aria-hidden': 'true' }, el('i'), el('i'), el('b'))),
               el('div', { class: 'appearance-copy' }, el('strong', {}, a.name), el('span', {}, a.desc)));
             return card;
           })),
@@ -176,34 +205,39 @@ export function renderSettings(view, header) {
             return el('div', {}, list, btn('Вернуть исходный порядок', { size: 'sm', onClick: () => { settings.navOrder = []; SettingsStore.set('navOrder', []); render(); } }));
           })(),
           el('div', { class: 'divider' }),
-          el('div', { class: 'kicker' }, 'Тема'),
+          el('div', { class: 'kicker' }, 'Полноценные темы'),
+          el('p', { class: 'tiny muted' }, 'Меняются фон, панели, меню, рамки и цвета текста. При выборе темы свои цвета фона, панелей и акцента сбрасываются; затем их можно настроить заново.'),
           el('div', { class: 'grid cols-3', style: { marginTop: '8px' } },
             ...THEMES.map(t => {
-              const pv = el('div', { class: 'theme-preview' + (settings.theme === t.id ? ' on' : ''), onclick: () => {
-                settings.theme = t.id;
-                page.querySelectorAll('.theme-preview').forEach(x => x.classList.remove('on'));
-                pv.classList.add('on');
-                saveSettings(settings); applySettings(settings);
-              } },
+              const on = (settings.theme || 'ember') === t.id;
+              return el('button', { type: 'button', class: 'theme-preview' + (on ? ' on' : ''), 'data-theme-choice': t.id, 'aria-pressed': String(on), onclick: () => pickTheme(t.id) },
                 el('div', { class: 'chrome' },
                   el('div', { class: 'a', style: { background: t.colors[0] } }),
                   el('div', { class: 'b', style: { background: t.colors[1] } }),
                   el('div', { class: 'c', style: { background: `linear-gradient(160deg, ${t.colors[2]}, ${t.colors[3]})` } }),
                 ),
-                el('div', { class: 'cap' }, el('span', {}, t.name), settings.theme === t.id ? icon('check') : null),
+                el('div', { class: 'cap' }, el('span', {}, t.name)),
               );
-              return pv;
             }),
           ),
+          ...[['palette-dark', 'Тёмные цветные темы'], ['palette-light', 'Светлые цветные темы']].map(([theme, title]) => el('div', { class: 'palette-section' },
+            el('div', { class: 'kicker' }, title),
+            el('div', { class: 'palette-grid' }, ...PALETTES.map(p => {
+              const on = settings.theme === theme && (settings.palette || 'blue') === p.id;
+              return el('button', { type: 'button', class: 'theme-preview ' + (theme === 'palette-dark' ? 'palette-preview-dark' : 'palette-preview-light') + (on ? ' on' : ''), 'data-theme-choice': theme, 'data-palette-choice': p.id, 'aria-pressed': String(on), style: '--preview-color: ' + p.color, onclick: () => pickTheme(theme, p.id) },
+                el('div', { class: 'palette-sample' }, el('span', { class: 'palette-sample-sidebar' }), el('span', { class: 'palette-sample-content' }, el('span', { class: 'palette-sample-card' }), el('span', { class: 'palette-sample-button' }))),
+                el('div', { class: 'cap' }, el('span', {}, p.name)));
+            })),
+          )),
           el('div', { class: 'divider' }),
           el('div', { class: 'kicker' }, 'Цвет акцента'),
           el('div', { class: 'accent-presets' }, ...[['Синий', '#3d7dd6'], ['Зелёный', '#398b57'], ['Фиолетовый', '#8658c5'], ['Бирюзовый', '#268e91'], ['Красный', '#b84450'], ['Оранжевый', '#d06d29'], ['Розовый', '#c34e8a'], ['Золотой', '#b0822d']].map(([name, color]) =>
-            el('button', { type: 'button', class: 'accent-swatch', style: { background: color }, title: name, 'aria-label': name, onclick: () => { settings.accent = color; saveSettings(settings); applySettings(settings); const picker = page.querySelector('#accentPicker'); if (picker) picker.value = color; } }))),
+            el('button', { type: 'button', class: 'accent-swatch', style: { background: color }, title: name, 'aria-label': name, onclick: () => { settings.accent = color; saveSettings(settings); applySettings(settings); const picker = page.querySelector('#accentPicker'); if (picker) picker.value = color; const label = page.querySelector('#accentLabel'); if (label) label.textContent = color; } }))),
           el('div', { class: 'grid cols-2' },
             field('Акцентный цвет', el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
-              el('input', { id: 'accentPicker', type: 'color', value: settings.accent || '#d2542f', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' }, oninput: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); } }),
-              el('span', { class: 'tiny' }, settings.accent || 'по теме'),
-              btn('По теме', { size: 'sm', onClick: () => { delete settings.accent; saveSettings(settings); applySettings(settings); } }),
+              el('input', { id: 'accentPicker', type: 'color', value: settings.accent || '#d2542f', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' }, oninput: (e) => { settings.accent = e.target.value; saveSettings(settings); applySettings(settings); const label = page.querySelector('#accentLabel'); if (label) label.textContent = e.target.value; } }),
+              el('span', { class: 'tiny', id: 'accentLabel' }, settings.accent || 'по теме'),
+              btn('По теме', { size: 'sm', onClick: () => { delete settings.accent; saveSettings(settings); applySettings(settings); const label = page.querySelector('#accentLabel'); if (label) label.textContent = 'по теме'; } }),
             )),
             field('Шрифт текста', select(FONTS.map(f => ({ value: f.id, label: f.label })), settings.bodyFont || 'body', { onchange: (e) => { settings.bodyFont = e.target.value; saveSettings(settings); applySettings(settings); } })),
           ),
@@ -229,7 +263,7 @@ export function renderSettings(view, header) {
               const inp = el('input', { type: 'color', value: settings.bgColor || '#0e0b09', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' } });
               const apply = (v) => { settings.bgColor = v; saveSettings(settings); applySettings(settings); };
               inp.addEventListener('input', (e) => { lbl.textContent = e.target.value; apply(e.target.value); });
-              const lbl = el('span', { class: 'tiny' }, settings.bgColor || '#0e0b09');
+              const lbl = el('span', { class: 'tiny', 'data-custom-color-label': 'bg' }, settings.bgColor || 'по теме');
               return el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
                 inp, lbl,
                 btn('Сбросить', { size: 'sm', onClick: () => { delete settings.bgColor; saveSettings(settings); applySettings(settings); lbl.textContent = 'по теме'; } }));
@@ -240,7 +274,7 @@ export function renderSettings(view, header) {
               const inp = el('input', { type: 'color', value: settings.panelColor || '#191410', style: { width: '46px', height: '34px', padding: '0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--panel-2)', cursor: 'pointer' } });
               const apply = (v) => { settings.panelColor = v; saveSettings(settings); applySettings(settings); };
               inp.addEventListener('input', (e) => { lbl.textContent = e.target.value; apply(e.target.value); });
-              const lbl = el('span', { class: 'tiny' }, settings.panelColor || '#191410');
+              const lbl = el('span', { class: 'tiny', 'data-custom-color-label': 'panel' }, settings.panelColor || 'по теме');
               return el('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
                 inp, lbl,
                 btn('Сбросить', { size: 'sm', onClick: () => { delete settings.panelColor; saveSettings(settings); applySettings(settings); lbl.textContent = 'по теме'; } }));

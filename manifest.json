@@ -40,7 +40,7 @@
       "purpose": "any"
     },
     {
-      "src": "assets/img/logo-512.png",
+      "src": "assets/img/logo-maskable.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

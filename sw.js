@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.17';
+const VERSION = 'emberkeeper-v1.11.18';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -64,6 +64,7 @@ const SHELL_FILES = [
   './assets/img/logo-180.png',
   './assets/img/logo-192.png',
   './assets/img/logo-512.png',
+  './assets/img/logo-maskable.png',
   './assets/fonts/Quicksand-Regular.ttf',
   './assets/fonts/Quicksand-Bold.ttf',
   './assets/fonts/Nunito-Regular.ttf',

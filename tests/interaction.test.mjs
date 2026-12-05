@@ -447,19 +447,25 @@ check('демо: у связей есть типы', () => {
   const { buildExposure } = await import(url('server-room.mjs'));
   const originalClock = c.meta.clock;
   const originalExtra = c.meta.extraClocks;
+  const originalGroups = c.meta.clockGroups;
   const oldStage = c.meta.stageMode;
   c.meta.clock = { name: 'Старое давление', value: 3, max: 8, visible: false };
-  c.meta.extraClocks = [];
+  c.meta.extraClocks = []; c.meta.clockGroups = [];
   const header = document.createElement('header');
   header.navigate = () => {};
   renderHome(view, header);
   check('шкалы: старая шкала сохранена', () => view.querySelector('[data-clock-id="primary"]').textContent.includes('3 из 8'));
-  [...view.querySelectorAll('button')].find(b => b.textContent.includes('＋ Шкала')).click();
+  [...view.querySelectorAll('.clock-header button')].find(b => b.textContent.includes('Группа')).click();
+  document.querySelector('.modal-body input').value = 'Фракции';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  check('группы: пустая группа создана отдельно', () => c.meta.clockGroups.includes('Фракции') && !!view.querySelector('[data-clock-group="Фракции"] .clock-group-empty'));
+  view.querySelector('[aria-label="Добавить шкалу в группу Фракции"]').click();
   document.querySelector('[aria-label="Название шкалы"]').value = 'Стража';
-  document.querySelector('[aria-label="Группа шкалы"]').value = 'Фракции';
+  check('группы: новая шкала сразу относится к нужной группе', () => document.querySelector('[aria-label="Группа шкалы"]').value === 'Фракции');
   document.querySelector('[aria-label="Количество точек"]').value = '12';
   [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
-  check('шкалы: новая строка и группа с 12 точками', () => c.meta.extraClocks.length === 1 && view.querySelectorAll('.clock-row').length === 2 && view.querySelectorAll('[data-clock-id]:not([data-clock-id="primary"]) .fpip').length === 12 && view.querySelector('.clock-group-title').textContent === 'Фракции');
+  check('шкалы: новая строка и группа с 12 точками', () => c.meta.extraClocks.length === 1 && view.querySelectorAll('.clock-row').length === 2 && view.querySelectorAll('[data-clock-id]:not([data-clock-id="primary"]) .fpip').length === 12 && view.querySelector('[data-clock-group="Фракции"] .clock-group-title').textContent === 'Фракции');
   let row = view.querySelector('[data-clock-id]:not([data-clock-id="primary"])');
   row.querySelectorAll('.fpip')[4].click();
   check('шкалы: значение меняется независимо', () => c.meta.extraClocks[0].value === 5 && c.meta.clock.value === 3);
@@ -479,9 +485,35 @@ check('демо: у связей есть типы', () => {
   row.querySelector('input[type=checkbox]').click();
   stageMessage = JSON.parse(localStorage.getItem('emberkeeper.stage'));
   check('шкалы: скрытие немедленно обновляет экран', () => stageMessage.payload.clocks.length === 0);
+  [...view.querySelectorAll('.clock-header button')].find(b => b.textContent.includes('Группа')).click();
+  document.querySelector('.modal-body input').value = 'Сила организаций';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  view.querySelector('[aria-label="Добавить шкалу в группу Фракции"]').click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Гильдия';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  view.querySelector('[aria-label="Добавить шкалу в группу Сила организаций"]').click();
+  document.querySelector('[aria-label="Название шкалы"]').value = 'Орден';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  check('группы: несколько шкал в одной группе и другая отдельная группа', () => view.querySelectorAll('[data-clock-group="Фракции"] .clock-row').length === 2 && view.querySelectorAll('[data-clock-group="Сила организаций"] .clock-row').length === 1);
+  await flushAll();
+  const grouped = new SavedCampaign(c.id); await grouped.load();
+  check('группы: группы и вложенные шкалы сохраняются', () => grouped.meta.clockGroups.includes('Сила организаций') && grouped.meta.extraClocks.filter(cl => cl.group === 'Фракции').length === 2);
+  c.meta.extraClocks.push({ id: 'old-group', name: 'Старая шкала', group: 'Старая группа', max: 8, value: 1 });
+  renderHome(view, header);
+  check('группы: группы из старых записей остаются доступны', () => !!view.querySelector('[data-clock-group="Старая группа"] [data-clock-id="old-group"]'));
+  view.querySelector('[aria-label="Переименовать группу Фракции"]').click();
+  document.querySelector('.modal-body input').value = 'Отношение фракций';
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Сохранить')).click();
+  await wait(10);
+  check('группы: переименование сохраняет шкалы', () => c.meta.extraClocks[0].group === 'Отношение фракций' && !!view.querySelector('[data-clock-group="Отношение фракций"] .clock-row'));
+  view.querySelector('[aria-label="Удалить группу Отношение фракций"]').click();
+  [...document.querySelectorAll('.modal-foot button')].find(b => b.textContent.includes('Удалить группу')).click();
+  await wait(10);
+  check('группы: удаление переносит шкалы без потери значений', () => c.meta.extraClocks[0].group === '' && c.meta.extraClocks[0].value === 5 && !!view.querySelector('[data-clock-group=""] [data-clock-id]:not([data-clock-id="primary"])'));
   const exposed = buildExposure({ meta: { clock: { name: 'Секрет', visible: false }, clocks: [{ name: 'Открытая', max: 12, value: 4 }, { name: 'Скрытая', visible: false }] } });
   check('шкалы: сервер не раскрывает скрытые шкалы', () => exposed.meta.clocks.length === 1 && exposed.meta.clocks[0].name === 'Открытая' && !JSON.stringify(exposed).includes('Секрет') && !JSON.stringify(exposed).includes('Скрытая'));
-  c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.stageMode = oldStage;
+  c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.clockGroups = originalGroups; c.meta.stageMode = oldStage;
 }
 
 /* ---------- настройки внешнего вида ---------- */
@@ -491,6 +523,11 @@ check('демо: у связей есть типы', () => {
   const { settings } = await import(url('js/core/db.js'));
   renderSettings(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
   check('оформление: четыре варианта с превью', () => view.querySelectorAll('[data-appearance-choice]').length === 4);
+  check('оформление: превью показывает окна всех вариантов', () => view.querySelectorAll('[data-appearance-choice] .appearance-example').length === 4);
+  for (const id of ['classic', 'arcane', 'forest', 'manuscript']) {
+    view.querySelector(`[data-appearance-choice="${id}"]`).click();
+    check(`оформление: ${id} применяется и сохраняется`, () => document.documentElement.dataset.appearance === id && settings.get('appearance') === id);
+  }
   view.querySelector('[data-appearance-choice="forest"]').click();
   check('оформление: стиль применяется и сохраняется', () => document.documentElement.dataset.appearance === 'forest' && settings.get('appearance') === 'forest' && view.querySelector('[data-appearance-choice="forest"]').getAttribute('aria-pressed') === 'true');
   const art = view.querySelector('[aria-label="Яркость иллюстрации на главной"]');
@@ -505,6 +542,15 @@ check('демо: у связей есть типы', () => {
   check('настройки: кнопка перемещается в меню', () => document.querySelector('#rail .nav-item')?.dataset.nav === 'map' && settings.get('navOrder')[1] === 'home');
   const green = view.querySelector('[aria-label="Зелёный"]'); green.click();
   check('настройки: цвет применяется и сохраняется', () => document.documentElement.style.getPropertyValue('--accent') === '#398b57' && settings.get('accent') === '#398b57');
+  check('темы: восемь цветов в светлом и тёмном варианте', () => view.querySelectorAll('[data-theme-choice="palette-dark"]').length === 8 && view.querySelectorAll('[data-theme-choice="palette-light"]').length === 8);
+  settings.bgColor = '#123456'; settings.panelColor = '#654321'; applySettings(settings);
+  const violet = view.querySelector('[data-theme-choice="palette-dark"][data-palette-choice="violet"]'); violet.click();
+  check('темы: фиолетовая тема сохраняется и очищает ручные цвета', () => settings.get('theme') === 'palette-dark' && settings.get('palette') === 'violet' && document.documentElement.dataset.theme === 'palette-dark' && document.documentElement.dataset.palette === 'violet' && !document.documentElement.style.getPropertyValue('--accent') && !document.documentElement.style.getPropertyValue('--bg') && !document.documentElement.style.getPropertyValue('--panel'));
+  check('темы: отметка только у выбранного варианта', () => view.querySelectorAll('[data-theme-choice][aria-pressed="true"]').length === 1 && violet.getAttribute('aria-pressed') === 'true');
+  const lightBlue = view.querySelector('[data-theme-choice="palette-light"][data-palette-choice="blue"]'); lightBlue.click();
+  check('темы: светлая синяя тема применяется и запоминается', () => document.documentElement.dataset.theme === 'palette-light' && document.documentElement.dataset.palette === 'blue' && JSON.parse(localStorage.getItem('emberkeeper.settings')).palette === 'blue');
+  view.querySelector('[data-theme-choice="parchment"]').click();
+  check('темы: исходная тема и её отметка доступны', () => document.documentElement.dataset.theme === 'parchment' && view.querySelector('[data-theme-choice="parchment"]').getAttribute('aria-pressed') === 'true' && lightBlue.getAttribute('aria-pressed') === 'false');
   applySettings({ theme: 'parchment', navLayout: 'mini', bodyFont: 'system', fontScale: 1.2 });
   check('настройки: тема, шрифт, масштаб и мини-меню применяются', () => document.documentElement.dataset.theme === 'parchment' && document.documentElement.dataset.navLayout === 'mini' && document.documentElement.style.getPropertyValue('--font-body').includes('Segoe UI') && document.documentElement.style.getPropertyValue('--ui-scale') === '1.2' && !document.documentElement.style.getPropertyValue('--accent'));
 }

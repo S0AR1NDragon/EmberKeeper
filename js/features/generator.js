@@ -114,7 +114,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'tavern', title: 'Таверна', icon: 'chest', desc: 'Название, выпивка, посетители, слухи',
+    id: 'tavern', title: 'Таверна', icon: 'gen-tavern', desc: 'Название, выпивка, посетители, слухи',
     run() {
       const name = pick(TAVERN_NAMES);
       return {
@@ -158,7 +158,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'city', title: 'Город', icon: 'map', desc: 'Кварталы, власть, проблемы',
+    id: 'city', title: 'Город', icon: 'gen-city', desc: 'Кварталы, власть, проблемы',
     run() {
       const name = pick(['Врата Бальдура', 'Мглистый перевал', 'Тихий Брод', 'Кровавый утёс', 'Серебряная гавань', 'Пепельный холм']);
       return {
@@ -176,7 +176,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'dungeon', title: 'Подземелье', icon: 'sparkles', desc: 'Комнаты, опасности, награда',
+    id: 'dungeon', title: 'Подземелье', icon: 'gen-dungeon', desc: 'Комнаты, опасности, награда',
     run() {
       const theme = pick(DUNGEON_THEMES);
       return {
@@ -195,7 +195,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'quest', title: 'Заказ / сюжет', icon: 'scroll', desc: 'Крючок, осложнение, награда',
+    id: 'quest', title: 'Заказ / сюжет', icon: 'gen-quest', desc: 'Крючок, осложнение, награда',
     run() {
       return {
         title: 'Контракт',
@@ -212,7 +212,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'weather', title: 'Погода и время', icon: 'sun', desc: 'Атмосфера дороги',
+    id: 'weather', title: 'Погода и время', icon: 'gen-weather', desc: 'Атмосфера дороги',
     run() {
       const w = pick(WEATHER);
       return {
@@ -227,7 +227,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'name', title: 'Имена', icon: 'user', desc: 'Быстрые имена по народам',
+    id: 'name', title: 'Имена', icon: 'gen-name', desc: 'Быстрые имена по народам',
     run() {
       const list = [];
       for (const race of ['Люди', 'Эльфы', 'Дварфы', 'Орки']) {
@@ -238,7 +238,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'shop', title: 'Лавка', icon: 'chest', desc: 'Товары, цены, торговец',
+    id: 'shop', title: 'Лавка', icon: 'gen-shop', desc: 'Товары, цены, торговец',
     run() {
       const stock = pickMany(['зелье лечения', 'свиток «Опознание»', 'факелы x10', 'верёвка 50 фт.', 'кожаный доспех', 'компас', 'фонарь-бык', 'жемчужина на 100 ЗМ', 'противовес', 'набор для грима'], 5);
       return {
@@ -253,7 +253,7 @@ const GENERATORS = [
     },
   },
   {
-    id: 'item', title: 'Магический предмет', icon: 'sparkles', desc: 'Свойства и проклятие',
+    id: 'item', title: 'Магический предмет', icon: 'gen-relic', desc: 'Свойства и проклятие',
     run() {
       const base = pick(['Плащ', 'Кольцо', 'Амулет', 'Клинок', 'Жезл', 'Щит', 'Сапоги', 'Перчатки', 'Книга']);
       const rarity = pick(['обычный', 'необычный', 'редкий', 'очень редкий']);
@@ -268,13 +268,13 @@ const GENERATORS = [
     },
   },
   {
-    id: 'taunt', title: 'Реплика', icon: 'flame', desc: 'Угроза или пророчество',
+    id: 'taunt', title: 'Реплика', icon: 'gen-voice', desc: 'Угроза или пророчество',
     run() {
       return { title: 'Реплика злодея', main: `«${pick(TAUNTS)}»`, rows: [['Контекст', pick(['перед боем', 'в момент триумфа', 'в ответ на дерзость', 'в последний вздох'])]] };
     },
   },
   {
-    id: 'landscape', title: 'Описание места', icon: 'leaf', desc: 'Сенсорные детали',
+    id: 'landscape', title: 'Описание места', icon: 'gen-land', desc: 'Сенсорные детали',
     run() {
       const kind = pick([['лес', FOREST_DESCRIPTIONS], ['пустошь', DESERT_DESCRIPTIONS], ['побережье', ['Волны бьются о чёрные скалы.', 'Соль оседает на губах и клинках.', 'Горизонт теряется в мутной дымке.']], ['горы', ['Ветер здесь режет, как нож.', 'Облака плывут ниже тропы.', 'Камни помнят шаги древних.']]]);
       return {
@@ -289,13 +289,13 @@ const GENERATORS = [
     },
   },
   {
-    id: 'trinket', title: 'Безделушка', icon: 'note', desc: 'Маленькая странность в кармане',
+    id: 'trinket', title: 'Безделушка', icon: 'gen-trinket', desc: 'Маленькая странность в кармане',
     run() {
       return { title: 'Безделушка', main: pick(TRINKETS), rows: [['Происхождение', pick(['унаследована', 'найдена в руинах', 'выиграна в кости', 'подарена умирающим'])], ['Секрет', pick(['один раз спасёт от смерти', 'открывает дверь в забытом храме', 'назовёт имя предателя', 'ничего, просто цепляет взгляд'])]] };
     },
   },
   {
-    id: 'gossip', title: 'Слухи', icon: 'users', desc: 'Что говорят на рынке',
+    id: 'gossip', title: 'Слухи', icon: 'gen-gossip', desc: 'Что говорят на рынке',
     run() {
       const list = pickMany(RUMORS, 4);
       return { title: 'Слухи трактира', main: list[0], rows: [['Ещё говорят', list.slice(1).join(' · ')], ['Правдивость', pick(['1 из 3 правдив', 'правда наполовину', 'ложь, но красивая', 'всё правда — и это страшнее'])]] };

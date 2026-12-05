@@ -271,6 +271,25 @@ await test('иконки: всё, на что ссылается код, объ�
   assert.deepEqual([...missing], [], 'не объявлены: ' + [...missing].join(', '));
 });
 
+await test('иконки разделов и генераторов: объявлены и согласованы между оболочками', () => {
+  const master = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  const player = fs.readFileSync(path.join(ROOT, 'app.html'), 'utf8');
+  const generator = fs.readFileSync(path.join(ROOT, 'js/features/generator.js'), 'utf8');
+  const library = fs.readFileSync(path.join(ROOT, 'js/features/library.js'), 'utf8');
+  const symbols = html => new Map([...html.matchAll(/<symbol id="i-([a-z0-9-]+)"[^>]*>[\s\S]*?<\/symbol>/g)].map(m => [m[1], m[0]]));
+  const dm = symbols(master), pa = symbols(player);
+  for (const id of ['home', 'scroll', 'dice', 'screen', 'book', 'users', 'skull', 'shield']) {
+    assert.ok(dm.has(id) && pa.has(id), id);
+    assert.equal(dm.get(id), pa.get(id), `различаются ${id}`);
+  }
+  const genIcons = [...generator.matchAll(/id: '[^']+', title: '[^']+', icon: '([^']+)'/g)].map(m => m[1]);
+  assert.equal(genIcons.length, 15);
+  assert.equal(new Set(genIcons).size, genIcons.length, 'у каждого генератора своя пиктограмма');
+  for (const id of genIcons) assert.ok(dm.has(id), `генератор: ${id}`);
+  const cats = library.slice(library.indexOf('export const CATS'), library.indexOf('export const MTYPES'));
+  for (const [, id] of cats.matchAll(/icon: '([^']+)'/g)) assert.ok(dm.has(id), `библиотека: ${id}`);
+});
+
 await test('index.html: подключает оба стилевых файла и main.js', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
   assert.ok(html.includes('css/app.css'), 'нет app.css');

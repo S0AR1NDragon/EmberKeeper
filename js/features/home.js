@@ -6,7 +6,7 @@ import { el, icon, clamp, uid, fmtDate } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { allClocks, clockNumbers } from '../core/clocks.js';
 import { publishClockUpdate } from './table.js';
-import { btn, iconBtn, badge, openModal, field, input, textarea, confirmDialog, promptDialog } from '../core/ui.js';
+import { btn, iconBtn, toastWarn, badge, openModal, field, input, select, textarea, confirmDialog, promptDialog } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 
 const MODULES = [
@@ -40,13 +40,36 @@ export function renderHome(view, header) {
   if (!m.clock || typeof m.clock !== 'object') m.clock = { name: 'Давление', value: 0, max: 8, visible: false };
   if (!Array.isArray(m.extraClocks)) m.extraClocks = [];
   const changed = () => { c.saveMeta(); drawClock(); publishClockUpdate(); bus.emit('meta:changed'); };
+  // Старые группы, заданные в строках, продолжают отображаться и доступны для выбора.
+  const groupNames = () => [...new Set([
+    ...(Array.isArray(m.clockGroups) ? m.clockGroups.filter(g => typeof g === 'string' && g.trim()) : []),
+    ...allClocks(m).map(cl => typeof cl.group === 'string' ? cl.group : '').filter(g => g.trim()),
+  ])];
+  async function editGroup(oldName = '') {
+    const raw = await promptDialog({ title: oldName ? 'Переименовать группу' : 'Новая группа шкал', label: 'Название группы', value: oldName, placeholder: 'Например, Отношение фракций' });
+    if (raw == null) return;
+    const name = raw.trim().slice(0, 100);
+    if (!name) { toastWarn('Введите название группы'); return; }
+    const groups = groupNames();
+    if (groups.some(g => g !== oldName && g.trim().toLocaleLowerCase() === name.toLocaleLowerCase())) { toastWarn('Такая группа уже существует'); return; }
+    m.clockGroups = oldName ? groups.map(g => g === oldName ? name : g) : [...groups, name];
+    if (oldName) allClocks(m).forEach(cl => { if (cl.group === oldName) cl.group = name; });
+    changed();
+  }
+  async function removeGroup(name) {
+    const ok = await confirmDialog({ title: 'Удалить группу?', text: `Шкалы из «${name}» не удалятся, а перейдут в раздел «Без группы».`, danger: true, ok: 'Удалить группу' });
+    if (!ok) return;
+    m.clockGroups = groupNames().filter(g => g !== name);
+    allClocks(m).forEach(cl => { if (cl.group === name) cl.group = ''; });
+    changed();
+  }
   function editClock(clock, isNew = false) {
     const name = input(clock.name || '', { placeholder: 'Например, отношение стражи', maxlength: 100, 'aria-label': 'Название шкалы' });
-    const group = input(clock.group || '', { placeholder: 'Например, Фракции (необязательно)', maxlength: 100, 'aria-label': 'Группа шкалы' });
+    const group = select([{ value: '', label: 'Без группы' }, ...groupNames().map(g => ({ value: g, label: g }))], clock.group || '', { 'aria-label': 'Группа шкалы' });
     const count = input(String(clock.max || 8), { type: 'number', min: 1, max: 40, step: 1, 'aria-label': 'Количество точек' });
     const error = el('div', { class: 'tiny', role: 'alert', style: { color: 'var(--rose)' } });
     const modal = openModal({ title: isNew ? 'Новая шкала' : 'Настроить шкалу', size: 'sm',
-      body: el('div', { class: 'stack-2' }, field('Название', name), field('Группа', group, { hint: 'Одинаковые названия групп объединяют шкалы в разделы.' }), field('Количество точек (от 1 до 40)', count), error),
+      body: el('div', { class: 'stack-2' }, field('Название', name), field('Группа', group, { hint: 'Группы создаются на пульте кнопкой «Группа».' }), field('Количество точек (от 1 до 40)', count), error),
       foot: [btn('Отмена', { onClick: () => modal.close() }), btn('Сохранить', { cls: 'primary', onClick: () => {
         const n = Number(count.value);
         if (!name.value.trim() || !Number.isInteger(n) || n < 1 || n > 40) { error.textContent = 'Введите название и целое количество точек от 1 до 40.'; return; }
@@ -59,12 +82,22 @@ export function renderHome(view, header) {
   }
   const drawClock = () => {
     const clocks = allClocks(m);
-    const groups = [...new Set(clocks.map(cl => cl.group || ''))];
+    const groups = groupNames();
     clockHost.replaceChildren(
       el('div', { class: 'row between clock-header' }, el('div', { class: 'kicker' }, 'Шкалы кампании'),
-        btn('＋ Шкала', { size: 'sm', onClick: () => editClock({ id: uid('clock_'), name: '', group: '', value: 0, max: 8, visible: false }, true) })),
-      ...groups.map(group => el('div', { class: 'clock-group' },
-        group ? el('div', { class: 'clock-group-title' }, group) : null,
+        el('div', { class: 'row tight' },
+          btn('Группа', { icon: 'plus', size: 'sm', onClick: () => editGroup() }),
+          btn('Шкала', { icon: 'plus', size: 'sm', onClick: () => editClock({ id: uid('clock_'), name: '', group: '', value: 0, max: 8, visible: false }, true) }))),
+      ...['', ...groups].map(group => el('div', { class: 'clock-group', 'data-clock-group': group },
+        el('div', { class: 'clock-group-header' },
+          el('div', { class: 'clock-group-title' }, group || 'Без группы'),
+          group ? el('div', { class: 'row tight clock-group-actions' },
+            el('button', { type: 'button', class: 'btn sm', 'aria-label': 'Добавить шкалу в группу ' + group, onclick: () => editClock({ id: uid('clock_'), name: '', group, value: 0, max: 8, visible: false }, true) }, icon('plus'), 'Шкала'),
+            iconBtn('edit', 'Переименовать группу ' + group, () => editGroup(group), 'ghost'),
+            iconBtn('trash', 'Удалить группу ' + group, () => removeGroup(group), 'ghost'),
+          ) : null,
+        ),
+        group && !clocks.some(cl => (cl.group || '') === group) ? el('div', { class: 'tiny muted clock-group-empty' }, 'Пока нет шкал. Добавьте первую в эту группу.') : null,
         ...clocks.filter(cl => (cl.group || '') === group).map(cl => {
           const { max, value } = clockNumbers(cl);
           return el('div', { class: 'clock-row', 'data-clock-id': cl.id || 'primary' },
