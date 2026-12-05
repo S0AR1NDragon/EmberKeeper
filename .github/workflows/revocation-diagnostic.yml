@@ -1,4 +1,4 @@
-name: Check revocation delivery
+name: Check revocation delivery (latest)
 on:
   push:
     branches: ['arena/31ed79ae-emberkeeper']
