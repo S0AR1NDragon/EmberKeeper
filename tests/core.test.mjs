@@ -8,9 +8,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const moduleUrl = (file) => pathToFileURL(path.join(ROOT, file)).href;
 
 let passed = 0, failed = 0;
 const test = async (name, fn) => {
@@ -21,7 +22,7 @@ const test = async (name, fn) => {
 // ------------------------------------------------------------
 // 1. коэффициент модификатора из util
 // ------------------------------------------------------------
-const util = await import(path.join(ROOT, 'js/core/util.js'));
+const util = await import(moduleUrl('js/core/util.js'));
 
 await test('mod(): 10 → 0, 18 → +4, 3 → −4', () => {
   assert.equal(util.mod(10), 0);
@@ -65,7 +66,7 @@ await test('pluralizeRu(): формы русского счёта', () => {
 // ------------------------------------------------------------
 // 2. броски костей
 // ------------------------------------------------------------
-const dice = await import(path.join(ROOT, 'js/features/dice.js'));
+const dice = await import(moduleUrl('js/features/dice.js'));
 
 await test('parseFormula: 2d6+3', () => {
   const f = dice.parseFormula('2d6+3');
@@ -148,7 +149,7 @@ await test('describeRoll() не пустой и упоминает формул�
 // ------------------------------------------------------------
 // 3. XP и уровни
 // ------------------------------------------------------------
-const lib = await import(path.join(ROOT, 'js/features/library.js'));
+const lib = await import(moduleUrl('js/features/library.js'));
 
 await test('xpForCr: ключевые значения', () => {
   const cases = { '0': 10, '1/8': 25, '1/4': 50, '1/2': 100, '1': 200, '5': 1800, '20': 25000, '30': 155000 };
@@ -202,7 +203,7 @@ await test('library.json: у монстров есть ключевые поля
 // ------------------------------------------------------------
 // 5. генератор энкаунтеров
 // ------------------------------------------------------------
-const gen = await import(path.join(ROOT, 'js/features/generator.js'));
+const gen = await import(moduleUrl('js/features/generator.js'));
 
 await test('buildEncounter: сложность повышает бюджет (diff 0..3)', () => {
   const easy = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 0 });
@@ -317,7 +318,7 @@ await test('sw.js: все JS-модули входят в оболочку', () 
   const listed = new Set([...block.matchAll(/'(\.[^']+)'/g)].map(m => m[1].replace(/^\.\//, '')));
   const walkDir = (d) => fs.readdirSync(d, { withFileTypes: true })
     .flatMap((e) => (e.isDirectory() ? walkDir(path.join(d, e.name)) : [path.join(d, e.name)]));
-  const js = walkDir(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => path.relative(ROOT, f));
+  const js = walkDir(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => path.relative(ROOT, f).split(path.sep).join('/'));
   const missing = js.filter((f) => !listed.has(f));
   assert.deepEqual(missing, [], 'нет в оболочке: ' + missing.join(', '));
 });
@@ -382,7 +383,7 @@ await test('тема: своя ширина меню, цвет и подложк
 });
 
 await test('портреты: эмблема с символом класса вместо «лица из шариков»', async () => {
-  const { portraitDataURL } = await import(path.join(ROOT, 'js/core/fx.js'));
+  const { portraitDataURL } = await import(moduleUrl('js/core/fx.js'));
   const svg = decodeURIComponent(portraitDataURL('Каэль Тень').split(',')[1]);
   assert.match(svg, /<path d="M80 26c14/, 'нет щита-основы');
   assert.match(svg, /<g stroke=/, 'нет символа класса');
@@ -448,7 +449,7 @@ await test('цвета в настройках задаются явно, а н�
 });
 
 await test('обновлятор: версии сравниваются правильно', async () => {
-  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  const up = await import(moduleUrl('js/core/updater.js'));
   assert.ok(up.compareVersions('1.10.10', '1.10.9') > 0, '1.10.10 должна быть новее 1.10.9');
   assert.ok(up.compareVersions('1.9', '1.10') < 0, '1.9 должна быть старше 1.10');
   assert.equal(up.compareVersions('emberkeeper-v1.10.2', '1.10.2'), 0, 'тег релиза = версия приложения');
@@ -458,7 +459,7 @@ await test('обновлятор: версии сравниваются прав
 });
 
 await test('обновлятор: в браузере установка запрещена, в окне — через свой сервер', async () => {
-  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  const up = await import(moduleUrl('js/core/updater.js'));
   // контекст без сервера: fetch упадёт → браузерный режим
   up.resetContext();
   const realFetch = globalThis.fetch;
@@ -472,7 +473,7 @@ await test('обновлятор: в браузере установка зап�
 });
 
 await test('обновлятор: берёт прямой адрес установщика, а не API-ссылку', async () => {
-  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  const up = await import(moduleUrl('js/core/updater.js'));
   const realFetch = globalThis.fetch;
   const store = new Map();
   const realLS = globalThis.localStorage;
@@ -523,7 +524,7 @@ await test('самодиагностика яркости: находит и с�
   };
   dom.window.HTMLElement.prototype.getBoundingClientRect = () => ({ width: 1280, height: 800, top: 0, left: 0 });
 
-  const dim = await import(path.join(ROOT, 'js/core/dim.js') + '?t=' + Date.now());
+  const dim = await import(moduleUrl('js/core/dim.js') + '?t=' + Date.now());
   const d = dim.dimDiagnostics();
   assert.ok(d.fixes.some(f => /html\.opacity/.test(f)), 'прозрачность html не найдена');
   assert.ok(d.fixes.some(f => /слой поверх/.test(f)), 'полноэкранный слой не найден');
@@ -561,7 +562,7 @@ await test('сборка: файл sha256 публикуется рядом с �
 });
 
 await test('обновлятор: контрольная сумма читается из файла релиза и уходит на сервер', async () => {
-  const up = await import(path.join(ROOT, 'js/core/updater.js'));
+  const up = await import(moduleUrl('js/core/updater.js'));
   up.resetContext();
   const hash = 'a'.repeat(64);
   assert.equal(up.parseChecksum(`  ${hash}  EmberKeeper-1.11.0-Setup-x64.exe\n`), hash, 'сумма в формате sha256sum');
@@ -665,7 +666,7 @@ await test('сервер: установка с этой машины прохо
 // ------------------------------------------------------------
 // Зрение на карте: круг со стенами и «краешек» у границы
 // ------------------------------------------------------------
-const mapMod = await import(path.join(ROOT, 'js/features/map.js'));
+const mapMod = await import(moduleUrl('js/features/map.js'));
 
 await test('зрение: без стен видно ровно до радиуса, дальше — нет', () => {
   const src = { x: 5, y: 5, radius: 6, segs: [] };
@@ -708,7 +709,7 @@ await test('зрение: скрытый токен не становится н
 });
 
 await test('сеть: карта уходит игрокам, но без заметок мастера', async () => {
-  const room = await import(path.join(ROOT, 'server-room.mjs'));
+  const room = await import(moduleUrl('server-room.mjs'));
   const exposed = room.buildExposure({
     meta: { name: 'Тест' },
     maps: [{

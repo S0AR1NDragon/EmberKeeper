@@ -1,13 +1,19 @@
 # 🔥 EmberKeeper
 
 **Компаньон мастера для D&D 5e.** Карты с туманом войны, инициатива, бестиарий на 3273 монстра,
-связи персонажей, генераторы, живой стол на несколько устройств — и всё это работает **офлайн**,
-без установки, без аккаунта и без сервера.
+связи персонажей, генераторы и живой стол на несколько устройств. Кампании и библиотека хранятся локально; после активации приложение работает без сети до 72 часов с последней проверки лицензии. Собственный сервер для лицензирования не нужен.
 
 > Те же «всё для мастера в одном месте» — но в браузере, со своей типографикой,
 > без привязки к Windows и с приложением игрока на телефоне.
 
 ---
+
+## Что нового в 1.11.16
+
+- Для мастера и игроков, включая Android, добавлена активация по коду устройства; ключ выдаёт владелец.
+- Отозванные ключи проверяются по подписанному списку при запуске и во время работы. После последней успешной проверки приложение работает без интернета до 72 часов; при первой проверке нужен интернет.
+- В настройках показаны сведения о лицензии, её можно удалить с устройства без удаления кампаний. Онлайн-отзыв может происходить с задержкой; старые версии его не проверяют.
+- Перед обновлением создайте резервную копию кампаний. Android debug APK может быть подписан иначе, чем предыдущий, и не установиться поверх него; не удаляйте старую версию без копии данных.
 
 ## Что нового в 1.11.11
 
@@ -76,14 +82,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.11](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.11).
+Готовые сборки — в [релизе EmberKeeper 1.11.16](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.16).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.11-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.11/EmberKeeper-1.11.11-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.11-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.11/EmberKeeper-1.11.11-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.11-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.11/EmberKeeper-1.11.11-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.11-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.11/EmberKeeper-1.11.11-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.16-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.16-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.16-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.16-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.16/EmberKeeper-1.11.16-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
