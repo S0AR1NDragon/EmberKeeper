@@ -755,7 +755,7 @@ html[data-reduce="1"] .view > .page { animation: none !important; opacity: 1 !im
 .license-info-row span { color: var(--muted, #aa9988); }
 .license-info-row strong { text-align: right; overflow-wrap: anywhere; }
 .license-info-note { color: var(--muted, #aa9988); font-size: 12px; line-height: 1.5; }
-.license-info-actions { margin-top: 12px; }
+.license-info-actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 450px) { .license-info-row { flex-direction: column; gap: 3px; } .license-info-row strong { text-align: left; } }
 
 .license-card .license-retry { margin: 6px 0 0 8px; }

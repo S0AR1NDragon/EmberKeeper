@@ -65,6 +65,8 @@ test('публикуются только подписанные хеши ото
   const doc=JSON.parse(uploaded), payload=JSON.parse(Buffer.from(doc.payload,'base64url'));
   assert.equal(payload.revoked.length,1);
   assert.match(payload.revoked[0],/^[0-9a-f]{64}$/);
+  await new Promise(resolve=>setTimeout(resolve, 10));
+  assert.ok(w.document.querySelector('.entry').textContent.includes(payload.revoked[0].slice(0,16).toUpperCase()));
   const { verify } = await import('node:crypto');
   assert.equal(verify('sha256',Buffer.from('EKR1.'+doc.payload),{key:createPublicKey(createPrivateKey({key:jwk,format:'jwk'})),dsaEncoding:'ieee-p1363'},Buffer.from(doc.signature,'base64url')),true);
   await w.document.querySelector('#publish').onclick();

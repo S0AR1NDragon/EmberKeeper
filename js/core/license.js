@@ -14,6 +14,9 @@ function unbase64(value) {
   const raw = atob(value.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4));
   return Uint8Array.from(raw, c => c.charCodeAt(0));
 }
+export function licenseFingerprint(token) {
+  return hex(sha256(encoder.encode(String(token || '').trim()))).slice(0, 16).toUpperCase();
+}
 export function deviceCode(kind, id) {
   if (!/^[WAB]$/.test(kind) || typeof id !== 'string' || !id) throw new Error('Не удалось определить устройство');
   return `EK1-${kind}-${hex(sha256(encoder.encode('EmberKeeper device v1:' + kind + ':' + id))).slice(0, 32).toUpperCase()}`;
@@ -103,8 +106,9 @@ export async function requireLicense({ enabled = LICENSE_ENABLED, publicKey = LI
     try { if (saved && localStorage.getItem(LICENSE_KEY) !== saved) { saved = ''; result = { ok: false, reason: '' }; } } catch { saved = ''; result = { ok: false, reason: '' }; }
     if (!result.ok) result = await activationScreen(device, result.reason, options);
     if (revocationEnabled) scheduleLicenseMonitor(options, result.offlineUntil);
+    return result;
   })();
-  try { await guardPromise; } finally { guardPromise = null; }
+  try { return await guardPromise; } finally { guardPromise = null; }
 }
 function activationScreen(device, problem, options) {
   return new Promise(resolve => {
@@ -151,7 +155,7 @@ export async function licenseInfo({ enabled = LICENSE_ENABLED, publicKey = LICEN
     const token = localStorage.getItem(LICENSE_KEY) || '';
     const result = verifyLicense(token, device, publicKey);
     const revocation = result.ok ? cachedRevocationInfo(token, { publicKey }) : null;
-    return { enabled: true, device, hasToken: !!token, ...result, revocation };
+    return { enabled: true, device, hasToken: !!token, ...result, revocation, fingerprint: token ? licenseFingerprint(token) : null };
   } catch (e) { return { enabled: true, ok: false, error: e.message }; }
 }
 
@@ -168,8 +172,9 @@ export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICE
   const content = document.createElement('div');
   content.setAttribute('aria-live', 'polite');
   const actions = document.createElement('div'); actions.className = 'license-info-actions';
+  const check = document.createElement('button'); check.type = 'button'; check.className = 'btn'; check.textContent = 'Проверить сейчас'; check.disabled = true;
   const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn danger'; remove.textContent = 'Удалить лицензию'; remove.disabled = true;
-  actions.append(remove); root.append(content, actions);
+  actions.append(check, remove); root.append(content, actions);
   const line = (label, value) => {
     const row = document.createElement('div'); row.className = 'license-info-row';
     const heading = document.createElement('span'); heading.textContent = label;
@@ -177,7 +182,7 @@ export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICE
     row.append(heading, text); return row;
   };
   async function update() {
-    content.textContent = 'Проверяем лицензию…'; remove.disabled = true;
+    content.textContent = 'Проверяем лицензию…'; remove.disabled = true; check.disabled = true;
     const info = await licenseInfo({ enabled, publicKey });
     if (!info.enabled) { content.textContent = 'Проверка лицензии отключена в этой сборке.'; return; }
     if (info.error) { content.textContent = 'Не удалось проверить лицензию: ' + info.error; return; }
@@ -185,13 +190,25 @@ export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICE
     const expires = info.ok && info.expires ? new Date(info.expires * 1000 - 1000).toISOString().slice(0, 10).split('-').reverse().join('.') + ' включительно (UTC)' : info.ok ? 'Бессрочно' : '—';
     const status = info.revocation?.revoked ? 'Отозвана' : info.revocation?.expired ? 'Нужна проверка через интернет' : info.ok ? 'Активна' : (info.hasToken ? 'Недействительна' : 'Не активирована');
     content.replaceChildren(line('Статус', status), line('Привязка', type), line('Код устройства', info.device), line('Срок', expires));
+    if (info.fingerprint) content.append(line('Метка ключа', info.fingerprint));
     if (info.revocation) {
-      content.append(line('Последняя проверка', new Date(info.revocation.lastCheckedAt).toLocaleString('ru-RU')), line('Офлайн до', new Date(info.revocation.offlineUntil).toLocaleString('ru-RU')));
+      content.append(line('Последняя проверка', new Date(info.revocation.lastCheckedAt).toLocaleString('ru-RU')), line('Список опубликован', new Date(info.revocation.listIssuedAt * 1000).toLocaleString('ru-RU')), line('Офлайн до', new Date(info.revocation.offlineUntil).toLocaleString('ru-RU')));
     }
     const note = document.createElement('p'); note.className = 'license-info-note';
     note.textContent = 'Удаляется только ключ на этом устройстве. Кампании и код устройства сохранятся. Для входа потребуется повторная активация.';
-    content.append(note); remove.disabled = !info.hasToken;
+    content.append(note); remove.disabled = !info.hasToken; check.disabled = !info.hasToken || !revocationEnabled;
   }
+  check.onclick = async () => {
+    if (check.disabled) return;
+    check.disabled = true; remove.disabled = true;
+    try {
+      const result = await requireLicense({ enabled, publicKey, revocationEnabled });
+      await update();
+      const note = document.createElement('p'); note.className = 'license-info-note';
+      note.textContent = result?.status === 'online' ? 'Список отзыва получен из сети.' : 'Нет соединения: используется сохранённый список.';
+      content.append(note);
+    } catch (e) { await update(); const note = document.createElement('p'); note.textContent = 'Ошибка проверки: ' + e.message; content.append(note); }
+  };
   remove.onclick = async () => {
     if (remove.disabled) return;
     const message = 'Удалить сохранённую лицензию? Данные кампаний сохранятся, но для продолжения потребуется повторная активация.';

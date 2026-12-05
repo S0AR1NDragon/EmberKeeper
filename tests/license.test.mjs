@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { deviceCode, verifyLicense, currentDevice, requireLicense, licenseInfo, createLicensePanel } from '../js/core/license.js';
+import { deviceCode, verifyLicense, currentDevice, requireLicense, licenseInfo, createLicensePanel, licenseFingerprint } from '../js/core/license.js';
 
 const cli = path.resolve('scripts/license-admin.mjs');
 
@@ -101,12 +101,14 @@ test('экран активации отвергает плохой ключ, с
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.match(panel.textContent, /Активна/);
     assert.match(panel.textContent, /Бессрочно/);
+    assert.ok(panel.textContent.includes(licenseFingerprint(token)));
+    assert.ok(panel.textContent.includes('Проверить сейчас'));
     assert.match(panel.textContent, /Установка браузера/);
     assert.ok(panel.textContent.includes(device));
-    await panel.querySelector('button').onclick();
+    await panel.querySelector('.danger').onclick();
     assert.equal(localStorage.getItem('emberkeeper.license.token'), token);
     confirm = true;
-    const removed = panel.querySelector('button').onclick();
+    const removed = panel.querySelector('.danger').onclick();
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(saved, true);
     assert.equal(localStorage.getItem('emberkeeper.license.token'), null);

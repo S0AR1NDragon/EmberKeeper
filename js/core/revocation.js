@@ -33,7 +33,7 @@ export function cachedRevocationInfo(token, { publicKey = LICENSE_PUBLIC_KEY, no
     const list = verifyRevocationList(cached?.text, publicKey);
     if (!list || !Number.isSafeInteger(cached.lastOk) || cached.lastOk <= 0) return null;
     const hash = hex(sha256(enc.encode(token.trim())));
-    return { lastCheckedAt: cached.lastOk, offlineUntil: cached.lastOk + OFFLINE_GRACE_MS,
+    return { lastCheckedAt: cached.lastOk, offlineUntil: cached.lastOk + OFFLINE_GRACE_MS, listIssuedAt: list.issuedAt,
       revoked: list.revoked.includes(hash), expired: now < cached.lastOk - 300000 || now - cached.lastOk >= OFFLINE_GRACE_MS };
   } catch { return null; }
 }
