@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.13-license-settings';
+const VERSION = 'emberkeeper-v1.11.14-revocation';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -26,6 +26,7 @@ const SHELL_FILES = [
   './js/core/util.js',
   './js/core/library-clean.js',
   './js/core/license.js',
+  './js/core/revocation.js',
   './js/core/license-config.js',
   './js/vendor/license-crypto.js',
   './js/core/db.js',

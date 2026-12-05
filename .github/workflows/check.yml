@@ -31,7 +31,11 @@ jobs:
         run: node scripts/scopecheck.mjs
 
       - name: Проверка лицензирования
-        run: node --test tests/license.test.mjs tests/license-manager.test.mjs
+        run: node --test tests/license.test.mjs tests/license-manager.test.mjs tests/revocation.test.mjs
+
+      - name: Проверить доступность и подпись опубликованного списка
+        run: |
+          node --input-type=module -e "import {REVOCATION_URL,verifyRevocationList} from './js/core/revocation.js';const r=await fetch(REVOCATION_URL+'?ci='+Date.now(),{headers:{Origin:'https://localhost'},cache:'no-store'});if(!r.ok || r.headers.get('access-control-allow-origin')!=='*' || !verifyRevocationList(await r.text()))throw Error('Список отзыва или CORS недоступен');console.log('Подписанный список и CORS доступны')"
 
       - name: Тесты приложения игрока
         run: node tests/player-app.test.mjs

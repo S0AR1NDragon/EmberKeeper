@@ -1,5 +1,6 @@
 import { p256, sha256 } from '../vendor/license-crypto.js';
 import { LICENSE_ENABLED, LICENSE_PUBLIC_KEY } from './license-config.js';
+import { checkRevocation, cachedRevocationInfo } from './revocation.js';
 
 const CODE_PATTERN = /^EK1-[WAB]-[0-9A-F]{32}$/;
 const TOKEN_PREFIX = 'EKL1';
@@ -67,24 +68,52 @@ export async function currentDevice() {
   return deviceCode('B', id);
 }
 
-export async function requireLicense({ enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY } = {}) {
-  if (!enabled) return;
-  let device;
-  try { device = await currentDevice(); }
-  catch (e) { return activationScreen('', e.message); }
-  let saved = '';
-  try { saved = localStorage.getItem(LICENSE_KEY) || ''; } catch { }
-  if (verifyLicense(saved, device, publicKey).ok) return;
-  return activationScreen(device, '', publicKey);
+let guardPromise = null;
+let monitorTimer = null;
+const MONITOR_MS = 15 * 60 * 1000;
+function stopLicenseMonitor() { if (monitorTimer !== null) clearTimeout(monitorTimer); monitorTimer = null; }
+function scheduleLicenseMonitor(options, offlineUntil) {
+  stopLicenseMonitor();
+  const delay = Number.isFinite(offlineUntil) ? Math.min(MONITOR_MS, Math.max(1000, offlineUntil - Date.now())) : MONITOR_MS;
+  monitorTimer = setTimeout(() => {
+    monitorTimer = null;
+    requireLicense(options).catch(e => console.error('Проверка лицензии:', e));
+  }, delay);
+  monitorTimer?.unref?.(); // Node-тесты не должны удерживаться таймером
 }
-function activationScreen(device, problem, publicKey = LICENSE_PUBLIC_KEY) {
+async function checkToken(token, device, options) {
+  const signed = verifyLicense(token, device, options.publicKey);
+  if (!signed.ok) return signed;
+  if (!options.revocationEnabled) return signed;
+  try { return await checkRevocation(token, { publicKey: options.publicKey, ...(options.revocationOptions || {}) }); }
+  catch { return { ok: false, reason: 'Не удалось проверить лицензию. Проверьте интернет и локальное хранилище.' }; }
+}
+export async function requireLicense({ enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY, revocationEnabled = true, revocationOptions } = {}) {
+  if (!enabled) return;
+  if (guardPromise) return guardPromise;
+  const options = { enabled, publicKey, revocationEnabled, revocationOptions };
+  guardPromise = (async () => {
+    let device;
+    try { device = await currentDevice(); }
+    catch (e) { return activationScreen('', e.message, options); }
+    let saved = '';
+    try { saved = localStorage.getItem(LICENSE_KEY) || ''; } catch { }
+    let result = saved ? await checkToken(saved, device, options) : { ok: false, reason: '' };
+    // Во время сетевой проверки лицензию могли удалить в настройках.
+    try { if (saved && localStorage.getItem(LICENSE_KEY) !== saved) { saved = ''; result = { ok: false, reason: '' }; } } catch { saved = ''; result = { ok: false, reason: '' }; }
+    if (!result.ok) result = await activationScreen(device, result.reason, options);
+    if (revocationEnabled) scheduleLicenseMonitor(options, result.offlineUntil);
+  })();
+  try { await guardPromise; } finally { guardPromise = null; }
+}
+function activationScreen(device, problem, options) {
   return new Promise(resolve => {
     const overlay = document.createElement('div');
     overlay.className = 'license-overlay';
     overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-labelledby', 'license-title');
     const card = document.createElement('div'); card.className = 'license-card';
     const title = document.createElement('h1'); title.id = 'license-title'; title.textContent = 'Активация EmberKeeper';
-    const intro = document.createElement('p'); intro.textContent = 'Отправьте код устройства владельцу приложения и вставьте полученный ключ. Интернет не нужен.';
+    const intro = document.createElement('p'); intro.textContent = 'Отправьте код устройства владельцу и вставьте полученный ключ. Для первой проверки и затем не реже раза в 3 дня нужен интернет.';
     const label = document.createElement('label'); label.textContent = 'Код устройства';
     const code = document.createElement('input'); code.className = 'license-code'; code.value = device || 'Недоступен'; code.readOnly = true;
     label.append(code);
@@ -94,15 +123,23 @@ function activationScreen(device, problem, publicKey = LICENSE_PUBLIC_KEY) {
     const key = document.createElement('textarea'); key.rows = 3; key.placeholder = 'Вставьте ключ целиком'; key.autocomplete = 'off'; keyLabel.append(key);
     const message = document.createElement('p'); message.className = 'license-error'; message.setAttribute('aria-live', 'polite'); message.textContent = problem;
     const submit = document.createElement('button'); submit.className = 'license-submit'; submit.textContent = 'Активировать'; submit.disabled = !device;
-    submit.onclick = () => {
-      const token = key.value.trim();
-      const result = verifyLicense(token, device, publicKey);
-      if (!result.ok) { message.textContent = result.reason; return; }
-      try { localStorage.setItem(LICENSE_KEY, token); if (localStorage.getItem(LICENSE_KEY) !== token) throw new Error(); }
-      catch { message.textContent = 'Не удалось сохранить лицензию. Разрешите локальное хранилище.'; return; }
-      overlay.remove(); resolve();
+    const retry = document.createElement('button'); retry.className = 'license-retry'; retry.textContent = 'Проверить снова'; retry.disabled = !device;
+    let busy = false;
+    const validate = async token => {
+      if (busy) return;
+      busy = true; submit.disabled = true; retry.disabled = true; message.textContent = 'Проверяем лицензию…';
+      try {
+        const result = await checkToken(token, device, options);
+        if (!result.ok) { message.textContent = result.reason; return; }
+        try { localStorage.setItem(LICENSE_KEY, token); if (localStorage.getItem(LICENSE_KEY) !== token) throw new Error(); }
+        catch { message.textContent = 'Не удалось сохранить лицензию. Разрешите локальное хранилище.'; return; }
+        overlay.remove(); resolve(result);
+      } catch { message.textContent = 'Не удалось проверить лицензию. Попробуйте ещё раз.'; }
+      finally { busy = false; submit.disabled = !device; retry.disabled = !device; }
     };
-    card.append(title, intro, label, copyButton, keyLabel, message, submit); overlay.append(card); document.body.append(overlay);
+    submit.onclick = () => validate(key.value.trim());
+    retry.onclick = () => { let saved = ''; try { saved = localStorage.getItem(LICENSE_KEY) || ''; } catch { } return validate(saved || key.value.trim()); };
+    card.append(title, intro, label, copyButton, keyLabel, message, submit, retry); overlay.append(card); document.body.append(overlay);
   });
 }
 
@@ -113,17 +150,19 @@ export async function licenseInfo({ enabled = LICENSE_ENABLED, publicKey = LICEN
     const device = await currentDevice();
     const token = localStorage.getItem(LICENSE_KEY) || '';
     const result = verifyLicense(token, device, publicKey);
-    return { enabled: true, device, hasToken: !!token, ...result };
+    const revocation = result.ok ? cachedRevocationInfo(token, { publicKey }) : null;
+    return { enabled: true, device, hasToken: !!token, ...result, revocation };
   } catch (e) { return { enabled: true, ok: false, error: e.message }; }
 }
 
 /** Удаляет только сохранённую активацию. Код установки и кампании остаются. */
 export function removeLicense() {
+  stopLicenseMonitor();
   localStorage.removeItem(LICENSE_KEY);
   if (localStorage.getItem(LICENSE_KEY) !== null) throw new Error('Не удалось удалить лицензию из хранилища.');
 }
 
-export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY } = {}) {
+export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY, revocationEnabled = true } = {}) {
   const root = document.createElement('div');
   root.className = 'license-info';
   const content = document.createElement('div');
@@ -144,7 +183,11 @@ export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICE
     if (info.error) { content.textContent = 'Не удалось проверить лицензию: ' + info.error; return; }
     const type = { W: 'Компьютер Windows', A: 'Устройство Android', B: 'Установка браузера' }[info.device[4]] || 'Устройство';
     const expires = info.ok && info.expires ? new Date(info.expires * 1000 - 1000).toISOString().slice(0, 10).split('-').reverse().join('.') + ' включительно (UTC)' : info.ok ? 'Бессрочно' : '—';
-    content.replaceChildren(line('Статус', info.ok ? 'Активна' : (info.hasToken ? 'Недействительна' : 'Не активирована')), line('Привязка', type), line('Код устройства', info.device), line('Срок', expires));
+    const status = info.revocation?.revoked ? 'Отозвана' : info.revocation?.expired ? 'Нужна проверка через интернет' : info.ok ? 'Активна' : (info.hasToken ? 'Недействительна' : 'Не активирована');
+    content.replaceChildren(line('Статус', status), line('Привязка', type), line('Код устройства', info.device), line('Срок', expires));
+    if (info.revocation) {
+      content.append(line('Последняя проверка', new Date(info.revocation.lastCheckedAt).toLocaleString('ru-RU')), line('Офлайн до', new Date(info.revocation.offlineUntil).toLocaleString('ru-RU')));
+    }
     const note = document.createElement('p'); note.className = 'license-info-note';
     note.textContent = 'Удаляется только ключ на этом устройстве. Кампании и код устройства сохранятся. Для входа потребуется повторная активация.';
     content.append(note); remove.disabled = !info.hasToken;
@@ -159,7 +202,7 @@ export function createLicensePanel({ confirmRemove, beforeRemove, enabled = LICE
       if (beforeRemove) await beforeRemove();
       removeLicense();
       // Экран появляется сразу, без перезагрузки и риска потерять несохранённые данные.
-      await requireLicense({ enabled, publicKey });
+      await requireLicense({ enabled, publicKey, revocationEnabled });
       await update();
     } catch (e) { await update(); const error = document.createElement('p'); error.className = 'license-error'; error.textContent = 'Не удалось удалить лицензию: ' + e.message; content.append(error); }
   };

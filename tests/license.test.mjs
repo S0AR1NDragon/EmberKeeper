@@ -76,11 +76,11 @@ test('экран активации отвергает плохой ключ, с
     const pub = '04' + Buffer.from(jwk.x, 'base64url').toString('hex') + Buffer.from(jwk.y, 'base64url').toString('hex');
     const prefix = 'EKL1.' + Buffer.from(JSON.stringify({ v: 1, product: 'EmberKeeper', device })).toString('base64url');
     const token = prefix + '.' + sign('sha256', Buffer.from(prefix), { key: privateKey, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-    const pending = requireLicense({ enabled: true, publicKey: pub });
+    const pending = requireLicense({ enabled: true, publicKey: pub, revocationEnabled: false });
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.equal(document.querySelector('.license-code').value, device);
     document.querySelector('textarea').value = 'плохой ключ';
-    document.querySelector('.license-submit').click();
+    await document.querySelector('.license-submit').onclick();
     assert.ok(document.querySelector('.license-error').textContent);
     assert.ok(document.querySelector('.license-overlay'));
     document.querySelector('textarea').value = token;
@@ -88,7 +88,7 @@ test('экран активации отвергает плохой ключ, с
     await pending;
     assert.equal(localStorage.getItem('emberkeeper.license.token'), token);
     assert.equal(document.querySelector('.license-overlay'), null);
-    await requireLicense({ enabled: true, publicKey: pub });
+    await requireLicense({ enabled: true, publicKey: pub, revocationEnabled: false });
     assert.equal(document.querySelector('.license-overlay'), null);
 
     const info = await licenseInfo({ enabled: true, publicKey: pub });
@@ -96,7 +96,7 @@ test('экран активации отвергает плохой ключ, с
     assert.equal(info.device, device);
     localStorage.setItem('campaign-test', 'campaign remains');
     let confirm = false, saved = false;
-    const panel = createLicensePanel({ enabled: true, publicKey: pub, confirmRemove: async () => confirm, beforeRemove: async () => { saved = true; } });
+    const panel = createLicensePanel({ enabled: true, publicKey: pub, revocationEnabled: false, confirmRemove: async () => confirm, beforeRemove: async () => { saved = true; } });
     document.body.append(panel);
     await new Promise(resolve => setTimeout(resolve, 20));
     assert.match(panel.textContent, /Активна/);

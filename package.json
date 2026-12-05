@@ -1,6 +1,6 @@
 {
   "name": "emberkeeper",
-  "version": "1.11.13",
+  "version": "1.11.14",
   "private": true,
   "type": "module",
   "description": "Компаньон мастера D&D 5e: карты с туманом войны, инициатива, бестиарий, связи, живой стол. Работает офлайн.",
@@ -12,7 +12,7 @@
     "start": "node server.mjs",
     "serve": "node server.mjs",
     "check": "node scripts/audit.mjs && node scripts/scopecheck.mjs",
-    "test": "node --test tests/license.test.mjs tests/license-manager.test.mjs && node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs && node tests/edge.test.mjs && node tests/table.test.mjs && node tests/player-app.test.mjs",
+    "test": "node --test tests/license.test.mjs tests/license-manager.test.mjs tests/revocation.test.mjs && node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs && node tests/edge.test.mjs && node tests/table.test.mjs && node tests/player-app.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "icons": "python3 scripts/make-icons.py",
     "library": "node scripts/build-library.mjs",

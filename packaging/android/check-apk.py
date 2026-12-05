@@ -18,6 +18,7 @@ REQUIRED = {
     "разметка": "assets/public/index.html",
     "модули js": "assets/public/js/main.js",
     "активация": "assets/public/js/core/license.js",
+    "проверка отзыва": "assets/public/js/core/revocation.js",
     "ключ проверки": "assets/public/js/core/license-config.js",
     "криптография": "assets/public/js/vendor/license-crypto.js",
     "стили": "assets/public/css/app.css",
