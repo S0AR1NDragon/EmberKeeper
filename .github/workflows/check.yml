@@ -37,6 +37,10 @@ jobs:
         run: |
           node --input-type=module -e "import {REVOCATION_URL,verifyRevocationList} from './js/core/revocation.js';const r=await fetch(REVOCATION_URL+'?ci='+Date.now(),{headers:{Origin:'https://localhost'},cache:'no-store'});if(!r.ok || r.headers.get('access-control-allow-origin')!=='*' || !verifyRevocationList(await r.text()))throw Error('Список отзыва или CORS недоступен');console.log('Подписанный список и CORS доступны')"
 
+      - name: Проверить резервный адрес GitHub API
+        run: |
+          node --input-type=module -e "import {REVOCATION_API_URL,verifyRevocationList} from './js/core/revocation.js';const r=await fetch(REVOCATION_API_URL+'&ci='+Date.now(),{headers:{Origin:'https://localhost',Accept:'application/vnd.github.raw+json'},cache:'no-store'});if(!r.ok || r.headers.get('access-control-allow-origin')!=='*' || !verifyRevocationList(await r.text()))throw Error('Резервный адрес отзыва или CORS недоступен');console.log('Резервный адрес доступен')"
+
       - name: Тесты приложения игрока
         run: node tests/player-app.test.mjs
 

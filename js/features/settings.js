@@ -53,7 +53,7 @@ export const applySettings = (s) => {
 
 // версия приложения: берём из package.json, чтобы не расходилась с релизом
 export const APP_VERSION = (() => {
-  try { return window.__emberVersion || '1.11.15'; } catch { return '1.11.15'; }
+  try { return window.__emberVersion || '1.11.16'; } catch { return '1.11.16'; }
 })();
 // какой движок рисует окно — важно при жалобах на отображение
 export function engineName() {

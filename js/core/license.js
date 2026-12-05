@@ -73,11 +73,27 @@ export async function currentDevice() {
 
 let guardPromise = null;
 let monitorTimer = null;
-const MONITOR_MS = 15 * 60 * 1000;
-function stopLicenseMonitor() { if (monitorTimer !== null) clearTimeout(monitorTimer); monitorTimer = null; }
+const MONITOR_MS = 60 * 1000;
+let monitorEventsInstalled = false;
+let monitorOptions = null;
+function installMonitorEvents() {
+  if (monitorEventsInstalled || !globalThis.window?.addEventListener || !globalThis.document?.addEventListener) return;
+  monitorEventsInstalled = true;
+  const recheck = () => {
+    if (!monitorOptions || document.visibilityState === 'hidden' || document.querySelector('.license-overlay')) return;
+    requireLicense(monitorOptions).catch(e => console.error('Проверка лицензии:', e));
+  };
+  window.addEventListener('online', recheck);
+  window.addEventListener('focus', recheck);
+  document.addEventListener('visibilitychange', recheck);
+}
+function stopLicenseMonitor() { if (monitorTimer !== null) clearTimeout(monitorTimer); monitorTimer = null; monitorOptions = null; }
 function scheduleLicenseMonitor(options, offlineUntil) {
   stopLicenseMonitor();
-  const delay = Number.isFinite(offlineUntil) ? Math.min(MONITOR_MS, Math.max(1000, offlineUntil - Date.now())) : MONITOR_MS;
+  monitorOptions = options;
+  installMonitorEvents();
+  const interval = options.monitorIntervalMs;
+  const delay = Number.isFinite(offlineUntil) ? Math.min(interval, Math.max(1000, offlineUntil - Date.now())) : interval;
   monitorTimer = setTimeout(() => {
     monitorTimer = null;
     requireLicense(options).catch(e => console.error('Проверка лицензии:', e));
@@ -91,10 +107,10 @@ async function checkToken(token, device, options) {
   try { return await checkRevocation(token, { publicKey: options.publicKey, ...(options.revocationOptions || {}) }); }
   catch { return { ok: false, reason: 'Не удалось проверить лицензию. Проверьте интернет и локальное хранилище.' }; }
 }
-export async function requireLicense({ enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY, revocationEnabled = true, revocationOptions } = {}) {
+export async function requireLicense({ enabled = LICENSE_ENABLED, publicKey = LICENSE_PUBLIC_KEY, revocationEnabled = true, revocationOptions, monitorIntervalMs = MONITOR_MS } = {}) {
   if (!enabled) return;
   if (guardPromise) return guardPromise;
-  const options = { enabled, publicKey, revocationEnabled, revocationOptions };
+  const options = { enabled, publicKey, revocationEnabled, revocationOptions, monitorIntervalMs: Math.max(10, Number(monitorIntervalMs) || MONITOR_MS) };
   guardPromise = (async () => {
     let device;
     try { device = await currentDevice(); }
