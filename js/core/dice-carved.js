@@ -10,6 +10,12 @@ import { convexShape } from './dice-physics.js';
 const loader = new FontLoader();
 const fonts = { helvetiker: loader.parse(helvetiker), gentilis: loader.parse(gentilis), optimer: loader.parse(optimer) };
 const glyphCache = new Map();
+// A shared cap height stops narrow characters (especially 1) from being
+// scaled differently from their neighbours on the same die.
+const fontHeights = Object.fromEntries(Object.entries(fonts).map(([name, font]) => {
+  const points = [...'0123456789'].flatMap(digit => font.generateShapes(digit, 1).flatMap(shape => shape.getPoints(3)));
+  return [name, Math.max(...points.map(p => p.y)) - Math.min(...points.map(p => p.y))];
+}));
 
 function glyphsFor(text, fontName) {
   const key = `${fontName}:${text}`;
@@ -20,9 +26,13 @@ function glyphsFor(text, fontName) {
   const minX = Math.min(...points.map(p => p.x)), maxX = Math.max(...points.map(p => p.x));
   const minY = Math.min(...points.map(p => p.y)), maxY = Math.max(...points.map(p => p.y));
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-  const size = Math.max(maxX - minX, maxY - minY, 0.01);
+  // Keep a shared vertical scale; gently condense multi-digit labels only
+  // horizontally, rather than shrinking their height and making them jump.
+  const height = Math.max(fontHeights[fontName] || fontHeights.helvetiker, 0.01);
+  const widthLimit = String(text).length > 1 ? 1.18 : 1;
+  const widthScale = Math.max(height, (maxX - minX) / widthLimit);
   const normalize = loop => {
-    const result = loop.map(p => new THREE.Vector2((p.x - cx) / size, (p.y - cy) / size));
+    const result = loop.map(p => new THREE.Vector2((p.x - cx) / widthScale, (p.y - cy) / height));
     if (result.length > 1 && result[0].distanceToSquared(result.at(-1)) < 1e-12) result.pop();
     return result;
   };
@@ -62,7 +72,7 @@ export function carvedDieGeometry(g, amount, specs, fontName, depth = 0.075) {
     const center = new THREE.Vector3(); face.forEach(v => center.add(vertices[v])); center.divideScalar(face.length);
     return { indices: face, center, points: new Map(face.map(v => [v, vertices[v].clone().lerp(center, amount)])), normal: normals[i] };
   });
-  const shell = createBuilder(), walls = createBuilder(), engraving = createBuilder(), winner = createBuilder(), edges = new Map(), corners = new Map();
+  const shell = createBuilder(), walls = createBuilder(), outlineDark = createBuilder(), outlineLight = createBuilder(), engraving = createBuilder(), winner = createBuilder(), edges = new Map(), corners = new Map();
   faces.forEach((face, faceIndex) => {
     const ids = face.indices, normal = face.normal;
     const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
@@ -74,7 +84,7 @@ export function carvedDieGeometry(g, amount, specs, fontName, depth = 0.075) {
     for (const spec of specs.filter(s => s.faceIndex === faceIndex)) {
       const offset = project(spec.center), direction = spec.up ? new THREE.Vector2(spec.up.dot(right), spec.up.dot(up)).normalize() : new THREE.Vector2(0, 1);
       const transform = p => new THREE.Vector2(offset.x + spec.size * (p.x * direction.y + p.y * direction.x), offset.y + spec.size * (-p.x * direction.x + p.y * direction.y));
-      for (const glyph of glyphsFor(spec.value, fontName)) allGlyphs.push({ outer: glyph.outer.map(transform), holes: glyph.holes.map(h => h.map(transform)), winning: spec.winning });
+      for (const glyph of glyphsFor(spec.value, fontName)) allGlyphs.push({ outer: glyph.outer.map(transform), holes: glyph.holes.map(h => h.map(transform)), winning: spec.winning, size: spec.size });
     }
     const outerHoles = allGlyphs.map(x => x.outer);
     const allPoints = contour.concat(...outerHoles);
@@ -85,6 +95,31 @@ export function carvedDieGeometry(g, amount, specs, fontName, depth = 0.075) {
       const ink = glyph.winning ? winner : engraving;
       const glyphPoints = glyph.outer.concat(...glyph.holes);
       for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(glyph.outer, glyph.holes)) ink.triangle(lift(glyphPoints[a], -depth), lift(glyphPoints[b], -depth), lift(glyphPoints[c], -depth), normal, normal, normal, true);
+      // Two thin contrasting rings remain readable over both dark and light
+      // resin. They sit on the face; the numeral is still physically recessed.
+      for (const [loopIndex, loop] of [glyph.outer, ...glyph.holes].entries()) {
+        const sign = (THREE.ShapeUtils.isClockWise(loop) ? -1 : 1) * (loopIndex ? -1 : 1);
+        const offsets = loop.map((p, j) => {
+          const prev = loop[(j + loop.length - 1) % loop.length], next = loop[(j + 1) % loop.length];
+          const before = p.clone().sub(prev).normalize(), after = next.clone().sub(p).normalize();
+          const n1 = new THREE.Vector2(before.y, -before.x).multiplyScalar(sign);
+          const n2 = new THREE.Vector2(after.y, -after.x).multiplyScalar(sign);
+          const bisector = n1.clone().add(n2);
+          if (bisector.lengthSq() < 1e-8) return n1;
+          bisector.normalize();
+          return bisector.multiplyScalar(Math.min(2, 1 / Math.max(.5, bisector.dot(n1))));
+        });
+        const band = (builder, inner, outer) => {
+          for (let j = 0; j < loop.length; j++) {
+            const k = (j + 1) % loop.length;
+            const point = (n, distance) => lift(loop[n].clone().addScaledVector(offsets[n], distance), .004);
+            const a = point(j, inner), b = point(k, inner), c = point(k, outer), d = point(j, outer);
+            builder.triangle(a, b, c, normal, normal, normal, true); builder.triangle(a, c, d, normal, normal, normal, true);
+          }
+        };
+        band(outlineDark, 0, glyph.size * .020);
+        band(outlineLight, glyph.size * .020, glyph.size * .045);
+      }
       for (const loop of [glyph.outer, ...glyph.holes]) for (let j = 0; j < loop.length; j++) {
         const a = lift(loop[j]), b = lift(loop[(j + 1) % loop.length]), c = lift(loop[(j + 1) % loop.length], -depth), d = lift(loop[j], -depth);
         const side = b.clone().sub(a).cross(normal).normalize();
@@ -112,5 +147,5 @@ export function carvedDieGeometry(g, amount, specs, fontName, depth = 0.075) {
       for (let i = 0; i < around.length; i++) { const a = around[i], b = around[(i + 1) % around.length]; shell.triangle(center, a.points.get(id), b.points.get(id), axis, a.normal, b.normal, true); }
     }
   }
-  return { shell: shell.build(), walls: walls.build(), engraving: engraving.build(), winner: winner.build() };
+  return { shell: shell.build(), walls: walls.build(), outlineDark: outlineDark.build(), outlineLight: outlineLight.build(), engraving: engraving.build(), winner: winner.build() };
 }

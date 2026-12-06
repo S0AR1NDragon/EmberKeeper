@@ -1,9 +1,10 @@
 import * as THREE from '../../assets/vendor/three.module.min.js';
 import { simulateThrow } from './dice-physics.js';
-import { DICE_MODELS, DICE_MATERIALS, normalizeDiceAppearance } from './dice-styles.js';
+import { DICE_MODELS, DICE_MATERIALS, normalizeDiceAppearance, diceAppearanceForDie } from './dice-styles.js';
 import { carvedDieGeometry } from './dice-carved.js';
 import { visualFaceValue } from './dice-data.js';
 import { createDiceTexture } from './dice-textures.js';
+import { glitterGeometry } from './dice-glitter.js';
 
 const DICE_SCALE = 1.4;
 
@@ -87,7 +88,9 @@ export function d4VertexMarks(g, orientation, value) {
 // rear faces through the front. The engraving walls keep their own normals
 // for lighting but use the parent face normal for visibility.
 function frontEngraving(material) {
+  const previous = material.onBeforeCompile;
   material.onBeforeCompile = shader => {
+    previous.call(material, shader);
     shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nattribute vec3 engravingNormal; varying vec3 engravingViewNormal;');
     shader.vertexShader = shader.vertexShader.replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\nengravingViewNormal = normalize(normalMatrix * engravingNormal);');
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 engravingViewNormal;');
@@ -95,8 +98,23 @@ function frontEngraving(material) {
   };
 }
 
+// Pigments mix in object space, so the layers follow the actual tumbling die.
+function addPigmentMix(material, options) {
+  if (options.colorMix === 'single') return;
+  material.color.set('#ffffff');
+  material.onBeforeCompile = shader => {
+    shader.uniforms.diceColorA = { value: new THREE.Color(options.color) };
+    shader.uniforms.diceColorB = { value: new THREE.Color(options.color2) };
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 dicePigmentPosition;');
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\ndicePigmentPosition = position;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 dicePigmentPosition; uniform vec3 diceColorA; uniform vec3 diceColorB;');
+    const wave = options.colorMix === 'swirl' ? 'sin(dicePigmentPosition.x * 4.0 + dicePigmentPosition.y * 3.0) * 0.28 + sin(dicePigmentPosition.z * 5.0 - dicePigmentPosition.y * 2.0) * 0.18' : '0.0';
+    shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\nfloat pigmentMix = smoothstep(-0.30, 0.30, dicePigmentPosition.z + ${wave});\ndiffuseColor.rgb *= mix(diceColorA, diceColorB, pigmentMix);`);
+  };
+}
+
 export function animateDice(canvas, dice, seed, appearance) {
-  const options = normalizeDiceAppearance(appearance), style = DICE_MATERIALS[options.material], model = DICE_MODELS[options.model];
+  const selectedAppearance = normalizeDiceAppearance(appearance);
   let renderer;
   try { renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true }); } catch { canvas.style.display = 'none'; return () => {}; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -115,14 +133,21 @@ export function animateDice(canvas, dice, seed, appearance) {
   env.fillStyle = envGradient; env.fillRect(0, 0, 128, 128);
   const environment = new THREE.CubeTexture(Array(6).fill(envCanvas)); environment.needsUpdate = true;
   environment.colorSpace = THREE.SRGBColorSpace; scene.environment = environment; resources.push(environment);
-  const texture = createDiceTexture(options.texture);
-  if (texture) resources.push(texture);
+  const textures = new Map();
   const geometries = dice.slice(0, 24).map(d => geometry(d.sides));
   // Calculate the visual motion first. This lets each physical die land naturally,
   // with the already-rolled game value printed on its eventual upper face.
   const motion = simulateThrow(geometries, seed);
   const last = motion.frames[motion.frames.length - 1];
   dice.slice(0, 24).forEach((d, i) => {
+    const options = diceAppearanceForDie(selectedAppearance, seed, i);
+    const style = DICE_MATERIALS[options.material], model = DICE_MODELS[options.model];
+    if (!textures.has(options.texture)) {
+      const texture = createDiceTexture(options.texture);
+      textures.set(options.texture, texture);
+      if (texture) resources.push(texture);
+    }
+    const texture = textures.get(options.texture);
     const g = geometries[i], fs = faces(g);
     const orientation = new THREE.Quaternion(...last[i].q);
     const winningFace = winningFaceIndex(fs, orientation, d.sides);
@@ -143,12 +168,17 @@ export function animateDice(canvas, dice, seed, appearance) {
     }
     const carved = carvedDieGeometry(g, model.bevel, specs, model.font);
     const mat = new THREE.MeshPhysicalMaterial({ color: options.color, map: texture, roughness: style.roughness, metalness: style.metalness,
-      transparent: style.opacity < 1, opacity: style.opacity, depthWrite: true, clearcoat: 0.65, clearcoatRoughness: 0.18, envMapIntensity: 0.7 });
+      transparent: style.opacity < 1, opacity: style.opacity, depthWrite: style.opacity === 1, clearcoat: 0.65, clearcoatRoughness: 0.18, envMapIntensity: 0.7 });
+    addPigmentMix(mat, options);
     const wallMat = mat.clone();
+    addPigmentMix(wallMat, options);
     wallMat.side = THREE.DoubleSide;
     frontEngraving(wallMat);
-    const lightness = new THREE.Color(options.color).getHSL({}).l;
-    const inkColor = lightness > 0.55 ? '#32271f' : '#fff2d3';
+    // Dark unlit ink makes even the ordinary white result visibly light up.
+    const inkColor = '#191820';
+    const darkOutline = new THREE.MeshStandardMaterial({ color: '#08090e', roughness: .8 });
+    const lightOutline = new THREE.MeshStandardMaterial({ color: '#fffdf4', roughness: .8 });
+    frontEngraving(darkOutline); frontEngraving(lightOutline);
     const ink = new THREE.MeshStandardMaterial({ color: inkColor, roughness: 0.38, metalness: 0.12, side: THREE.FrontSide });
     const resultColor = d.outcome === 'high' ? '#35e56e' : d.outcome === 'low' ? '#ff3b48' : '#ffffff';
     const highlight = new THREE.MeshStandardMaterial({ color: inkColor, roughness: 0.32, metalness: 0.12,
@@ -158,8 +188,23 @@ export function animateDice(canvas, dice, seed, appearance) {
     highlight.userData.litInk = new THREE.Color(resultColor);
     glowMaterials.push(highlight);
     const obj = new THREE.Group();
-    obj.add(new THREE.Mesh(carved.shell, mat), new THREE.Mesh(carved.walls, wallMat), new THREE.Mesh(carved.engraving, ink), new THREE.Mesh(carved.winner, highlight));
-    resources.push(g, carved.shell, carved.walls, carved.engraving, carved.winner, mat, wallMat, ink, highlight);
+    const shellMesh = new THREE.Mesh(carved.shell, mat), wallMesh = new THREE.Mesh(carved.walls, wallMat);
+    const inkMesh = new THREE.Mesh(carved.engraving, ink), highlightMesh = new THREE.Mesh(carved.winner, highlight);
+    shellMesh.renderOrder = 2; wallMesh.renderOrder = 3; inkMesh.renderOrder = highlightMesh.renderOrder = 4;
+    const darkRimMesh = new THREE.Mesh(carved.outlineDark, darkOutline), lightRimMesh = new THREE.Mesh(carved.outlineLight, lightOutline);
+    darkRimMesh.renderOrder = lightRimMesh.renderOrder = 5;
+    obj.add(shellMesh, wallMesh, inkMesh, highlightMesh, darkRimMesh, lightRimMesh);
+    if (options.glitter !== 'none') {
+      const foilMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, metalness: .55, roughness: .24, side: THREE.DoubleSide, transparent: true, opacity: .9, depthWrite: false, emissive: '#473a24', emissiveIntensity: .18 });
+      resources.push(foilMaterial);
+      for (const inside of (style.opacity < 1 ? [true, false] : [false])) {
+        const foil = glitterGeometry(carved.shell, options.glitter, (i + 1) * 9187, inside);
+        const flakes = new THREE.Mesh(foil, foilMaterial);
+        flakes.renderOrder = inside ? 1 : 3;
+        obj.add(flakes); resources.push(foil);
+      }
+    }
+    resources.push(g, carved.shell, carved.walls, carved.outlineDark, carved.outlineLight, carved.engraving, carved.winner, mat, wallMat, ink, highlight, darkOutline, lightOutline);
     // A soft contact shadow remains on the virtual table as the die bounces.
     const shadowGeometry = new THREE.CircleGeometry(0.78 * DICE_SCALE, 32);
     const shadowMaterial = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });

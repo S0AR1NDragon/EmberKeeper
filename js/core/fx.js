@@ -166,12 +166,70 @@ export const PROPS = {
   crystal: { label: 'Кристалл', color: '#70b9e2' },
   skeleton: { label: 'Скелет', color: '#cbbda6' },
   portal: { label: 'Портал', color: '#7c8ce5' },
+  cage: { label:'Клетка', color:'#8b8a80' },
+  altar: { label:'Алтарь', color:'#aaa69a' },
+  coffin_closed: { label:'Гроб закрытый', color:'#aaa69a' },
+  coffin_open: { label:'Гроб открытый', color:'#aaa69a' },
+  coffin_upright: { label:'Гроб у стены', color:'#aaa69a' },
+  column_whole: { label:'Колонна', color:'#aaa69a' },
+  column_broken: { label:'Разрушенная колонна', color:'#aaa69a' },
+  pillar_square: { label:'Квадратная колонна 1×1', color:'#aaa69a' },
+  pillar_round: { label:'Круглая колонна 1×1', color:'#aaa69a' },
+  pillar_broken: { label:'Обломок колонны 1×1', color:'#aaa69a' },
+  torch_lit: { label:'Факел горящий', color:'#d78b42' },
+  torch_out: { label:'Факел потухший', color:'#938779' },
+  torch_floor: { label:'Факел на полу', color:'#938779' },
+  web: { label:'Паутина', color:'#cbc6b9' },
+  statue: {label:'Статуя',color:'#aaa69a'}, fountain: {label:'Фонтан',color:'#6b919b'},
+  library: {label:'Книжная полка',color:'#a07a52'}, workbench: {label:'Рабочий стол',color:'#a07a52'},
+  dining_table: {label:'Обеденный стол',color:'#a07a52'}, chains: {label:'Цепи и кандалы',color:'#938779'},
+  crates: {label:'Ящики и бочки',color:'#a07a52'}, sacks: {label:'Мешки',color:'#a07a52'},
+  floor_rune: {label:'Руническая мозаика',color:'#b08948'}, ritual: {label:'Ритуальный стол',color:'#b08948'},
+  blood: {label:'Пятно крови',color:'#8a3432'}, puddle: {label:'Лужа',color:'#728a83'},
+  cracks: {label:'Трещины',color:'#938779'}, moss: {label:'Мох',color:'#718168'},
+  rubble: {label:'Завал',color:'#938779'}, ruins: {label:'Каменные обломки',color:'#938779'},
+  debris: {label:'Развалины',color:'#938779'}, bones: {label:'Кости',color:'#cbbda6'},
 };
 
 // Готовые иллюстрации для предметов карты. Пользовательское изображение имеет приоритет.
 export const PROP_ART = Object.fromEntries(['chest', 'door', 'stairs', 'bed', 'fire', 'barrel', 'potion', 'weapon', 'trap', 'grave', 'quest', 'note', 'rune', 'crystal', 'skeleton', 'portal']
   .map(id => [id, `assets/img/props/${id}.jpg`]));
-export function propImageSrc(prop) { return prop?.image || PROP_ART[prop?.icon] || ''; }
+// Top-down assets for dungeon maps; user-supplied art always takes priority.
+export const DUNGEON_PROP_ART = {
+  chest:'assets/img/dungeon/props/chest.webp', rune:'assets/img/dungeon/props/rune.webp',
+  portal:'assets/img/dungeon/props/portal.webp', stairs:'assets/img/dungeon/props/stairs.webp',
+  trap:'assets/img/dungeon/props/trap.webp', door:'assets/img/dungeon/props/door.webp',
+  barrel:'assets/img/dungeon/props/barrel.webp', crystal:'assets/img/dungeon/props/crystal.webp',
+  bed:'assets/img/dungeon/decor/bedroll.webp', fire:'assets/img/dungeon/decor/camp.webp',
+  grave:'assets/img/dungeon/decor/sarcophagus.webp', skeleton:'assets/img/dungeon/decor/skeleton.webp',
+  cage:'assets/img/dungeon/decor/cage.webp', altar:'assets/img/dungeon/decor/altar.webp',
+  coffin_closed:'assets/img/dungeon/decor/sarcophagus.webp', coffin_open:'assets/img/dungeon/decor/coffin-open.webp',
+  coffin_upright:'assets/img/dungeon/decor/coffin-upright.webp', column_whole:'assets/img/dungeon/decor/column-whole.webp',
+  column_broken:'assets/img/dungeon/decor/column-broken.webp', pillar_round:'assets/img/dungeon/decor/column-whole.webp',
+  pillar_square:'assets/img/dungeon/decor/pillar-square.webp', pillar_broken:'assets/img/dungeon/decor/pillar-broken-small.webp', torch_lit:'assets/img/dungeon/decor/torch-lit.webp',
+  torch_out:'assets/img/dungeon/decor/torch-out.webp', torch_floor:'assets/img/dungeon/decor/torch-floor.webp', web:'assets/img/dungeon/decor/web.webp',
+  statue:'assets/img/dungeon/decor/statue.webp', fountain:'assets/img/dungeon/decor/fountain.webp',
+  library:'assets/img/dungeon/decor/library.webp', workbench:'assets/img/dungeon/decor/workbench.webp',
+  dining_table:'assets/img/dungeon/decor/table-dining.webp', chains:'assets/img/dungeon/decor/chains.webp',
+  crates:'assets/img/dungeon/decor/crates.webp', sacks:'assets/img/dungeon/decor/sacks.webp',
+  floor_rune:'assets/img/dungeon/decor/rune.webp', ritual:'assets/img/dungeon/decor/ritual.webp',
+  blood:'assets/img/dungeon/decor/blood.webp', puddle:'assets/img/dungeon/decor/puddle.webp',
+  cracks:'assets/img/dungeon/decor/cracks.webp', moss:'assets/img/dungeon/decor/moss.webp',
+  rubble:'assets/img/dungeon/decor/rubble.webp', ruins:'assets/img/dungeon/decor/ruins.webp',
+  debris:'assets/img/dungeon/decor/debris.webp', bones:'assets/img/dungeon/decor/bones.webp',
+};
+// Each item occurs in exactly one discoverable palette group.
+export const PROP_GROUPS = [
+  {id:'architecture',label:'Архитектура и святыни',items:['door','stairs','cage','altar','statue','fountain','column_whole','column_broken','pillar_round','pillar_square','pillar_broken']},
+  {id:'furniture',label:'Мебель и привал',items:['bed','fire','library','workbench','dining_table','ritual']},
+  {id:'storage',label:'Запасы и добыча',items:['chest','barrel','crates','sacks','potion','weapon']},
+  {id:'crypt',label:'Гробницы и останки',items:['grave','coffin_closed','coffin_open','coffin_upright','skeleton','bones','chains']},
+  {id:'light',label:'Освещение',items:['torch_lit','torch_out','torch_floor']},
+  {id:'magic',label:'Магия и ловушки',items:['rune','floor_rune','crystal','portal','trap']},
+  {id:'details',label:'Следы и разрушения',items:['web','blood','puddle','cracks','moss','rubble','ruins','debris']},
+  {id:'markers',label:'Метки',items:['quest','note']},
+];
+export function propImageSrc(prop) { return prop?.image || PROP_ART[prop?.icon] || DUNGEON_PROP_ART[prop?.icon] || ''; }
 
 /** примитивный рисунок иконки предмета на canvas (2D-контекст) */
 export function drawPropIcon(ctx, icon, cx, cy, r, color) {

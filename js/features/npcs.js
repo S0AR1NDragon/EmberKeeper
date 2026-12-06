@@ -5,7 +5,7 @@
 import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone, imageToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { btn, iconBtn, toastOk, toastWarn, confirmDialog, field, input, textarea, badge, emptyState, contextMenu, openDrawer } from '../core/ui.js';
-import { App, bus, newNpc } from '../core/store.js';
+import { App, bus, newNpc, hasMapToken } from '../core/store.js';
 
 
 const ROLES = ['Торговец', 'Стражник', 'Аристократ', 'Жрец', 'Преступник', 'Ремесленник', 'Крестьянин', 'Наёмник', 'Мудрец', 'Беспризорник'];
@@ -115,7 +115,8 @@ export function renderNpcs(view, header) {
       { sep: true },
       { icon: 'trash', label: 'Удалить', danger: true, onClick: async () => {
         if (await confirmDialog({ title: 'Удалить НПС?', text: n.name, danger: true, ok: 'Удалить' })) {
-          c.npcs = c.npcs.filter(x => x.id !== n.id);
+          if (hasMapToken(c, 'npc', n.id)) { toastWarn('Сначала уберите все фишки с карт'); return; }
+            c.npcs = c.npcs.filter(x => x.id !== n.id);
           c.relations.nodes = c.relations.nodes.filter(x => x.id !== n.id);
           c.relations.links = c.relations.links.filter(l => l.a !== n.id && l.b !== n.id);
           c.saveNpcs(); c.saveRelations(); draw();

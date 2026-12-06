@@ -6,9 +6,10 @@
 
 import { el, clamp } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
-import { App, bus } from '../core/store.js';
+import { bus } from '../core/store.js';
+import { dungeonBounds } from '../core/dungeon.js';
 import { createMapRenderer, seesPoint, keyOf } from './map.js';
-import { showDiceRoll } from '../core/dice-visual.js';
+import { showDiceRoll, clearDiceRoll } from '../core/dice-visual.js';
 
 const STAGE_KEY = 'emberkeeper.stage';
 
@@ -32,6 +33,7 @@ export function renderPlayer(view, header) {
     lastMessage: null,
     maps: [],          // карты, присланные мастером (у телефона своей базы нет)
     activeMapId: null,
+    data: null, pause: { paused: false },
   };
   const mapById = (id) => state.maps.find((m) => m.id === id) || null;
 
@@ -51,6 +53,7 @@ export function renderPlayer(view, header) {
       state.lastMessage = msg.payload;
       const p = msg.payload || {};
       if (p.mode) state.mode = p.mode;
+      if (p.pause && typeof p.pause === 'object') state.pause = p.pause;
       if (p.sceneId) state.sceneId = p.sceneId;
       if (p.handoutId) state.handoutId = p.handoutId;
       if (p.mapId) state.mapId = p.mapId;
@@ -58,23 +61,28 @@ export function renderPlayer(view, header) {
     }
     if (msg?.type === 'campaign') {
       const p = msg.payload || {};
+      state.data = { ...(state.data || {}), ...p };
       if (Array.isArray(p.maps)) state.maps = p.maps;
       if (p.activeMapId) state.activeMapId = p.activeMapId;
-      // активная карта мастера — то, что должны видеть игроки
       if (state.activeMapId) state.mapId = state.activeMapId;
-      bus.emit('live:campaign', p);
+      if (state.mode === 'map' && !state.pause?.paused && updateMap && updateMap()) return;
       draw();
     }
     if (msg?.type === 'state') { onMessage({ type: 'stage', payload: msg.payload }); }
-    if (msg?.type === 'flash') flash(msg.payload);
-    if (msg?.type === 'dice') showDiceRoll(msg);
+    if (msg?.type === 'flash' && !state.pause?.paused) flash(msg.payload);
+    if (msg?.type === 'dice' && !state.pause?.paused) showDiceRoll(msg);
   }
-  bc?.addEventListener('message', e => onMessage(e.data));
-  window.addEventListener('storage', (e) => {
+  const onBroadcast = e => { if (e.data?.type !== 'projection:request') onMessage(e.data); };
+  bc?.addEventListener('message', onBroadcast);
+  const onStorage = (e) => {
     if (e.key === STAGE_KEY && e.newValue) {
       try { onMessage(JSON.parse(e.newValue)); } catch {}
     }
-  });
+  };
+  window.addEventListener('storage', onStorage);
+  const requestState = () => bc?.postMessage({ type: 'projection:request' });
+  requestState();
+  const requestTimer = setInterval(() => { if (!state.data) requestState(); }, 2000);
 
   let ws = null;
   if (window.__emberWS) {
@@ -110,11 +118,25 @@ export function renderPlayer(view, header) {
   }
 
   // ---------- отрисовка ----------
-  let destroyMap = null;
+  let destroyMap = null, updateMap = null;
   function draw() {
     destroyMap?.();
-    destroyMap = null;
+    destroyMap = null; updateMap = null;
     stage.replaceChildren();
+    overlay.replaceChildren();
+    if (state.pause?.paused) {
+      clearDiceRoll();
+      const p = state.pause, color = /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#100d0c';
+      stage.append(el('div', { class: 'projection-wait', style: { backgroundColor: color } },
+        el('span', { class: 'theme-logo', 'aria-hidden': 'true' }),
+        el('h1', {}, String(p.title || 'Ждём мастера').slice(0, 100)),
+        el('p', {}, String(p.subtitle || '').slice(0, 180))));
+      return;
+    }
+    if (!state.data) {
+      stage.append(el('div', { class: 'projection-wait' }, el('span', { class: 'theme-logo', 'aria-hidden': 'true' }), el('h1', {}, 'Ожидаем мастера'), el('p', {}, 'Откройте карту или управление экраном у мастера.')));
+      return;
+    }
     if (state.mode === 'map') return drawMap();
     if (state.mode === 'init') return drawInit();
     if (state.mode === 'heroes') return drawHeroes();
@@ -127,8 +149,7 @@ export function renderPlayer(view, header) {
 
   function drawMap() {
     // телефон не хранит кампанию: карта приходит от мастера по сети
-    const map = mapById(state.mapId) || mapById(state.activeMapId) || state.maps[0]
-      || App.c?.map(state.mapId) || App.c?.activeMap;
+    let map = mapById(state.mapId) || mapById(state.activeMapId) || state.maps[0];
     if (!map) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Мастер ещё не выбрал карту'));
     const board = el('div', { class: 'pv-board', style: { position: 'absolute', inset: '0' } });
     const canvas = el('canvas');
@@ -159,28 +180,36 @@ export function renderPlayer(view, header) {
     };
     const fit = () => {
       const r = board.getBoundingClientRect();
-      const z = Math.min(r.width / (map.cols * map.gridSize), r.height / (map.rows * map.gridSize));
+      const bounds = dungeonBounds(map.dungeon);
+      const x = bounds ? bounds.x - 2 : 0, y = bounds ? bounds.y - 2 : 0;
+      const width = bounds ? bounds.right - bounds.x + 4 : map.cols, height = bounds ? bounds.bottom - bounds.y + 4 : map.rows;
+      const z = Math.min(r.width / (width * map.gridSize), r.height / (height * map.gridSize));
       v.zoom = z;
-      v.ox = (r.width - map.cols * map.gridSize * z) / 2;
-      v.oy = (r.height - map.rows * map.gridSize * z) / 2;
+      v.ox = (r.width - width * map.gridSize * z) / 2 - x * map.gridSize * z;
+      v.oy = (r.height - height * map.gridSize * z) / 2 - y * map.gridSize * z;
       rend.paint();
     };
     requestAnimationFrame(() => { rend.resize(); fit(); compute(); });
     const ro = new ResizeObserver(() => { rend.resize(); fit(); compute(); });
     ro.observe(board);
-    // мастер двигает токен — карта перерисовывается у игрока сразу (мягко, без мигания)
-    const offCamp = bus.on('live:campaign', () => {
-      const fresh = mapById(map.id);
-      if (fresh && fresh !== map) draw();
-      else compute();
-    });
-    const off = bus.on('map:changed', () => compute());
-    destroyMap = () => { ro.disconnect(); off(); offCamp(); rend.destroy(); };
+    updateMap = () => {
+      const fresh = mapById(state.mapId) || mapById(state.activeMapId) || state.maps[0];
+      if (!fresh || fresh.id !== map.id || fresh.cols !== map.cols || fresh.rows !== map.rows || fresh.gridSize !== map.gridSize) return false;
+      const backgroundChanged = fresh.background !== map.background;
+      const dungeonChanged = fresh.dungeon?.cells?.length !== map.dungeon?.cells?.length;
+      map = fresh; rend.state.doc = map;
+      if (backgroundChanged) rend.loadBg();
+      if (dungeonChanged) fit();
+      compute();
+      return true;
+    };
+    destroyMap = () => { ro.disconnect(); rend.destroy(); };
+
   }
 
   function drawInit() {
-    const c = App.c;
-    const list = [...c.initiative].sort((a, b) => b.init - a.init);
+    const c = state.data;
+    const list = [...(c.initiative || [])].sort((a, b) => b.init - a.init);
     const cur = list.find(x => x.id === c.meta.activeCombatantId) || list[0];
     stage.append(el('div', { class: 'pv-wrap' },
       el('div', { class: 'pv-round' },
@@ -201,9 +230,9 @@ export function renderPlayer(view, header) {
   }
 
   function drawHeroes() {
-    const c = App.c;
+    const c = state.data;
     stage.append(el('div', { class: 'pv-wrap' },
-      el('div', { class: 'pv-grid' }, ...c.heroes.map(h => el('div', { class: 'pv-hero' },
+      el('div', { class: 'pv-grid' }, ...(c.heroes || c.party || []).map(h => el('div', { class: 'pv-hero' },
         el('div', { class: 'ava', style: { backgroundImage: `url("${h.portrait || portraitDataURL(h.name)}")` } }),
         el('div', { class: 'nm' }, h.name),
         el('div', { class: 'sub' }, [h.klass, h.level ? h.level + ' ур.' : '', h.race].filter(Boolean).join(' · ')),
@@ -214,8 +243,8 @@ export function renderPlayer(view, header) {
   }
 
   function drawScene() {
-    const c = App.c;
-    const s = c.scene(state.sceneId) || c.scenes[0];
+    const c = state.data;
+    const s = (c.scenes || []).find(s => s.id === state.sceneId) || (c.scenes || [])[0];
     if (!s) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Сцена не выбрана'));
     const r = el('div', { class: 'pv-scene' });
     if (s.image) r.append(el('div', { class: 'bg', style: { backgroundImage: `url("${s.image}")` } }));
@@ -232,8 +261,9 @@ export function renderPlayer(view, header) {
   }
 
   function drawHandout() {
-    const c = App.c;
-    const ho = (c.meta.handouts || []).find(h => h.id === state.handoutId) || (c.meta.handouts || [])[0];
+    const c = state.data;
+    const handouts = c.handouts || c.meta?.handouts || [];
+    const ho = handouts.find(h => h.id === state.handoutId) || handouts[0];
     if (!ho) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Раздатка не выбрана'));
     stage.append(el('div', { class: 'pv-wrap narrow' },
       el('div', { class: 'pv-letter' },
@@ -258,7 +288,7 @@ export function renderPlayer(view, header) {
   }
 
   function drawRelations() {
-    const rel = App.c.relations || { nodes: [], links: [] };
+    const rel = state.data?.relations || { nodes: [], links: [] };
     stage.append(el('div', { class: 'pv-wrap' },
       el('div', { class: 'pv-grid' }, ...rel.nodes.map(n => el('div', { class: 'pv-hero' },
         el('div', { class: 'nm' }, n.name),
@@ -270,25 +300,10 @@ export function renderPlayer(view, header) {
     ));
   }
 
-  // приветствие, пока нет синхронизации
-  if (!state.connected) {
-    setTimeout(() => {
-      if (!state.connected) {
-        stage.replaceChildren(el('div', { class: 'pv-welcome' },
-          el('div', { class: 'mark' }, el('span', { class: 'theme-logo', 'aria-hidden': 'true' })),
-          el('h1', {}, 'EmberKeeper · экран игрока'),
-          el('p', {}, 'Этот экран показывает то, что мастер выводит на «Стол». Откройте «Стол» на устройстве мастера и выберите режим.'),
-          el('div', { class: 'tiny muted' }, 'Соединение: BroadcastChannel внутри браузера или WebSocket по LAN.'),
-        ));
-      }
-    }, 900);
-  }
-
-  // Вновь открытое окно получает последнее состояние, даже если мастер уже переключил экран.
+  // Never render the stale local campaign in a newly opened display.
   try { const last = JSON.parse(localStorage.getItem(STAGE_KEY) || 'null'); if (last?.type === 'stage') onMessage(last); } catch {}
   drawConn();
-  if (App.c) draw();
-  else setTimeout(draw, 600);
+  draw();
 
   const offInit = bus.on('init:changed', () => { if (state.mode === 'init') draw(); });
   const offMap = bus.on('map:changed', () => { if (state.mode === 'map') draw(); });
@@ -297,6 +312,7 @@ export function renderPlayer(view, header) {
   return {
     destroy() {
       offInit(); offMap(); offMeta();
+      clearInterval(requestTimer); bc?.removeEventListener('message', onBroadcast); bc?.close(); window.removeEventListener('storage', onStorage);
       destroyMap?.();
       document.body.classList.remove('player-mode');
       document.getElementById('rail')?.style.removeProperty('display');

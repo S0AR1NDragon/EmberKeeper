@@ -2,10 +2,13 @@
 // EmberKeeper · карта: сетка, туман, свет, стены, токены, шаблоны
 // ============================================================
 
-import { el, icon, clamp, uid, debounce, deepClone, initials, imageToDataURL } from '../core/util.js';
-import { portraitDataURL, drawPropIcon, PROPS, PROP_ART, propImageSrc } from '../core/fx.js';
+import { el, icon, clamp, uid, debounce, throttle, deepClone, initials, imageToDataURL } from '../core/util.js';
+import { portraitDataURL, drawPropIcon, PROPS, PROP_GROUPS, PROP_ART, DUNGEON_PROP_ART, propImageSrc } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
 import { tokenRole, tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, remainsStyle, REMAINS_STYLES, remainsRotation, REMAINS_ROTATIONS, remainsFlip, REMAINS_FLIPS } from '../core/token-art.js';
+import { DUNGEON_MODULES, createDungeonMap, attachDungeonModule, capDungeonExit, addDungeonExit, addDungeonRoomInArea, dungeonSconceNormal, dungeonBounds, dungeonSettings, dungeonDecor, dungeonPaths, dungeonFloor } from '../core/dungeon.js';
+import { monsterImage } from './library.js';
+import { openProjectionWindow, projectionPause, setProjectionPause, openProjectionPauseSettings } from './table.js';
 import { settings as SettingsStore } from '../core/db.js';
 import { btn, toast, openModal, confirmDialog, promptDialog, field, input, select, textarea, copy, contextMenu, hasModal } from '../core/ui.js';
 
@@ -260,9 +263,18 @@ export function sightCoverage(t, sight, extraVisible = null) {
 
 export function isDeadCreature(t) { return !!t.dead && t.type !== 'player' && tokenRole(t) !== 'object'; }
 
+// The marked square corresponds to a fixed grid cell (col,row). Its bounds
+// are expressed in source-image pixels, independently of editor zoom.
+export function manualGridTransform({ x, y, size, col, row }) {
+  if (![x,y,size,col,row].every(Number.isFinite) || size < 1 || size > 10000) return null;
+  return { bgCellPx:size, bgScale:0, bgOffsetX:col-x/size, bgOffsetY:row-y/size };
+}
+
 export function createMapRenderer(canvas, opts = {}) {
   let ctx = canvas.getContext('2d');
   let fogCanvas = null;
+  const dungeonTextures = new Map();
+  const dungeonDecorCache = new WeakMap();
   let animationTimer = null;
   let destroyed = false;
   const state = {
@@ -369,11 +381,169 @@ export function createMapRenderer(canvas, opts = {}) {
       ctx.restore();
     }
 
+    if (doc.dungeon?.cells?.length) {
+      function art(name) {
+        if (!dungeonTextures.has(name)) {
+          const img = new Image(); img.onload = () => { if (!destroyed) paint(); };
+          img.src = name.startsWith('decor/') ? `assets/img/dungeon/${name}.webp` : `assets/img/dungeon/${name}.jpg`;
+          dungeonTextures.set(name, img);
+        }
+        const image = dungeonTextures.get(name);
+        return image.complete && image.naturalWidth ? image : null;
+      }
+      ctx.fillStyle = '#0b1110'; ctx.fillRect(ox, oy, cols * g, rows * g);
+      const rooms = (doc.dungeon.rooms || []).filter(r => Array.isArray(r.cells) && r.cells.length);
+      const floorByCell=new Map();
+      for (const room of rooms) {
+        const name=dungeonFloor(room);
+        for (const [x,y] of room.cells) floorByCell.set(`${x},${y}`,name);
+      }
+      // All room textures use the same world-aligned scale; older maps with no
+      // room records keep the original floor and their existing geometry.
+      for (const [x,y] of doc.dungeon.cells) {
+        const base=art(floorByCell.get(`${x},${y}`) || 'flagstone-floor');
+        ctx.fillStyle = '#44554d'; ctx.fillRect(gridX(x), gridY(y), g + .5, g + .5);
+        if (base) {
+          const side = base.naturalWidth / 8;
+          ctx.drawImage(base, ((x % 8 + 8) % 8) * side, ((y % 8 + 8) % 8) * side, side, side, gridX(x), gridY(y), g + .5, g + .5);
+        }
+      }
+      const pathTexture=art('path-worn');
+      if (pathTexture) for (const room of rooms) {
+        const paths=dungeonPaths(room,doc.walls || []); if (!paths.length) continue;
+        ctx.save(); ctx.beginPath();
+        for (const [x,y] of room.cells) ctx.rect(gridX(x),gridY(y),g,g);
+        ctx.clip();
+        const pattern=ctx.createPattern(pathTexture,'repeat');
+        if (pattern && typeof pattern.setTransform==='function') {
+          pattern.setTransform(new window.DOMMatrix().translate(gridX(0),gridY(0)).scale(g*8/pathTexture.naturalWidth));
+          ctx.strokeStyle=pattern; ctx.lineCap='round'; ctx.lineJoin='round';
+          ctx.beginPath();
+          for(const path of paths) {
+            ctx.moveTo(gridX(path[0][0]),gridY(path[0][1]));
+            for(let i=1;i<path.length-1;i++) {
+              const [x,y]=path[i], [nx,ny]=path[i+1];
+              ctx.quadraticCurveTo(gridX(x),gridY(y),gridX((x+nx)/2),gridY((y+ny)/2));
+            }
+            const [x,y]=path[path.length-1]; ctx.lineTo(gridX(x),gridY(y));
+          }
+          // Layered translucent edges soften the path into the original stone.
+          for (const [width,alpha] of [[1.18,.08],[.96,.13],[.72,.3]]) {
+            ctx.lineWidth=g*width; ctx.globalAlpha=alpha; ctx.stroke();
+          }
+        }
+        ctx.restore();
+      }
+      // Subtle ambient occlusion hugs real wall segments; clipping to the
+      // walkable cells keeps black space and open doorways intact.
+      if ((opts.master || doc.layers?.walls !== false) && (doc.walls || []).length) {
+        ctx.save(); ctx.beginPath();
+        for (const [x,y] of doc.dungeon.cells) ctx.rect(gridX(x),gridY(y),g,g);
+        ctx.clip(); ctx.beginPath();
+        for (const wall of doc.walls || []) if (wall.kind==='wall') {
+          ctx.moveTo(gridX(wall.x1),gridY(wall.y1)); ctx.lineTo(gridX(wall.x2),gridY(wall.y2));
+        }
+        ctx.lineWidth=g*.24; ctx.lineCap='butt'; ctx.strokeStyle='rgba(0,0,0,.25)';
+        ctx.shadowColor='rgba(0,0,0,.75)'; ctx.shadowBlur=Math.max(3,g*.65); ctx.stroke(); ctx.restore();
+      }
+      // Legacy maps without room records remain usable; they share the same
+      // continuous floor, without inventing or moving their walls and tokens.
+      for (const room of rooms) {
+        let decor=dungeonDecorCache.get(room);
+        if (!decor) { decor=dungeonDecor(room); dungeonDecorCache.set(room,decor); }
+        for (const item of decor) {
+          const image=art(`decor/${item.name}`); if (!image) continue;
+          const available=item.size*g, scale=Math.min(available/image.naturalWidth,available/image.naturalHeight);
+          const width=image.naturalWidth*scale, height=image.naturalHeight*scale;
+          const isShelf=item.name==='library';
+          ctx.save(); ctx.translate(gridX(item.x+item.size/2),gridY(item.y+item.size/2));
+          if (item.angle) { ctx.rotate(item.angle*Math.PI/180); if (item.angle%90) ctx.scale(.707,.707); }
+          // The long narrow shelf sits flush on its selected wall, but remains
+          // inside the reserved footprint; other objects cast contact shadows.
+          if (isShelf) {
+            const offset=Math.max(0,(available-height)/2-g*.07);
+            const shifts=[[0,-offset],[offset,0],[0,offset],[-offset,0]];
+            const shift=shifts[item.side] || [0,0]; ctx.translate(...shift);
+            if (item.side===1 || item.side===3) ctx.rotate(Math.PI/2);
+          }
+          if (item.name==='fountain') ctx.rotate(item.side*Math.PI/2);
+          if (['blood','puddle','cracks','moss'].includes(item.name)) ctx.globalAlpha=.68;
+          if (item.solid) { ctx.shadowColor='rgba(0,0,0,.7)'; ctx.shadowBlur=Math.max(2,g*.16); ctx.shadowOffsetX=g*.07; ctx.shadowOffsetY=g*.09; }
+          ctx.drawImage(image,-width/2,-height/2,width,height); ctx.restore();
+        }
+      }
+      const rubble = (doc.dungeon.collapses || []).length ? art('decor/debris') : null;
+      if (rubble) for (const end of doc.dungeon.collapses) {
+        ctx.save(); ctx.translate(gridX(end.x+.5),gridY(end.y+.5)); ctx.rotate(end.dir * Math.PI / 2);
+        ctx.drawImage(rubble,-g*.48,-g*.48,g*.96,g*.96); ctx.restore();
+      }
+      // A single generated top-down stone texture follows the actual editable
+      // segments; clipping to each segment preserves openings and wall edits.
+      const masonry=art('wall-generated');
+      if ((opts.master || doc.layers?.walls !== false)) for (const wall of doc.walls || []) {
+        if (wall.kind !== 'wall') continue;
+        const x1=gridX(wall.x1), y1=gridY(wall.y1), x2=gridX(wall.x2), y2=gridY(wall.y2);
+        const dx=x2-x1, dy=y2-y1, length=Math.hypot(dx,dy);
+        if (!length) continue;
+        const thick=Math.max(3,g*.3);
+        ctx.save(); ctx.shadowColor='rgba(0,0,0,.9)'; ctx.shadowBlur=Math.max(3,g*.27); ctx.shadowOffsetY=g*.08;
+        ctx.strokeStyle='rgba(0,0,0,.85)'; ctx.lineWidth=thick; ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke(); ctx.restore();
+        ctx.save(); ctx.translate(x1,y1); ctx.rotate(Math.atan2(dy,dx));
+        ctx.fillStyle='#202322'; ctx.fillRect(0,-thick/2,length,thick);
+        if (masonry) {
+          ctx.beginPath(); ctx.rect(0,-thick/2,length,thick); ctx.clip();
+          const tileLength=g*6, worldStart=Math.abs(wall.x2-wall.x1)>=Math.abs(wall.y2-wall.y1) ? wall.x1 : wall.y1;
+          let phase=((worldStart%6)+6)%6*g;
+          for(let x=-phase;x<length;x+=tileLength) ctx.drawImage(masonry,x,-thick/2,tileLength,thick);
+        }
+        ctx.restore();
+      }
+      // Wall-mounted sconces sit just on the room side of the wall instead
+      // of being centred inside its masonry; the bracket faces the wall.
+      const dungeonCellSet=new Set(doc.dungeon.cells.map(([x,y])=>`${x},${y}`));
+      if ((opts.master || doc.layers?.walls !== false)) for (const w of doc.walls || []) {
+        if (w.kind!=='wall') continue;
+        const len=Math.hypot(w.x2-w.x1,w.y2-w.y1); if (len<.9 || len>1.01) continue;
+        const x=(w.x1+w.x2)/2, y=(w.y1+w.y2)/2;
+        const h=Math.abs(Math.round(x*2)*37+Math.round(y*2)*53);
+        if (h%11!==0) continue;
+        const normal=dungeonSconceNormal(w,dungeonCellSet); if (!normal) continue;
+        const lit=h%3!==0, img=art(`decor/torch-${lit?'lit':'out'}`); if (!img) continue;
+        const size=g*.50, scale=size/Math.max(img.naturalWidth,img.naturalHeight);
+        ctx.save(); ctx.translate(gridX(x+normal[0]*.25),gridY(y+normal[1]*.25));
+        ctx.rotate(Math.atan2(normal[1],normal[0]));
+        if (lit) { ctx.shadowColor='rgba(255,153,48,.85)'; ctx.shadowBlur=g*.25; }
+        ctx.drawImage(img,-img.naturalWidth*scale/2,-img.naturalHeight*scale/2,img.naturalWidth*scale,img.naturalHeight*scale); ctx.restore();
+      }
+      // Stone finials conceal exposed ends and perpendicular corner seams,
+      // without spanning the opening or changing the actual editable walls.
+      if ((opts.master || doc.layers?.walls !== false)) {
+        const vertices=new Map();
+        for (const w of doc.walls || []) {
+          if (w.kind!=='wall') continue;
+          const axis=Math.abs(w.x2-w.x1)>=Math.abs(w.y2-w.y1) ? 'h' : 'v';
+          for (const [x,y] of [[w.x1,w.y1],[w.x2,w.y2]]) {
+            const k=`${x},${y}`; if (!vertices.has(k)) vertices.set(k,{x,y,axes:[]});
+            vertices.get(k).axes.push(axis);
+          }
+        }
+        const finial=art('decor/column');
+        if (finial) for (const v of vertices.values()) {
+          if (v.axes.length!==1 && !(v.axes.includes('h')&&v.axes.includes('v'))) continue;
+          const size=Math.max(4,g*.34);
+          ctx.save(); ctx.shadowColor='rgba(0,0,0,.8)'; ctx.shadowBlur=Math.max(2,g*.12);
+          ctx.drawImage(finial,gridX(v.x)-size/2,gridY(v.y)-size/2,size,size); ctx.restore();
+        }
+      }
+    }
+
     // сетка: поверх подложки, достаточно заметная, чтобы клетки читались на арте
     if (doc.gridVisible && g > 6) {
       ctx.save();
       ctx.beginPath();
-      ctx.rect(ox, oy, cols * g, rows * g);
+      if (doc.dungeon?.cells?.length) {
+        for (const [x,y] of doc.dungeon.cells) ctx.rect(gridX(x), gridY(y), g, g);
+      } else ctx.rect(ox, oy, cols * g, rows * g);
       ctx.clip();
       ctx.strokeStyle = 'rgba(240,194,123,0.26)';
       ctx.lineWidth = Math.max(1, Math.min(1.6, g * 0.022));
@@ -388,7 +558,7 @@ export function createMapRenderer(canvas, opts = {}) {
     }
 
     // стены
-    if (doc.layers?.walls !== false) drawWalls(doc, gridX, gridY, g);
+    if ((opts.master || doc.layers?.walls !== false)) drawWalls(doc, gridX, gridY, g);
 
     // зоны света (мягкие пятна) — под туманом
     const lights = collectLights(doc);
@@ -410,20 +580,20 @@ export function createMapRenderer(canvas, opts = {}) {
     }
 
     // шаблоны
-    if (doc.layers?.templates !== false) drawTemplates(doc, gridX, gridY, g);
+    if ((opts.master || doc.layers?.templates !== false)) drawTemplates(doc, gridX, gridY, g);
 
     // пропсы
-    if (doc.layers?.props !== false) drawProps(doc, gridX, gridY, g);
+    if ((opts.master || doc.layers?.props !== false)) drawProps(doc, gridX, gridY, g);
 
     // поле зрения (непрерывный круг со стенами) — заодно режет токены по краю
     const sight = sightPolygons(doc);
     state.sight = sight;
 
     // токены — с обрезкой видимым полем: у края виден только кусочек токена
-    if (doc.layers?.tokens !== false) drawTokens(doc, gridX, gridY, g, sight);
+    if ((opts.master || doc.layers?.tokens !== false)) drawTokens(doc, gridX, gridY, g, opts.master ? null : sight);
 
     // туман
-    const fog = opts.fogOverride ?? docFog(doc, state.lastVis);
+    const fog = opts.master ? null : (opts.fogOverride ?? docFog(doc, state.lastVis));
     if (fog instanceof Map || (fog && sight.length)) {
       // Вырезаем обзор только из отдельного слоя тумана, не из карты и токенов.
       fogCanvas ||= document.createElement('canvas');
@@ -444,7 +614,7 @@ export function createMapRenderer(canvas, opts = {}) {
 
     // линейка / сборка стены / выделение
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
-    const animated = doc.layers?.tokens !== false && doc.tokens.some(t => t.auraOn && !isDeadCreature(t) && t.auraAnimated !== false && t.auraOpacity !== 0 && !(opts.asPlayer && t.hidden));
+    const animated = (opts.master || doc.layers?.tokens !== false) && doc.tokens.some(t => t.auraOn && !isDeadCreature(t) && t.auraAnimated !== false && t.auraOpacity !== 0 && !(opts.asPlayer && t.hidden));
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (animated && !animationTimer && !destroyed && !reducedMotion) {
       animationTimer = setTimeout(() => { animationTimer = null; if (!destroyed) paint(); }, document.hidden ? 1000 : 60);
@@ -506,7 +676,7 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.strokeStyle = '#4a3328';
         ctx.lineWidth = Math.max(1, g * 0.05);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      } else {
+      } else if (!doc.dungeon?.cells?.length) {
         ctx.strokeStyle = '#3a2c22';
         ctx.lineWidth = Math.max(3, g * 0.13);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
@@ -525,8 +695,24 @@ export function createMapRenderer(canvas, opts = {}) {
       const r = g * (p.cells || 1) * 0.49;
       if (r < 2) continue;
       const meta = PROPS[p.icon] || { color: p.color || '#b08948' };
+      // Dungeon props have transparent top-down art; explicit custom uploads
+      // retain the normal framed appearance and are never overridden.
+      const topDown = doc.dungeon?.cells?.length && !p.image && DUNGEON_PROP_ART[p.icon];
+      if (topDown) {
+        const img=tokenImage({image:topDown});
+        if (img) {
+          const scale=g*(p.cells||1)*.92/Math.max(img.naturalWidth,img.naturalHeight);
+          const w=img.naturalWidth*scale,h=img.naturalHeight*scale;
+          ctx.save(); ctx.globalAlpha=opts.asPlayer ? .9 : 1;
+          if (!['rune','portal'].includes(p.icon)) { ctx.shadowColor='rgba(0,0,0,.75)';ctx.shadowBlur=Math.max(2,g*.13);ctx.shadowOffsetY=g*.07; }
+          ctx.translate(cx,cy); ctx.rotate((Number(p.rotation)||0)*Math.PI/180);
+          if ((Number(p.rotation)||0)%90) ctx.scale(.707,.707);
+          ctx.drawImage(img,-w/2,-h/2,w,h); ctx.restore(); continue;
+        }
+      }
       ctx.save();
       ctx.globalAlpha = opts.asPlayer ? 0.9 : 1;
+      if (p.rotation) { ctx.translate(cx,cy); ctx.rotate(Number(p.rotation)*Math.PI/180); ctx.translate(-cx,-cy); }
       ctx.fillStyle = 'rgba(10,8,6,.42)';
       tokenPath(ctx, 'square', cx, cy + r * .12, r * 1.04); ctx.fill();
       ctx.fillStyle = 'rgba(20,16,12,.9)';
@@ -644,8 +830,8 @@ export function createMapRenderer(canvas, opts = {}) {
     // Ауры — отдельный слой под всеми фишками, чтобы заливка не закрывала соседей.
     for (const t of ordered) {
       if (!t.auraOn || isDeadCreature(t) || (t.auraOpacity === 0 && (!t.auraDashed || t.auraDashOpacity === 0)) || (opts.asPlayer && t.hidden)) continue;
-      const manualVisible = !doc.visionMode ? (x, y) => !!doc.fog?.[keyOf(Math.floor(x), Math.floor(y))] : null;
-      if (sight?.length && !sightCoverage(t, sight, manualVisible).any) continue;
+      // Проверяем область ауры, а не видимость её владельца: край может
+      // попадать в обзор, даже если сама фишка целиком скрыта туманом.
       const cells = t.cells || 1;
       const cx = gx(t.x + cells / 2), cy = gy(t.y + cells / 2);
       const radius = Math.max(g * cells * .46, (Math.max(0, Number(t.auraFt) || 10) / (doc.feetPerCell || 5)) * g);
@@ -729,13 +915,15 @@ export function createMapRenderer(canvas, opts = {}) {
         }
       }
       ctx.restore();
-      tokenFrame(ctx, shape, cx, cy, artR, t.frameColor || t.color || '#b08948', t.frameStyle);
+      let hasSpecialFrame = false;
       if (t.specialFrame && t.specialFrame !== 'none') {
         ctx.save();
         if (sight?.length) clipToSight(gx, gy, g, sight, doc);
-        drawSpecialFrame(ctx, t, cx, cy, artR, paint);
+        hasSpecialFrame = drawSpecialFrame(ctx, t, cx, cy, r, paint);
         ctx.restore();
       }
+      // Keep the normal frame only as a fallback while the art loads or fails.
+      if (!hasSpecialFrame) tokenFrame(ctx, shape, cx, cy, artR, t.frameColor || t.color || '#b08948', t.frameStyle);
       if (t.dead) {
         ctx.strokeStyle = 'rgba(210,74,58,.85)'; ctx.lineWidth = Math.max(2, g * 0.06);
         ctx.beginPath(); ctx.moveTo(cx - r * 0.6, cy - r * 0.6); ctx.lineTo(cx + r * 0.6, cy + r * 0.6);
@@ -879,6 +1067,7 @@ export function createMapRenderer(canvas, opts = {}) {
     // сетка поверх тумана
     if (doc.gridVisible && g > 6) {
       ctx.save();
+      if (doc.dungeon?.cells?.length) { ctx.beginPath(); for (const [x,y] of doc.dungeon.cells) ctx.rect(gx(x), gy(y), g, g); ctx.clip(); }
       ctx.strokeStyle = 'rgba(240,194,123,0.07)';
       ctx.beginPath();
       for (let c = 0; c <= cols; c++) { const x = gx(c); ctx.moveTo(x, gy(0)); ctx.lineTo(x, gy(rows)); }
@@ -966,16 +1155,41 @@ export function renderMap(view, header) {
   const hintBar = el('div', { class: 'map-hintbar' });
   // лента управления над картой: сетка, привязка, режимы видимости
   const ribbon = el('div', { class: 'map-ribbon' });
-  wrap.append(info, hud, hintBar);
+  const monitorFrame = el('iframe', { class: 'map-player-monitor-frame', title: 'Предпросмотр экрана игроков', src: location.href.split('#')[0] + '#/player?preview=1', tabindex: '-1' });
+  const monitorBody = el('div', { class: 'map-player-monitor-body' }, monitorFrame);
+  const pauseButton = el('button', { type: 'button', class: 'btn xs', onclick: () => setProjectionPause({ paused: !projectionPause().paused }) });
+  const monitor = el('section', { class: 'map-player-monitor collapsed', 'aria-label': 'Предпросмотр экрана игроков' },
+    el('div', { class: 'map-player-monitor-head' }, el('strong', {}, 'Вид игроков'), el('span', { class: 'spacer' }),
+      el('button', { class: 'btn xs ghost', title: 'Свернуть предпросмотр', 'aria-label': 'Свернуть предпросмотр', onclick: () => { monitor.classList.toggle('collapsed'); } }, '−')),
+    monitorBody,
+    el('div', { class: 'map-player-monitor-actions' }, pauseButton,
+      el('button', { class: 'btn xs', onclick: openProjectionWindow }, 'Второй экран'),
+      el('button', { class: 'btn xs ghost', onclick: openProjectionPauseSettings, title: 'Настроить экран ожидания', 'aria-label': 'Настроить экран ожидания' }, '⚙')));
+  const refreshPause = () => { const paused = projectionPause().paused; pauseButton.textContent = paused ? 'Продолжить' : 'Стоп'; pauseButton.classList.toggle('primary', paused); monitor.classList.toggle('paused', paused); };
+  const offProjectionPause = bus.on('projection:pause', refreshPause);
+  refreshPause();
+  wrap.append(info, hud, hintBar, monitor);
   page.append(ribbon, stage);   // сверху лента, под ней карта с панелью
   ribbon._refresh = () => ribbon.replaceChildren(
     el('div', { class: 'rtools' },
+      el('button', { class: 'btn sm ghost', title: 'Ручная настройка клеток', 'aria-label': 'Ручная настройка клеток', onclick: () => openManualGridFit(map) }, icon('grid'), el('span', {}, 'Ручная настройка')),
+      el('button', { class: 'btn sm ghost', title: 'Как видят игроки', onclick: () => monitor.classList.toggle('collapsed') }, icon('eye'), el('span', {}, 'Как видят игроки')),
       el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
+      el('details', {class:'map-ribbon-group'}, el('summary', {class:'btn sm ghost'}, 'Сетка и обзор'),
       el('button', { class: 'btn sm ghost', title: 'Подогнать сетку под фон карты', onclick: () => openGridFit(map) }, icon('image'), el('span', {}, 'Под фон')),
       el('button', { class: 'btn sm ghost' + (map.snap ? ' on' : ''), title: 'Привязка к клеткам', onclick: () => { map.snap = !map.snap; scheduleSave(); ribbon._refresh(); toast(map.snap ? 'Привязка включена' : 'Свободное движение'); } }, icon('target'), el('span', {}, 'Привязка')),
       el('button', { class: 'btn sm ghost' + (map.fogOn ? ' on' : ''), title: 'Туман войны', onclick: () => { map.fogOn = !map.fogOn; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); toast(map.fogOn ? 'Туман войны включён' : 'Туман войны снят — игроки видят всё'); renderer.paint(); emitPlayerThrottled(); } }, icon(map.fogOn ? 'fog' : 'eye'), el('span', {}, 'Туман')),
+      el('button', { class: 'btn sm ghost' + (map.visionMode ? ' on' : ''), title: 'Зрение по свету', onclick: () => { map.visionMode = !map.visionMode; map.fogOn = true; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); } }, icon('sun'), el('span', {}, 'Зрение по свету'))),
+      el('button', { class: 'btn sm ghost dungeon-create', title: 'Создать модульное подземелье', 'aria-label': 'Создать модульное подземелье', onclick: openDungeonStart }, icon('layers'), el('span', {}, 'Подземелье')),
+      map.dungeon ? el('details', {class:'map-ribbon-group'}, el('summary', {class:'btn sm ghost'}, 'Инструменты подземелья'),
+      map.dungeon ? el('button', { class: 'btn sm ghost', title: 'Настройки генератора подземелья', 'aria-label': 'Настройки генератора подземелья', onclick: () => openDungeonSettings(dungeonSettings(map.dungeon.settings), value => { map.dungeon.settings=value; c.saveMaps(); toast('Настройки генератора сохранены'); }) }, icon('settings'), el('span', {}, 'Генератор')) : null,
+      map.dungeon ? el('button', { class: 'btn sm ghost' + (map.dungeon.generationMode !== false ? ' on' : ''), 'aria-pressed': String(map.dungeon.generationMode !== false), title:'Переключить режим генерации подземелья', 'aria-label':'Режим генерации подземелья', onclick: () => { map.dungeon.generationMode=map.dungeon.generationMode===false; if (S.tool==='dungeon-exit' || S.tool==='dungeon-area') { roomDraft=null; setTool('select'); } scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.dungeon.generationMode ? 'Генерация подземелья включена' : 'Редактирование карты: проходы скрыты'); } }, icon('layers'), el('span', {}, map.dungeon.generationMode !== false ? 'Генерация: вкл.' : 'Редактирование карты')) : null,
+      map.dungeon && map.dungeon.generationMode !== false ? el('button', { class:'btn sm ghost'+(S.tool==='dungeon-area'?' on':''), title:'Случайная комната в выделенной области', 'aria-label':'Случайная комната в области', onclick:()=>{roomDraft=null;setTool('dungeon-area');toast('Выделите свободную область для случайной комнаты');} }, icon('layers'), el('span', {}, 'Комната в области')) : null,
+      map.dungeon && map.dungeon.generationMode !== false ? el('button', { class:'btn sm ghost'+(S.tool==='dungeon-exit'?' on':''), title:'Добавить проход вручную', 'aria-label':'Добавить проход вручную', onclick:()=>{setTool('dungeon-exit'); toast('Щёлкните внешнюю стену комнаты, чтобы добавить проход');} }, icon('plus'), el('span', {}, 'Добавить проход')) : null,
+      map.dungeon && map.dungeon.generationMode !== false ? el('button', { class: 'btn sm ghost', onclick: openDungeonExits }, icon('plus'), el('span', {}, 'Проходы')) : null,
+      map.dungeon && map.dungeon.generationMode !== false ? el('button', { class: 'btn sm ghost', title: 'Случайно расширить подземелье', 'aria-label': 'Случайно расширить подземелье', onclick: autoDungeon }, icon('sparkles'), el('span', {}, 'Случайно добавить')) : null,
+      ) : null,
       el('button', { class: 'btn sm ghost', title: 'Быстрая комната: обведите участок — стены и пол появятся сами', onclick: drawRoom }, icon('layers'), el('span', {}, 'Комната')),
-      el('button', { class: 'btn sm ghost' + (map.visionMode ? ' on' : ''), title: 'Зрение по свету', onclick: () => { map.visionMode = !map.visionMode; map.fogOn = true; scheduleSave(); recomputeVis(); renderer.paint(); ribbon._refresh(); refreshPanel(); } }, icon('sun'), el('span', {}, 'Зрение по свету')),
     ),
     el('div', { class: 'spacer' }),
   );
@@ -999,11 +1213,12 @@ export function renderMap(view, header) {
 
   const renderer = createMapRenderer(canvas, {
     doc: map,
-    view: v,
+    view: v, master: true,
     drawOverlay: (ctx, o) => drawEditorOverlay(ctx, o),
   });
 
   function setMap(next) {
+    if (S.tool==='dungeon-exit' || S.tool==='dungeon-area') { roomDraft=null; setTool('select'); }
     map = next;
     v.doc = next;
     v.fitted = false;
@@ -1013,6 +1228,8 @@ export function renderMap(view, header) {
     refreshHud();
     refreshPanel();
     refreshInfo();
+    ribbon._refresh();
+    bus.emit('map:changed', map);
   }
 
   // ---------- видимость ----------
@@ -1058,6 +1275,15 @@ export function renderMap(view, header) {
 
   function drawEditorOverlay(ctx, o) {
     const { gridX, gridY, g } = o;
+    if (map.dungeon?.exits && map.dungeon.generationMode !== false && S.tool === 'select') {
+      for (const e of map.dungeon.exits) {
+        const dirs = [[0,-1],[1,0],[0,1],[-1,0]], [dx,dy] = dirs[e.dir];
+        const x = gridX(e.x + .5 + dx * .5), y = gridY(e.y + .5 + dy * .5);
+        const r = Math.max(10, Math.min(16, g * .26));
+        ctx.save(); ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fillStyle = '#d6a64f'; ctx.fill(); ctx.strokeStyle = '#fff0c1'; ctx.lineWidth = 2; ctx.stroke();
+        ctx.fillStyle = '#21190d'; ctx.font = 'bold 19px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('+',x,y); ctx.restore();
+      }
+    }
     if (roomDraft) {
       const a = roomDraft.a, b = roomDraft.b;
       const x1 = Math.round(Math.min(a.x, b.x)), x2 = Math.round(Math.max(a.x, b.x));
@@ -1137,11 +1363,15 @@ export function renderMap(view, header) {
     const r = canvas.getBoundingClientRect();
     if (!r.width) return;
     const pad = 24;
-    const zx = (r.width - pad * 2) / (map.cols * map.gridSize);
-    const zy = (r.height - pad * 2) / (map.rows * map.gridSize);
+    const bounds = dungeonBounds(map.dungeon);
+    const x = bounds ? bounds.x - 2 : 0, y = bounds ? bounds.y - 2 : 0;
+    const width = bounds ? bounds.right - bounds.x + 4 : map.cols;
+    const height = bounds ? bounds.bottom - bounds.y + 4 : map.rows;
+    const zx = (r.width - pad * 2) / (width * map.gridSize);
+    const zy = (r.height - pad * 2) / (height * map.gridSize);
     v.zoom = clamp(Math.min(zx, zy), 0.15, 4);
-    v.ox = (r.width - map.cols * map.gridSize * v.zoom) / 2;
-    v.oy = (r.height - map.rows * map.gridSize * v.zoom) / 2;
+    v.ox = (r.width - width * map.gridSize * v.zoom) / 2 - x * map.gridSize * v.zoom;
+    v.oy = (r.height - height * map.gridSize * v.zoom) / 2 - y * map.gridSize * v.zoom;
     v.fitted = true;
     renderer.paint();
     refreshHud();
@@ -1163,7 +1393,7 @@ export function renderMap(view, header) {
   function saveNow() { saveLater.flush(); }
   function emitPlayer() { bus.emit('map:changed', map); }
   // игрокам — не чаще 250 мс: при перетаскивании позиция уходит почти сразу
-  const emitPlayerThrottled = debounce(() => emitPlayer(), 250);
+  const emitPlayerThrottled = throttle(() => emitPlayer(), 100);
 
   // ---------- инструменты ----------
   function setTool(tool) {
@@ -1182,7 +1412,9 @@ export function renderMap(view, header) {
         el('b', {}, t.label), el('span', { class: 'hk' }, t.key === ' ' ? 'пробел' : t.key),
         el('span', { class: 'tx' }, t.hint),
       );
-    } else hintBar.replaceChildren();
+    } else if (tool==='dungeon-area') hintBar.replaceChildren(el('b',{},'Случайная комната'),el('span',{class:'tx'},'Выделите прямоугольную свободную область. Esc — отмена.'));
+    else if (tool==='dungeon-exit') hintBar.replaceChildren(el('b',{},'Новый проход'),el('span',{class:'tx'},'Щёлкните внешнюю стену комнаты. Esc — отмена.'));
+    else hintBar.replaceChildren();
     renderer.paint();
     refreshInfo();
   }
@@ -1204,9 +1436,28 @@ export function renderMap(view, header) {
       canvas.classList.add('panning');
       return;
     }
+    if (S.tool === 'select' && !mid && !e.altKey && map.dungeon?.generationMode !== false && map.dungeon?.exits?.length) {
+      const dirs = [[0,-1],[1,0],[0,1],[-1,0]];
+      const hitExit = map.dungeon.exits.find(ex => { const [dx,dy] = dirs[ex.dir]; return Math.hypot(p.x-ex.x-.5-dx*.5, p.y-ex.y-.5-dy*.5) < Math.max(.25, 16/(map.gridSize*v.zoom)); });
+      if (hitExit) { openDungeonExit(hitExit); return; }
+    }
+    if (S.tool === 'dungeon-exit' && map.dungeon?.generationMode !== false) {
+      const occupied=new Set((map.dungeon.cells||[]).map(c=>c.join(','))), dirs=[[0,-1],[1,0],[0,1],[-1,0]], choices=[];
+      for (const room of map.dungeon.rooms||[]) for (const [x,y] of room.cells||[]) for (let dir=0;dir<4;dir++) {
+        const [dx,dy]=dirs[dir]; if (occupied.has(`${x+dx},${y+dy}`)) continue;
+        const ex=x+.5+dx*.5, ey=y+.5+dy*.5;
+        const dist=dir%2 ? Math.hypot(p.x-ex,Math.max(0,Math.abs(p.y-ey)-.5)) : Math.hypot(Math.max(0,Math.abs(p.x-ex)-.5),p.y-ey);
+        if (dist<.38) choices.push({x,y,dir,dist});
+      }
+      choices.sort((a,b)=>a.dist-b.dist);
+      const choice=choices[0], result=choice ? addDungeonExit(map,choice.x,choice.y,choice.dir) : {ok:false,reason:'Щёлкните внешнюю стену комнаты.'};
+      if (!result.ok) {toast(result.reason,{type:'warn'});return;}
+      setTool('select'); scheduleSave(); recomputeVis(); renderer.paint(); emitPlayer();
+      toast('Проход добавлен. Нажмите «+», чтобы присоединить комнату.'); return;
+    }
     if (S.tool === 'ruler') { S.ruler = { a: { x: p.x, y: p.y }, b: { x: p.x, y: p.y } }; renderer.paint(); return; }
     if (S.tool === 'fog') { paintFog(cellPt(p)); S.fogPainting = true; return; }
-    if (S.tool === 'room') { roomDraft = { a: snapPt(p), b: snapPt(p) }; renderer.paint(); return; }
+    if (S.tool === 'room' || S.tool === 'dungeon-area') { roomDraft = { a: snapPt(p), b: snapPt(p) }; renderer.paint(); return; }
     if (S.tool === 'wall' || S.tool === 'door' || S.tool === 'window') {
       const start = snapPt(p);
       S.wallDraft = { a: start, b: start };
@@ -1280,8 +1531,8 @@ export function renderMap(view, header) {
       const pr = S.drag.prop;
       let nx = p.x - S.drag.dx, ny = p.y - S.drag.dy;
       if (map.snap) { nx = Math.round(nx); ny = Math.round(ny); }
-      pr.x = clamp(nx, 0, map.cols - 1); pr.y = clamp(ny, 0, map.rows - 1);
-      renderer.paint();
+      pr.x = clamp(nx, 0, Math.max(0, map.cols - (pr.cells || 1))); pr.y = clamp(ny, 0, Math.max(0, map.rows - (pr.cells || 1)));
+      renderer.paint(); emitPlayerThrottled();
       return;
     }
     if (S.tool === 'fog') renderer.paint();
@@ -1296,7 +1547,11 @@ export function renderMap(view, header) {
     if (S.fogPainting) { S.fogPainting = false; saveNow(); }
     if (roomDraft) {
       const d = roomDraft; roomDraft = null;
-      finishRoom(d.a, d.b);
+      if (S.tool === 'dungeon-area') {
+        syncDungeonCreatures(map); const result=addDungeonRoomInArea(map,d.a,d.b);
+        if (result.ok) { scheduleSave(); recomputeVis(); emitPlayer(); toast('Случайная комната добавлена. Её проходы можно расширять.'); }
+        else toast(result.reason,{type:'warn'});
+      } else finishRoom(d.a, d.b);
       S.tool = 'select';
       canvas.classList.remove('walling');
       setTool('select');
@@ -1342,7 +1597,8 @@ export function renderMap(view, header) {
   canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const p = cellAt(e);
-    const hit = hitTest(p);
+    const wall = wallNear(p);
+    const hit = hitTest(p) || (wall ? {type:'wall',id:wall.id} : null);
     if (!hit) {
       contextMenu(e.clientX, e.clientY, [
         { icon: 'target', label: 'Центрировать', onClick: () => { v.ox = canvas.clientWidth / 2 - map.cols * map.gridSize * v.zoom / 2; v.oy = canvas.clientHeight / 2 - map.rows * map.gridSize * v.zoom / 2; renderer.paint(); } },
@@ -1355,7 +1611,8 @@ export function renderMap(view, header) {
     if (hit.type === 'token') {
       const t = map.tokens.find(x => x.id === hit.id);
       contextMenu(e.clientX, e.clientY, [
-        { icon: 'edit', label: 'Открыть лист', onClick: () => openTokenSheet(t) },
+        { icon: 'edit', label: 'Открыть лист токена', onClick: () => openTokenSheet(t) },
+        { icon: 'settings', label: 'Настройки токена', onClick: () => openObjectSettings('Токен', () => tokenInspector(t)) },
         { icon: t.hidden ? 'eye' : 'eye-off', label: t.hidden ? 'Показать игрокам' : 'Скрыть от игроков', onClick: () => { t.hidden = !t.hidden; scheduleSave(); recomputeVis(); renderer.paint(); } },
         { icon: 'copy', label: 'Дублировать', onClick: () => duplicateToken(t) },
         { icon: 'copy', label: 'Копировать стиль', onClick: () => { S.styleClip = t; toast('Стиль скопирован'); } },
@@ -1367,9 +1624,16 @@ export function renderMap(view, header) {
     if (hit.type === 'prop') {
       const pr = map.props.find(x => x.id === hit.id);
       contextMenu(e.clientX, e.clientY, [
-        { icon: 'edit', label: 'Редактировать', onClick: () => openPropEditor(pr) },
+        { icon: 'edit', label: 'Настроить предмет', onClick: () => openObjectSettings('Предмет', () => propInspector(pr)) },
         { icon: pr.hidden ? 'eye' : 'eye-off', label: pr.hidden ? 'Показать' : 'Скрыть', onClick: () => { pr.hidden = !pr.hidden; scheduleSave(); renderer.paint(); } },
         { icon: 'trash', label: 'Удалить', danger: true, onClick: () => { map.props = map.props.filter(x => x.id !== pr.id); S.sel = null; scheduleSave(); renderer.setSel(null); renderer.paint(); refreshPanel(); } },
+      ]);
+    }
+    if (hit.type === 'light') {
+      const light=(map.lights || []).find(x=>x.id===hit.id);
+      contextMenu(e.clientX,e.clientY,[
+        {icon:'settings',label:'Настроить свет',onClick:()=>openObjectSettings('Свет',()=>lightInspector(light))},
+        {icon:'trash',label:'Удалить',danger:true,onClick:()=>{map.lights=map.lights.filter(x=>x.id!==light.id);scheduleSave();recomputeVis();renderer.paint();}},
       ]);
     }
     if (hit.type === 'wall') {
@@ -1406,7 +1670,7 @@ export function renderMap(view, header) {
     if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); /* undo не реализован */ }
     if (k === 'delete' || k === 'backspace') { deleteSelected(); }
     if (k === 'escape') {
-      if (roomDraft || S.tool === 'room') {
+      if (roomDraft || S.tool === 'room' || S.tool === 'dungeon-exit' || S.tool === 'dungeon-area') {
         roomDraft = null; canvas.classList.remove('walling'); setTool('select'); return;
       }
       S.sel = null; renderer.setSel(null); refreshPanel();
@@ -1504,13 +1768,23 @@ export function renderMap(view, header) {
 
   function addTokenAt(p) {
     const cell = cellPt(p);
-    const t = newToken({ x: cell.x, y: cell.y, name: 'Токен ' + (map.tokens.length + 1) });
-    map.tokens.push(t);
-    S.sel = { type: 'token', id: t.id };
-    renderer.setSel(S.sel);
-    scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel();
-    toast('Токен добавлен — двойной клик открывает лист');
+    const entries = [
+      ...c.heroes.map(h => ({type:'player', id:h.id, label:'Герой · '+h.name, data:h})),
+      ...c.npcs.map(n => ({type:'npc', id:n.id, label:'НПС · '+n.name, data:n})),
+      ...c.homebrew.map(m => ({type:'mob', id:m.id, label:'Бестиарий · '+m.n, data:m})),
+    ];
+    if (!entries.length) { toast('Сначала создайте героя, НПС или существо в бестиарии', {type:'warn'}); return; }
+    const choice = select(entries.map((e,i)=>({value:String(i),label:e.label})), '0', {'aria-label':'Существо из базы'});
+    let modal;
+    modal = openModal({ title:'Разместить существо', sub:'Выберите запись кампании', body:field('Источник',choice), foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Разместить',{cls:'primary',onClick:()=>{
+      const e=entries[Number(choice.value)], a=e.data;
+      if (!(e.type==='player' ? c.heroes : e.type==='npc' ? c.npcs : c.homebrew).some(x=>x.id===e.id)) { modal.close(); toast('Запись больше не существует',{type:'warn'}); return; }
+      const hp=e.type==='player' ? a.hp : a.hp || 10;
+      const t=newToken({x:cell.x,y:cell.y,type:e.type,refId:e.id,name:a.name || a.n,hp,maxHp:e.type==='player' ? a.maxHp : hp,ac:a.ac || 10,init:a.initiative || a.init || 0,color:a.color || '#7c2a2c',image:e.type==='mob' ? monsterImage(a, '', c) : (a.tokenImage || a.portrait || ''),visionFt:a.darkvision || 0,cells:a.size==='Большой'?2:a.size==='Огромный'?3:a.size==='Громадный'?4:1});
+      map.tokens.push(t); S.sel={type:'token',id:t.id}; renderer.setSel(S.sel); scheduleSave(); recomputeVis(); emitPlayerThrottled(); refreshPanel(); modal.close();
+    }})]});
   }
+
   function duplicateToken(t) {
     const cp = deepClone(t);
     cp.id = uid('t_');
@@ -1521,12 +1795,12 @@ export function renderMap(view, header) {
   }
   function addPropAt(p) {
     const cell = cellPt(p);
-    const iconId = panel.querySelector('[data-prop]:checked')?.dataset.prop || 'chest';
+    const iconId = S.propKind || 'chest';
     const pr = newProp({ x: cell.x, y: cell.y, icon: iconId, name: (PROPS[iconId] || {}).label || 'Предмет' });
     map.props.push(pr);
     S.sel = { type: 'prop', id: pr.id };
     renderer.setSel(S.sel);
-    scheduleSave(); renderer.paint(); refreshPanel();
+    scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel();
   }
   function addTemplateAt(p) {
     const kind = S.tplKind || 'circle';
@@ -1639,7 +1913,7 @@ export function renderMap(view, header) {
       ),
       field('Заметки', notesI),
       el('div', { class: 'row' },
-        btn('✎ Лист героя', { disabled: !linked && !(t.refId) ? false : false, onClick: () => { m.close(); openLinkedSheet(t); } }),
+        btn(t.type === 'player' ? 'Лист героя' : t.type === 'npc' ? 'Карточка НПС' : 'Запись бестиария', { onClick: () => { m.close(); openLinkedSheet(t); } }),
         btn('Инициатива', { icon: 'clash', onClick: () => { addTokenToInit(t); } }),
       ),
     );
@@ -1648,6 +1922,7 @@ export function renderMap(view, header) {
       title: linked ? linked.name : t.name, sub: 'Лист токена', size: 'sm', body,
       foot: [
         el('button', { class: 'btn danger', onclick: () => { map.tokens = map.tokens.filter(x => x.id !== t.id); m.close(); scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); } }, 'Удалить'),
+        el('button', { class: 'btn', onclick: () => openObjectSettings('Настройки токена', () => tokenInspector(t)) }, 'Настройки и рамка'),
         el('button', { class: 'btn', onclick: () => openTokenDesigner(t, m) }, 'Оформление'),
         el('button', { class: 'btn primary', onclick: () => { onChange(); m.close(); saveNow(); } }, 'Готово'),
       ],
@@ -1657,9 +1932,7 @@ export function renderMap(view, header) {
   function openLinkedSheet(t) {
     if (t.type === 'player') { header.navigate('heroes', { id: t.refId }); }
     else if (t.type === 'npc') { header.navigate('npcs', { id: t.refId }); }
-    else if (t.refId) {
-      import('./library.js').then(lib => lib.openLibraryEntry('2014', 'bestiary', t.refId));
-    } else toast('У токена нет привязанного листа — оформите его в «Оформлении»', { type: 'warn' });
+    else if (t.refId) { header.navigate('bestiary', { id: t.refId }); } else toast('У токена нет привязанного листа — оформите его в «Оформлении»', { type: 'warn' });
   }
 
   function addTokenToInit(t) {
@@ -1721,7 +1994,7 @@ export function renderMap(view, header) {
     { tool: 'template', icon: 'target', label: 'Шаблон', key: 'T', hint: 'Щёлкните, чтобы положить шаблон заклинания (круг, конус, линия). Размер — в панели.' },
     { tool: 'prop', icon: 'chest', label: 'Предмет', key: 'P', hint: 'Выберите предмет в панели справа и щёлкните по карте: сундук, дверь, костёр…' },
     { tool: 'ruler', icon: 'ruler', label: 'Линейка', key: 'R', hint: 'Тяните от одной точки до другой — покажет расстояние в футах и клетках.' },
-    { tool: 'token', icon: 'plus', label: 'Токен', key: 'N', hint: 'Щёлкните по клетке — появится фишка. Оформление и привязка к герою — в её листе.' },
+    { tool: 'token', icon: 'plus', label: 'Существо из базы', key: 'N', hint: 'Щёлкните по клетке и выберите героя, НПС или существо из бестиария.' },
     { tool: 'pin', icon: 'note', label: 'Метка', key: 'M', hint: 'Щёлкните, чтобы оставить заметку мастера на карте. Игроки её не видят.' },
   ];
 
@@ -1770,13 +2043,17 @@ export function renderMap(view, header) {
   }
 
   // ---------- панель ----------
+  function openObjectSettings(title, content) {
+    openModal({title, sub:'Настройки выбранного объекта', size:'md', body:content()});
+  }
+
   function refreshPanel() {
     ribbon._refresh?.();
     const sections = [];
 
     // состояние (быстрые действия)
-    sections.push(el('section', {},
-      el('div', { class: 'kicker' }, el('span', {}, 'Быстро'), el('button', { class: 'btn sm ghost', title: 'Как пользоваться картой', onclick: mapGuide }, icon('scroll'))),
+    sections.push(el('details', {},
+      el('summary', {}, 'Управление видимостью'), el('div', { class: 'kicker' }, el('span', {}, 'Быстро'), el('button', { class: 'btn sm ghost', title: 'Как пользоваться картой', onclick: mapGuide }, icon('scroll'))),
       el('div', { class: 'grid cols-2', style: { gap: '6px' } },
         btn('Скрыть всё', { icon: 'eye-off', size: 'sm', onClick: () => { map.fog = {}; map.explored = {}; map.fogOn = true; map.visionMode = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Карта скрыта от игроков'); } }),
         btn('Открыть всё', { icon: 'eye', size: 'sm', onClick: () => { map.fogOn = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Туман выключен'); } }),
@@ -1786,7 +2063,7 @@ export function renderMap(view, header) {
     ));
 
     // локации
-    const locSection = el('section', {},
+    const locSection = el('details', {}, el('summary', {}, 'Локации'),
       el('div', { class: 'kicker' }, el('span', {}, 'Локации'), el('button', { class: 'btn sm ghost', title: 'Новая локация', onclick: addLocation }, icon('plus'))),
       el('div', { class: 'token-list' },
         ...c.maps.map(m => el('div', {
@@ -1812,7 +2089,8 @@ export function renderMap(view, header) {
     else if (sel?.type === 'prop') inspector = propInspector(map.props.find(p => p.id === sel.id));
     else if (sel?.type === 'light') inspector = lightInspector((map.lights || []).find(l => l.id === sel.id));
     else if (sel?.type === 'template') inspector = templateInspector(map.templates.find(t => t.id === sel.id));
-    sections.push(el('section', {}, inspector || layersSection()));
+    if (inspector) sections.push(el('section', {}, el('div', {class:'tiny muted'}, 'Объект выбран. Настройки доступны по правой кнопке мыши.'), btn('Настроить объект', {size:'sm', onClick:()=>openObjectSettings('Настройки объекта',()=>sel.type === 'token' ? tokenInspector(map.tokens.find(t=>t.id===sel.id)) : sel.type === 'prop' ? propInspector(map.props.find(p=>p.id===sel.id)) : sel.type === 'light' ? lightInspector((map.lights || []).find(l=>l.id===sel.id)) : templateInspector(map.templates.find(t=>t.id===sel.id)))})));
+    else sections.push(el('details', {}, el('summary', {}, 'Слои и видимость игроков'), layersSection()));
 
     // инструменты тумана
     if (S.tool === 'fog') {
@@ -1850,16 +2128,16 @@ export function renderMap(view, header) {
     }
     if (S.tool === 'prop') {
       sections.push(el('section', {},
-        el('div', { class: 'kicker' }, 'Предмет'),
-        el('div', { class: 'chipwrap', style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '5px' } },
-          ...Object.entries(PROPS).map(([id, v], i) => el('label', {
-            class: 'prop-pick', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '7px 3px', borderRadius: '9px', border: '1px solid var(--line-soft)', cursor: 'pointer', fontSize: '9px', color: 'var(--muted)' },
-          },
-            el('input', { type: 'radio', name: 'prop', value: id, 'data-prop': id, checked: i === 0 || null, style: { display: 'none' }, onchange: (e) => { panel.querySelectorAll('.prop-pick').forEach(x => x.style.borderColor = 'var(--line-soft)'); e.target.closest('.prop-pick').style.borderColor = 'var(--gold)'; } }),
-            propThumbnail(id),
-            v.label,
-          )),
-        ),
+        el('div', { class: 'kicker' }, 'Библиотека предметов'),
+        el('div', { class: 'tiny faint' }, 'Выберите предмет и щёлкните по карте. В режиме выбора перетащите его; размер и поворот — в инспекторе.'),
+        ...PROP_GROUPS.map(group => el('details', { open: group.items.includes(S.propKind || 'chest') || null },
+          el('summary', { style: { cursor: 'pointer', padding: '8px 0' } }, group.label),
+          el('div', { class: 'chipwrap', style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '5px' } },
+            ...group.items.map(id => el('label', {
+              class: 'prop-pick', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '7px 3px', borderRadius: '9px', border: '1px solid ' + ((S.propKind || 'chest') === id ? 'var(--gold)' : 'var(--line-soft)'), cursor: 'pointer', fontSize: '9px', color: 'var(--muted)' },
+            }, el('input', { type: 'radio', name: 'prop', value: id, 'data-prop': id, checked: (S.propKind || 'chest') === id || null, style: { display: 'none' }, onchange: () => { S.propKind = id; panel.querySelectorAll('.prop-pick').forEach(x => x.style.borderColor = 'var(--line-soft)'); panel.querySelector(`[data-prop="${id}"]`).closest('.prop-pick').style.borderColor = 'var(--gold)'; } }), propThumbnail(id), PROPS[id].label)),
+          ),
+        )),
       ));
     }
 
@@ -1893,8 +2171,8 @@ export function renderMap(view, header) {
   }
 
   function propThumbnail(id) {
-    return PROP_ART[id]
-      ? el('img', { src: PROP_ART[id], alt: '', loading: 'lazy', style: { width: '40px', height: '40px', objectFit: 'cover', borderRadius: '6px' } })
+    return (DUNGEON_PROP_ART[id] || PROP_ART[id])
+      ? el('img', { src: DUNGEON_PROP_ART[id] || PROP_ART[id], alt: '', loading: 'lazy', style: { width: '40px', height: '40px', objectFit: 'contain', borderRadius: '6px' } })
       : el('span', { style: { fontSize: '23px' } }, propEmoji(id));
   }
 
@@ -1980,12 +2258,6 @@ export function renderMap(view, header) {
         el('div', { class: 'tok', style: { background: `linear-gradient(135deg, ${t.color}, #2a1e17)` } }, initials(t.name)),
         nameIn,
       ),
-      el('div', { class: 'chips' },
-        ...['player', 'npc', 'mob'].map(k => el('button', {
-          class: 'chip' + (t.type === k ? ' on' : ''),
-          onclick: () => { t.type = k; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); refreshPanel(); },
-        }, { player: 'Игрок', npc: 'НПС', mob: 'Моб' }[k])),
-      ),
       field('Роль и форма', select([
         { value: 'hero', label: 'Герой · шестиугольник' }, { value: 'enemy', label: 'Враг · круг' },
         { value: 'ally', label: 'Союзник · восьмиугольник' }, { value: 'neutral', label: 'Нейтральный · восьмиугольник' },
@@ -2065,38 +2337,42 @@ export function renderMap(view, header) {
 
   function propInspector(pr) {
     if (!pr) return layersSection();
-    const nameI = input(pr.name, { onchange: (e) => { pr.name = e.target.value; scheduleSave(); renderer.paint(); } });
-    const sizeI = input(String(pr.cells), { type: 'number', min: 1, max: 8, onchange: (e) => { pr.cells = clamp(parseInt(e.target.value, 10) || 1, 1, 8); scheduleSave(); renderer.paint(); } });
-    const iconsHost = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '5px' } },
-      ...Object.keys(PROPS).map(id => el('button', {
-        class: 'btn sm', style: pr.icon === id ? { borderColor: 'var(--gold)', color: 'var(--gold)' } : {},
-        title: PROPS[id].label,
-        onclick: () => { const oldLabel = PROPS[pr.icon]?.label; pr.icon = id; if (pr.name === oldLabel) pr.name = PROPS[id].label; scheduleSave(); renderer.paint(); refreshPanel(); },
-      }, propThumbnail(id))),
+    const nameI = input(pr.name, { onchange: (e) => { pr.name = e.target.value; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
+    const sizeI = input(String(pr.cells), { type: 'number', min: 1, max: 8, onchange: (e) => { pr.cells = clamp(parseInt(e.target.value, 10) || 1, 1, Math.min(8, map.cols, map.rows)); pr.x = Math.min(pr.x, map.cols - pr.cells); pr.y = Math.min(pr.y, map.rows - pr.cells); e.target.value = String(pr.cells); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
+    const iconsHost = el('details', {}, el('summary', { style: { cursor: 'pointer' } }, 'Заменить предмет'),
+      ...PROP_GROUPS.map(group => el('details', {}, el('summary', { style: { cursor: 'pointer', padding: '6px 0' } }, group.label),
+        el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '5px' } },
+          ...group.items.map(id => el('button', {
+            class: 'btn sm', style: pr.icon === id ? { borderColor: 'var(--gold)', color: 'var(--gold)' } : {}, title: PROPS[id].label,
+            onclick: () => { const oldLabel = PROPS[pr.icon]?.label; pr.icon = id; if (pr.name === oldLabel) pr.name = PROPS[id].label; scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel(); },
+          }, propThumbnail(id))),
+        ),
+      )),
     );
     const upload = el('input', { type: 'file', accept: 'image/*', 'aria-label': 'Изображение предмета', style: { display: 'none' }, onchange: async e => {
       const file = e.target.files?.[0];
       if (!file || !file.type.startsWith('image/')) return;
-      try { pr.image = await imageToDataURL(file, 640); scheduleSave(); renderer.paint(); refreshPanel(); }
+      try { pr.image = await imageToDataURL(file, 640); scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel(); }
       catch { toast('Не удалось загрузить изображение', { type: 'warn' }); }
     } });
     return el('div', { class: 'inspector' },
       el('div', { class: 'kicker' }, 'Предмет'),
       field('Название', nameI),
       field('Размер (клетки)', sizeI),
-      field('Цвет рамки', el('input', { type: 'color', class: 'input sm', value: pr.frameColor || pr.color || '#b08948', 'aria-label': 'Цвет рамки предмета', onchange: e => { pr.frameColor = e.target.value; scheduleSave(); renderer.paint(); } })),
-      field('Материал рамки', select(FRAME_STYLES, pr.frameStyle || 'metal', { 'aria-label': 'Материал рамки предмета', onchange: e => { pr.frameStyle = e.target.value; scheduleSave(); renderer.paint(); } })),
+      field('Поворот', select(Array.from({length:8},(_,i)=>({value:String(i*45),label:`${i*45}°`})), String(pr.rotation || 0), { 'aria-label':'Поворот предмета', onchange:e=>{ pr.rotation=Number(e.target.value); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } })),
+      field('Цвет рамки', el('input', { type: 'color', class: 'input sm', value: pr.frameColor || pr.color || '#b08948', 'aria-label': 'Цвет рамки предмета', onchange: e => { pr.frameColor = e.target.value; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } })),
+      field('Материал рамки', select(FRAME_STYLES, pr.frameStyle || 'metal', { 'aria-label': 'Материал рамки предмета', onchange: e => { pr.frameStyle = e.target.value; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } })),
       el('div', { class: 'row tight' }, upload,
         btn('Своя картинка', { icon: 'image', size: 'sm', onClick: () => upload.click() }),
-        pr.image ? btn('Сбросить', { size: 'sm', onClick: () => { pr.image = ''; scheduleSave(); renderer.paint(); refreshPanel(); } }) : null),
+        pr.image ? btn('Сбросить', { size: 'sm', onClick: () => { pr.image = ''; scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel(); } }) : null),
       iconsHost,
       el('div', { class: 'row tight' },
-        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.hidden || null, onchange: (e) => { pr.hidden = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Скрыт'),
-        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.alwaysVisible || null, onchange: (e) => { pr.alwaysVisible = e.target.checked; scheduleSave(); renderer.paint(); } }), 'Всегда виден'),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.hidden || null, onchange: (e) => { pr.hidden = e.target.checked; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } }), 'Скрыт'),
+        el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: pr.alwaysVisible || null, onchange: (e) => { pr.alwaysVisible = e.target.checked; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } }), 'Всегда виден'),
       ),
       el('div', { class: 'row tight' },
         btn('Изменить…', { icon: 'edit', size: 'sm', onClick: () => openPropEditor(pr) }),
-        btn('Удалить', { icon: 'trash', size: 'sm', cls: 'danger', onClick: () => { map.props = map.props.filter(x => x.id !== pr.id); S.sel = null; renderer.setSel(null); scheduleSave(); renderer.paint(); refreshPanel(); } }),
+        btn('Удалить', { icon: 'trash', size: 'sm', cls: 'danger', onClick: () => { map.props = map.props.filter(x => x.id !== pr.id); S.sel = null; renderer.setSel(null); scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel(); } }),
       ),
     );
   }
@@ -2150,6 +2426,73 @@ export function renderMap(view, header) {
   async function renameLocation(m) {
     const name = await promptDialog({ title: 'Название локации', value: m.name });
     if (name) { m.name = name; c.saveMaps(); refreshPanel(); }
+  }
+
+  // Mark one cell on the original background; keep its grid index fixed while
+  // dragging so existing tokens/walls remain attached to their grid cells.
+  function openManualGridFit(m) {
+    if (m !== map) { toast('Сначала откройте эту локацию на карте', {type:'warn'}); return; }
+    if (m.gridShape === 'hex') { toast('Ручная настройка доступна для квадратной сетки. Измените тип сетки в настройках локации.', {type:'warn'}); return; }
+    const img=renderer.state.bgImage;
+    if (!img || !img.naturalWidth || !img.naturalHeight) { toast('Сначала выберите и загрузите фон карты', {type:'warn'}); return; }
+    const iw=img.naturalWidth, ih=img.naturalHeight;
+    const size=m.bgCellPx > 0 ? m.bgCellPx : m.bgScale > 0 ? m.gridSize/m.bgScale : Math.max(iw/m.cols,ih/m.rows);
+    const col=Math.round((m.bgOffsetX || 0)+iw/(2*size)-.5), row=Math.round((m.bgOffsetY || 0)+ih/(2*size)-.5);
+    const draft={x:(col-(m.bgOffsetX || 0))*size,y:(row-(m.bgOffsetY || 0))*size,size,col,row};
+    const preview=el('canvas',{class:'manual-grid-canvas',width:900,height:Math.round(Math.max(180,Math.min(600,900*ih/iw))), 'aria-label':'Ручная настройка сетки на фоне', role:'img', tabindex:'0'});
+    const ctx=preview.getContext('2d');
+    const cell=input(String(+size.toFixed(2)),{type:'number',min:1,max:10000,step:'0.1','aria-label':'Размер отмеченной клетки в пикселях изображения'});
+    const xInput=input(String(+draft.x.toFixed(2)),{type:'number',step:'0.1','aria-label':'Левый край клетки в пикселях изображения'});
+    const yInput=input(String(+draft.y.toFixed(2)),{type:'number',step:'0.1','aria-label':'Верхний край клетки в пикселях изображения'});
+    const scale=Math.min(preview.width/iw,preview.height/ih), ox=(preview.width-iw*scale)/2, oy=(preview.height-ih*scale)/2;
+    let drag=null;
+    function syncInputs(){cell.value=String(+draft.size.toFixed(2));xInput.value=String(+draft.x.toFixed(2));yInput.value=String(+draft.y.toFixed(2));}
+    function draw(){
+      ctx.clearRect(0,0,preview.width,preview.height); ctx.fillStyle='#090807';ctx.fillRect(0,0,preview.width,preview.height);
+      ctx.drawImage(img,ox,oy,iw*scale,ih*scale);
+      const x=ox+draft.x*scale,y=oy+draft.y*scale,s=draft.size*scale;
+      ctx.save();ctx.beginPath();ctx.rect(ox,oy,iw*scale,ih*scale);ctx.clip();
+      if(s>=5){ctx.beginPath();ctx.strokeStyle='rgba(255,210,110,.45)';ctx.lineWidth=1;
+        for(let xx=x-Math.ceil((x-ox)/s)*s;xx<=ox+iw*scale;xx+=s){ctx.moveTo(xx,oy);ctx.lineTo(xx,oy+ih*scale);}
+        for(let yy=y-Math.ceil((y-oy)/s)*s;yy<=oy+ih*scale;yy+=s){ctx.moveTo(ox,yy);ctx.lineTo(ox+iw*scale,yy);}
+        ctx.stroke();}
+      ctx.restore();
+      ctx.fillStyle='rgba(255,194,80,.2)';ctx.fillRect(x,y,s,s);ctx.lineWidth=3;ctx.strokeStyle='#ffe09a';ctx.strokeRect(x,y,s,s);
+      for(const [dx,dy] of [[0,0],[1,0],[0,1],[1,1]]){ctx.fillStyle='#17110c';ctx.fillRect(x+dx*s-7,y+dy*s-7,14,14);ctx.strokeStyle='#ffe09a';ctx.strokeRect(x+dx*s-7,y+dy*s-7,14,14);}
+      preview.dataset.square=JSON.stringify({x,y,size:s});
+    }
+    function point(e){const r=preview.getBoundingClientRect();return {x:(e.clientX-r.left)*preview.width/r.width,y:(e.clientY-r.top)*preview.height/r.height};}
+    preview.addEventListener('pointerdown',e=>{
+      if(e.button!==0) return;
+      const p=point(e), x=ox+draft.x*scale,y=oy+draft.y*scale,s=draft.size*scale;
+      const corners=[[0,0],[1,0],[0,1],[1,1]];
+      const corner=corners.map(([a,b])=>({point:[a,b],distance:Math.hypot(p.x-(x+a*s),p.y-(y+b*s))})).sort((a,b)=>a.distance-b.distance)[0];
+      const handle=corner.distance<=Math.min(16,Math.max(3,s*.25)) ? corner.point : null;
+      if(!handle && !(p.x>=x && p.x<=x+s && p.y>=y && p.y<=y+s)) return;
+      drag={p, initial:{...draft}, corner:handle}; preview.setPointerCapture(e.pointerId); e.preventDefault();
+    });
+    preview.addEventListener('pointermove',e=>{
+      if(!drag)return; const p=point(e),dx=(p.x-drag.p.x)/scale,dy=(p.y-drag.p.y)/scale, d=drag.initial;
+      if(!drag.corner){draft.x=d.x+dx;draft.y=d.y+dy;}
+      else {const [cx,cy]=drag.corner, delta=((cx?dx:-dx)+(cy?dy:-dy))/2;
+        draft.size=clamp(d.size+delta,1,10000);draft.x=cx?d.x:d.x+d.size-draft.size;draft.y=cy?d.y:d.y+d.size-draft.size;}
+      syncInputs();draw();
+    });
+    preview.addEventListener('pointerup',()=>{drag=null;}); preview.addEventListener('pointercancel',()=>{drag=null;});
+    for(const inputEl of [cell,xInput,yInput]) inputEl.addEventListener('input',()=>{
+      const sizeValue=Number(cell.value),x=Number(xInput.value),y=Number(yInput.value);
+      if(cell.value!=='' && xInput.value!=='' && yInput.value!=='' && manualGridTransform({x,y,size:sizeValue,col,row})) {Object.assign(draft,{x,y,size:sizeValue});draw();}
+    });
+    draw(); let modal;
+    modal=openModal({title:'Ручная настройка клеток',sub:'Совместите квадрат с одной клеткой на изображении',size:'lg',
+      body:el('div',{class:'stack-2'},el('div',{class:'hint'},'Перетащите квадрат на нарисованную клетку и потяните за любой угол. Золотые линии показывают будущую сетку. Токены и стены останутся на своих клетках.'),preview,
+        el('details',{},el('summary',{},'Точные значения'),el('div',{class:'grid cols-3'},field('Размер клетки, px',cell),field('Левый край, px',xInput),field('Верхний край, px',yInput)))),
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Применить',{cls:'primary',onClick:()=>{
+        if ([cell,xInput,yInput].some(i=>i.value==='')) {toast('Проверьте размер и положение клетки',{type:'warn'});return;}
+        const values=manualGridTransform({size:Number(cell.value),x:Number(xInput.value),y:Number(yInput.value),col,row});
+        if(!values){toast('Размер клетки должен быть от 1 до 10000 пикселей',{type:'warn'});return;}
+        Object.assign(m,values);m.gridVisible=true;c.saveMaps();renderer.paint();emitPlayer();refreshPanel();modal.close();toast('Сетка подогнана');
+      }})]});
   }
 
   // Ручная калибровка для изображений с уже нарисованной сеткой.
@@ -2253,6 +2596,7 @@ export function renderMap(view, header) {
         gallery,
         el('div', { class: 'row' },
           btn('Удалить фон', { icon: 'x', size: 'sm', onClick: () => { m.background = ''; c.saveMaps(); renderer.loadBg(); renderer.paint(); } }),
+          btn('Ручная настройка клеток', { icon: 'grid', size: 'sm', onClick: () => { m2.close(); openManualGridFit(m); } }),
           btn('Подогнать сетку по фону', { icon: 'grid', size: 'sm', onClick: () => { m2.close(); openGridFit(m); } }),
         ),
         el('div', { class: 'divider' }),
@@ -2285,6 +2629,96 @@ export function renderMap(view, header) {
         } }, 'Сохранить'),
       ],
     });
+  }
+
+  // ---------- модульное подземелье ----------
+  function creatureFromBestiary(id) {
+    const m=c.homebrew.find(x=>x.id===id); if (!m) return null;
+    return {refId:m.id,name:m.n,image:monsterImage(m, '', c),hp:Number(m.hp)||10,ac:Number(m.ac)||10};
+  }
+  function syncDungeonCreatures(target) {
+    if (!target.dungeon) return;
+    const settings=dungeonSettings(target.dungeon.settings);
+    settings.creatureList=settings.creatureList.map(x=>creatureFromBestiary(x.refId)).filter(Boolean);
+    target.dungeon.settings=settings;
+  }
+  function openDungeonSettings(initial, onSave) {
+    const current=dungeonSettings(initial);
+    const creatures=el('input',{type:'checkbox',checked:current.creatures,'aria-label':'Генерировать существ'});
+    const chests=el('input',{type:'checkbox',checked:current.chests,'aria-label':'Генерировать сундуки'});
+    const min=input(String(current.minCreatures),{type:'number',min:0,max:30,'aria-label':'Минимум существ'});
+    const max=input(String(current.maxCreatures),{type:'number',min:0,max:30,'aria-label':'Максимум существ'});
+    const list=el('div',{class:'dungeon-creature-list'});
+    function addCreature(data={}) {
+      const choices=c.homebrew.map(m=>({value:m.id,label:m.n}));
+      if (!choices.length) { toast('Сначала добавьте существ в свой бестиарий',{type:'warn'}); return; }
+      const selector=select(choices, data.refId || choices[0].value, {'aria-label':'Существо из бестиария'});
+      const row=el('div',{class:'row'},selector,btn('Удалить',{size:'xs',cls:'ghost',onClick:()=>row.remove()}));
+      row._values=()=>creatureFromBestiary(selector.value); list.append(row);
+    }
+    current.creatureList.filter(x=>c.homebrew.some(m=>m.id===x.refId)).forEach(addCreature);
+    let modal;
+    modal=openModal({ title:'Настройки генератора', sub:'Применяются к новым комнатам этого подземелья. Безопасные комнаты всегда остаются без существ.', size:'lg',
+      body:el('div',{class:'stack-3'},el('div',{class:'row'},el('label',{class:'check'},creatures,'Генерировать существ'),el('label',{class:'check'},chests,'Генерировать сундуки')),
+        el('div',{class:'dungeon-counts'},field('Минимум существ в комнате',min),field('Максимум существ в комнате',max)),
+        el('p',{class:'tiny muted'},'Число выбирается для каждой комнаты отдельно; если свободных клеток мало, существ будет меньше. Сундуки ставятся у стен, не в проходах.'),
+        el('div',{class:'row'},el('b',{},'Существа генератора'),el('span',{class:'spacer'}),btn('Добавить существо',{size:'sm',icon:'plus',onClick:()=>addCreature()})), list,
+        el('p',{class:'tiny muted'},'Список использует только существа из бестиария кампании. Пустой список не создаёт существ.')),
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Сохранить',{cls:'primary',onClick:()=>{
+        const lo=Number(min.value),hi=Number(max.value);
+        if (!Number.isInteger(lo)||!Number.isInteger(hi)||lo<0||hi>30||lo>hi) { toast('Укажите целые значения от 0 до 30: минимум не больше максимума',{type:'warn'}); return; }
+        const rows=[...list.children].map(r=>r._values());
+        if (rows.some(r=>!r || !r.name.trim())) { toast('Укажите имя каждого существа или удалите пустую строку',{type:'warn'}); return; }
+        onSave(dungeonSettings({ creatures:creatures.checked,chests:chests.checked,minCreatures:lo,maxCreatures:hi,creatureList:rows })); modal.close();
+      }})] });
+  }
+  function openDungeonStart() {
+    const choices = select(DUNGEON_MODULES.filter(m=>m.start!==false).map(m => ({ value:m.id, label:`${m.name} · ${m.kind}` })), 'small', { 'aria-label': 'Стартовая комната' });
+    const auto = el('input', { type:'checkbox', 'aria-label':'Сразу случайно расширить подземелье' });
+    let config=dungeonSettings();
+    const summary=el('div',{class:'tiny muted'});
+    const refreshSummary=()=>{ summary.textContent=`Существа: ${config.creatures ? `${config.minCreatures}–${config.maxCreatures}, видов: ${config.creatureList.length}` : 'выключены'} · сундуки: ${config.chests ? 'включены' : 'выключены'}`; };
+    refreshSummary();
+    let modal;
+    modal = openModal({ title:'Новое подземелье', sub:'Создаётся отдельная карта; текущая локация останется на месте.',
+      body:el('div',{class:'stack-3'}, field('Стартовый модуль',choices), el('label',{class:'check'},auto,'Сразу добавить до 10 случайных модулей'), summary, btn('Настроить генератор',{icon:'settings',onClick:()=>openDungeonSettings(config,value=>{config=value;refreshSummary();})}), el('p',{class:'tiny muted'},'У проходов появятся значки «+». Комнаты создаются открытыми: скрыть их можно обычным инструментом тумана.')),
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Создать карту',{cls:'primary',onClick:()=>{
+        const m=createDungeonMap(choices.value); m.dungeon.settings=config; if (auto.checked) growDungeon(m,10);
+        c.maps.push(m); c.meta.activeMapId=m.id; c.saveMaps(); c.saveMeta(); modal.close(); setMap(m); header.navigate('map');
+        toast('Подземелье создано: нажмите «+» у прохода');
+      }})] });
+  }
+  function growDungeon(target, count) {
+    syncDungeonCreatures(target);
+    let added=0, capped=0;
+    for (let n=0;n<count;n++) {
+      const exits=[...target.dungeon.exits].sort(()=>Math.random()-.5);
+      let success=false;
+      for (const e of exits) { const result=attachDungeonModule(target,e.id); if (result.capped) { capped++; continue; } if (result.ok) { success=true; added++; break; } }
+      if (!success) break;
+    }
+    return { added, capped };
+  }
+  function updateDungeon() { scheduleSave(); fit(); refreshPanel(); refreshInfo(); emitPlayer(); }
+  function autoDungeon() {
+    const {added,capped}=growDungeon(map,10); if (added || capped) { updateDungeon(); toast(`Добавлено модулей: ${added}${capped ? ` · закрыто обвалом: ${capped}` : ''}`); }
+    else toast('Нет свободных проходов', {type:'warn'});
+  }
+  function openDungeonExits() {
+    const exits=map.dungeon?.exits || [];
+    const dir=['север','восток','юг','запад'];
+    let modal;
+    modal=openModal({ title:'Открытые проходы', sub:'Можно нажать «+» прямо на карте или выбрать проход здесь.',
+      body:el('div',{class:'stack-2'}, ...(exits.length ? exits.map((e,i)=>btn(`Проход ${i+1} · ${dir[e.dir]} · ${e.x+1}, ${e.y+1}`, { onClick:()=>{ modal.close(); openDungeonExit(e); } })) : [el('p',{class:'muted'},'Свободных проходов нет.')])) });
+  }
+  function openDungeonExit(exit) {
+    const choice=select([{value:'random',label:'Случайный модуль'},{value:'collapse',label:'Тупик с обвалом'},...DUNGEON_MODULES.map(m=>({value:m.id,label:`${m.name} · ${m.kind}`}))], 'random', { 'aria-label':'Модуль для прохода' });
+    const settings=dungeonSettings(map.dungeon.settings);
+    const creatures=el('input',{type:'checkbox',checked:settings.creatures,'aria-label':'Генерировать существ в этой комнате'});
+    const chests=el('input',{type:'checkbox',checked:settings.chests,'aria-label':'Генерировать сундуки в этой комнате'});
+    let modal;
+    modal=openModal({ title:'Добавить к проходу', sub:'Модуль повернётся и соединится с проходом автоматически.', body:el('div',{class:'stack-3'},field('Комната или коридор',choice),el('label',{class:'check'},creatures,'Генерировать существ'),el('label',{class:'check'},chests,'Генерировать сундуки'),el('p',{class:'tiny muted'},'Безопасные комнаты не содержат существ. Тупики не перекроют последний проход, через который можно продолжить строительство.')),
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Добавить',{cls:'primary',onClick:()=>{ syncDungeonCreatures(map); const result=choice.value === 'collapse' ? capDungeonExit(map,exit.id) : attachDungeonModule(map,exit.id,choice.value==='random'?null:choice.value,{populate:{creatures:creatures.checked,chests:chests.checked}}); if (!result.ok) { toast(result.reason,{type:'warn'}); return; } modal.close(); updateDungeon(); if (result.capped) toast('Проход закрыт обвалом'); }})] });
   }
 
   // ---------- хедер ----------
@@ -2358,7 +2792,8 @@ export function renderMap(view, header) {
       document.removeEventListener('keydown', onKeyDown, true);
       document.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('resize', onResize);
-      offMap(); offInitiative();
+      offMap(); offInitiative(); offProjectionPause();
+      monitorFrame.src = 'about:blank';
       renderer.destroy();
       view.classList.remove('no-scroll');
     },

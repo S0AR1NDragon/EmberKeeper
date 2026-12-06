@@ -3,10 +3,11 @@
 // (BroadcastChannel + LAN WebSocket, если сервер запущен)
 // ============================================================
 
-import { el, icon, clamp, debounce } from '../core/util.js';
+import { el, icon, clamp, debounce, throttle } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
+import { dungeonBounds } from '../core/dungeon.js';
 import { publicClocks } from '../core/clocks.js';
-import { btn, toast, toastOk, badge, copy } from '../core/ui.js';
+import { btn, toast, toastOk, badge, copy, openModal, field } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, keyOf, seesPoint } from './map.js';
 
@@ -23,7 +24,7 @@ export function liveBus() {
         if (msg?.type === 'stage') this.last = msg.payload;
         if (this.bc) this.bc.postMessage(msg);
         if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(msg));
-        localStorage.setItem(STAGE_KEY, JSON.stringify({ ...msg, ts: Date.now() }));
+        if (msg?.type === 'stage') try { localStorage.setItem(STAGE_KEY, JSON.stringify({ ...msg, ts: Date.now() })); } catch {}
       },
       on(fn) { listeners.set(fn, true); return () => listeners.delete(fn); },
       emit(msg) { listeners.forEach((_, fn) => fn(msg)); },
@@ -39,9 +40,66 @@ export function liveBus() {
   return window.__emberLive;
 }
 
+const PAUSE_KEY = 'emberkeeper.projection.pause';
+export function projectionPause() {
+  try {
+    const p = JSON.parse(localStorage.getItem(PAUSE_KEY) || '{}');
+    return { paused: p.paused === true, title: typeof p.title === 'string' ? p.title.slice(0, 100) : 'Ждём мастера', subtitle: typeof p.subtitle === 'string' ? p.subtitle.slice(0, 180) : 'Игра скоро продолжится', color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#100d0c' };
+  } catch { return { paused: false, title: 'Ждём мастера', subtitle: 'Игра скоро продолжится', color: '#100d0c' }; }
+}
+export function setProjectionPause(patch) {
+  const old = projectionPause();
+  try { localStorage.setItem(PAUSE_KEY, JSON.stringify({ ...old, ...patch })); } catch {}
+  const pause = projectionPause();
+  const c = App.c, previous = liveBus().last || {};
+  publishStage({ ...previous, mode: previous.mode || c?.meta?.stageMode || 'map', mapId: previous.mapId || c?.activeMap?.id || null });
+  bus.emit('projection:pause', pause);
+  return pause;
+}
+export function openProjectionPauseSettings() {
+  const p = projectionPause();
+  const title = el('input', { class: 'input', value: p.title, maxlength: '100', 'aria-label': 'Заголовок экрана ожидания' });
+  const subtitle = el('input', { class: 'input', value: p.subtitle, maxlength: '180', 'aria-label': 'Текст экрана ожидания' });
+  const color = el('input', { type: 'color', value: p.color, 'aria-label': 'Цвет экрана ожидания' });
+  let modal;
+  modal = openModal({ title: 'Экран ожидания', sub: 'Эти настройки увидят игроки, когда экран поставлен на стоп.', body: el('div', { class: 'stack-3' }, field('Заголовок', title), field('Подпись', subtitle), field('Цвет фона', color)), foot: [btn('Отмена', { onClick: () => modal.close() }), btn('Сохранить', { cls: 'primary', onClick: () => { setProjectionPause({ title: title.value, subtitle: subtitle.value, color: color.value }); modal.close(); } })] });
+}
+export function openProjectionWindow() {
+  const w = window.open(location.href.split('#')[0] + '#/player', 'emberkeeper-player', 'popup=yes,width=1280,height=800');
+  if (w) toastOk('Перетащите окно на второй монитор и разверните его');
+  else toast('Браузер заблокировал окно — разрешите всплывающие окна', { type: 'warn' });
+  return w;
+}
+
+// Installed once in the master's window, not only while the Table tab is open.
+// BroadcastChannel carries large snapshots without localStorage size limits.
+export function startProjectionSync(snapshot, exposedSnapshot) {
+  if (window.__emberProjectionStarted) return;
+  window.__emberProjectionStarted = true;
+  const live = liveBus();
+  const sync = throttle(() => {
+    if (location.hash.startsWith('#/player')) return;
+    const full = snapshot();
+    if (!full) return;
+    try { live.bc?.postMessage({ type: 'campaign', payload: exposedSnapshot(full) }); } catch (e) { console.warn('Экран игроков: не удалось передать состояние', e); }
+    if (live.ws?.readyState === 1) try { live.ws.send(JSON.stringify({ type: 'campaign', payload: full })); } catch {}
+  }, 100);
+  const stage = () => {
+    if (location.hash.startsWith('#/player')) return;
+    const c = App.c; if (!c) return;
+    const last = live.last || {};
+    publishStage({ ...last, mode: c.meta.stageMode || last.mode || 'map', mapId: c.activeMap?.id || null, clocks: publicClocks(c.meta) });
+    sync();
+  };
+  for (const event of ['map:changed', 'map:external', 'init:changed', 'hero:changed', 'saved']) bus.on(event, sync);
+  for (const event of ['campaign:loaded', 'meta:changed']) bus.on(event, stage);
+  live.on(msg => { if (msg?.type === 'projection:request') { stage(); sync(); } });
+  stage();
+}
+
 /** отправка состояния на экран игроков */
 export function publishStage(payload) {
-  liveBus().send({ type: 'stage', payload });
+  liveBus().send({ type: 'stage', payload: { ...payload, pause: projectionPause() } });
 }
 
 /**
@@ -49,14 +107,14 @@ export function publishStage(payload) {
  * и снапшот кампании (листы, инициатива, раздатки, сцены).
  * Сама функция тихая: если сервера нет, ничего не происходит.
  */
-function syncToPlayers() {
+function syncToPlayers(selection = {}) {
   const c = App?.c;
   if (!c) return;
   const live = liveBus();
   publishStage({
-    mode: c.meta.stageMode || 'map',
-    sceneId: c.scenes?.[0]?.id || null,
-    handoutId: (c.meta.handouts || []).find((h) => h.shared)?.id || null,
+    mode: selection.mode || c.meta.stageMode || 'map',
+    sceneId: selection.sceneId || live.last?.sceneId || c.scenes?.[0]?.id || null,
+    handoutId: selection.handoutId || live.last?.handoutId || (c.meta.handouts || []).find((h) => h.shared)?.id || null,
     mapId: c.activeMap?.id,
     clocks: publicClocks(c.meta),
   });
@@ -68,7 +126,7 @@ function syncToPlayers() {
     meta: snap.meta,
     heroes: snap.heroes,
     initiative: snap.initiative,
-    scenes: snap.scenes,
+    scenes: snap.scenes, relations: snap.relations,
     // карта нужна экрану игрока (player.html на телефоне) — иначе он видит только сцену
     activeMapId: snap.activeMapId,
     maps: snap.maps,
@@ -95,7 +153,8 @@ export function publishClockUpdate() {
 export function renderTable(view, header) {
   const c = App.c;
   const mode = header.params?.mode || c.meta.stageMode || 'map';
-  const state = { mode, sceneId: header.params?.id || c.scenes[0]?.id || null, handoutId: c.meta.handouts?.find(h => h.shared)?.id || null };
+  const last = liveBus().last || {};
+  const state = { mode, sceneId: header.params?.id || last.sceneId || c.scenes[0]?.id || null, handoutId: last.handoutId || c.meta.handouts?.find(h => h.shared)?.id || null };
   c.meta.stageMode = mode;
 
   const board = el('div', { class: 'pv-board' });
@@ -132,11 +191,16 @@ export function renderTable(view, header) {
     onclick: () => { state.mode = m.id; c.meta.stageMode = m.id; c.saveMeta(); draw(); },
   }, m.label)));
   const live = liveBus();
+  const stop = btn('', { size: 'xs', onClick: () => setProjectionPause({ paused: !projectionPause().paused }) });
+  const refreshStop = () => { stop.textContent = projectionPause().paused ? 'Продолжить' : 'Стоп'; stop.classList.toggle('primary', projectionPause().paused); };
+  const offPause = bus.on('projection:pause', () => { refreshStop(); draw(); });
+  refreshStop();
   bar.replaceChildren(
     el('div', { class: 'live-dot' }),
     el('div', { class: 't' }, 'Живой экран'),
     el('span', { class: 'tiny muted' }, live.code ? `код ${live.code}` : 'работает в этом браузере'),
     el('span', { class: 'spacer' }),
+    stop, btn('Заставка', { size: 'xs', cls: 'ghost', onClick: openProjectionPauseSettings }),
     modeSeg,
     btn('Копировать ссылку', { size: 'xs', cls: 'ghost', onClick: () => { copy(location.href.split('#')[0] + '#/player'); toastOk('Ссылка для игроков скопирована'); } }),
   );
@@ -151,7 +215,10 @@ export function renderTable(view, header) {
     renderer = null;
     board.replaceChildren();
     modeSeg.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
-    if (state.mode === 'map') drawMap();
+    if (projectionPause().paused) {
+      const p = projectionPause();
+      board.append(el('div', { class: 'projection-wait', style: { backgroundColor: p.color } }, el('span', { class: 'theme-logo', 'aria-hidden': 'true' }), el('h1', {}, p.title || 'Ждём мастера'), el('p', {}, p.subtitle)));
+    } else if (state.mode === 'map') drawMap();
     else if (state.mode === 'init') drawInit();
     else if (state.mode === 'heroes') drawParty();
     else if (state.mode === 'scene') drawScene();
@@ -160,7 +227,7 @@ export function renderTable(view, header) {
     else drawClock();
     drawSide();
     // публикация
-    syncToPlayers();
+    syncToPlayers(state);
   }
 
   // ---------- карта на экране игроков ----------
@@ -198,10 +265,12 @@ export function renderTable(view, header) {
 
     const fit = () => {
       const r = board.getBoundingClientRect();
-      const zx = r.width / (map.cols * map.gridSize), zy = r.height / (map.rows * map.gridSize);
+      const bounds = dungeonBounds(map.dungeon), x = bounds ? bounds.x - 2 : 0, y = bounds ? bounds.y - 2 : 0;
+      const width = bounds ? bounds.right - bounds.x + 4 : map.cols, height = bounds ? bounds.bottom - bounds.y + 4 : map.rows;
+      const zx = r.width / (width * map.gridSize), zy = r.height / (height * map.gridSize);
       v.zoom = Math.min(zx, zy);
-      v.ox = (r.width - map.cols * map.gridSize * v.zoom) / 2;
-      v.oy = (r.height - map.rows * map.gridSize * v.zoom) / 2;
+      v.ox = (r.width - width * map.gridSize * v.zoom) / 2 - x * map.gridSize * v.zoom;
+      v.oy = (r.height - height * map.gridSize * v.zoom) / 2 - y * map.gridSize * v.zoom;
       rend.paint();
     };
     requestAnimationFrame(fit);
@@ -351,7 +420,7 @@ export function renderTable(view, header) {
       ) : null,
       state.mode === 'handout' ? el('div', { class: 'panel', style: { padding: '12px' } },
         el('div', { class: 'kicker' }, 'Раздатка'),
-        ...(c.meta.handouts || []).map(h => el('button', {
+        ...(c.meta.handouts || []).filter(h => h.shared).map(h => el('button', {
           class: 'btn sm' + (h.id === state.handoutId ? ' primary' : ''),
           style: { justifyContent: 'flex-start', marginBottom: '4px' },
           onclick: () => { state.handoutId = h.id; draw(); },
@@ -359,7 +428,7 @@ export function renderTable(view, header) {
       ) : null,
       el('div', { class: 'panel', style: { padding: '12px', marginTop: 'auto' } },
         el('div', { class: 'kicker' }, 'Подключение'),
-        el('div', { class: 'tiny muted' }, 'Откройте «Стол» на втором мониторе или покажите на ТВ. Игроки могут подключиться по LAN, если запущен сервер.'),
+        el('div', { class: 'tiny muted' }, 'Выберите материал для трансляции. Откройте окно игрока и перетащите его на второй монитор; стоп заменит материал заставкой. LAN доступен при запущенном сервере.'),
         el('div', { class: 'stack-2', style: { marginTop: '8px' } },
           btn('Открыть окно игрока', { icon: 'screen', size: 'sm', onClick: openPlayerWindow }),
           btn('Настройки LAN', { icon: 'wifi', size: 'sm', onClick: openLanDialog }),
@@ -370,13 +439,7 @@ export function renderTable(view, header) {
   }
 
   function openPlayerWindow() {
-    const width = Math.min(screen.availWidth, 1600);
-    const height = Math.min(screen.availHeight, 900);
-    const left = (screen.availWidth - width) / 2;
-    const w = window.open(location.href.split('#')[0] + '#/player', 'emberkeeper-player',
-      `popup=yes,width=${width},height=${height},left=${left},top=40`);
-    if (w) toastOk('Экран игроков открыт отдельным окном');
-    else toast('Браузер заблокировал окно — откройте «#/player» вручную', { type: 'warn' });
+    openProjectionWindow();
   }
 
   function openLanDialog() {
@@ -384,22 +447,7 @@ export function renderTable(view, header) {
   }
 
   draw();
-  // карта у мастера поменялась (двинули токен, включили свет) — сразу игрокам,
-  // иначе телефон показывал бы карту устаревшей до следующего действия.
-  // Шлём ТОЛЬКО карты: листы и раздатки не менялись, незачем гонять их на каждый сдвиг.
-  const pushMaps = debounce(() => {
-    const live = liveBus();
-    if (live.ws?.readyState !== 1) return;
-    const snap = window.__emberSyncCampaign?.();
-    if (!snap) return;
-    try {
-      live.ws.send(JSON.stringify({ type: 'campaign', payload: { maps: snap.maps, activeMapId: snap.activeMapId, meta: snap.meta } }));
-    } catch { /* связь пропала — подключимся заново */ }
-  }, 90);
-  const off = bus.on('map:changed', () => {
-    if (state.mode === 'map') renderer?.paint?.();
-    pushMaps();
-  });
+  const off = bus.on('map:changed', () => { if (state.mode === 'map') renderer?.paint?.(); });
   // листы героев и мета меняются в других разделах — экран игроков должен ожить
   const offHero = bus.on('hero:changed', () => { draw(); syncToPlayers(); });
   const offMeta = bus.on('meta:changed', () => syncToPlayers());
@@ -408,7 +456,7 @@ export function renderTable(view, header) {
 
   return {
     destroy() {
-      offInit?.(); off?.(); off2?.(); off3?.(); offHero?.(); offMeta?.();
+      offPause(); offInit?.(); off?.(); off2?.(); off3?.(); offHero?.(); offMeta?.();
       renderer?.destroy?.();
     },
   };

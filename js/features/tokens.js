@@ -4,7 +4,7 @@
 
 import { el, icon, clamp, fileToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
-import { tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, REMAINS_STYLES, REMAINS_ROTATIONS, REMAINS_FLIPS, tokenRole } from '../core/token-art.js';
+import { tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, REMAINS_STYLES, REMAINS_ROTATIONS, REMAINS_FLIPS, tokenRole } from '../core/token-art.js';
 import { App } from '../core/store.js';
 import { btn, openModal, field, input, select, toast } from '../core/ui.js';
 
@@ -57,7 +57,9 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
   function drawPreview() {
     const W = 180;
     const shape = tokenShape(t);
-    const radius = specialFrameSel.value !== 'none' ? Math.min(55, 170 / (specialFrames.find(f => f.value === specialFrameSel.value)?.size || 2.9)) : t.auraOn ? 59 : 80;
+    const frameToken = { ...t, specialFrame: specialFrameSel.value };
+    const outerRadius = t.auraOn && specialFrameSel.value === 'none' ? 59 : 80;
+    const radius = specialFramePortraitRadius(frameToken, outerRadius);
     pctx.setTransform(1, 0, 0, 1, 0, 0);
     pctx.clearRect(0, 0, W, W);
     // фон
@@ -89,8 +91,9 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
         pctx.restore();
       }
     }
-    tokenFrame(pctx, shape, W / 2, W / 2, radius, frameColorI.value, frameSel.value);
-    drawSpecialFrame(pctx, { ...t, specialFrame: specialFrameSel.value }, W / 2, W / 2, radius, drawPreview);
+    if (!drawSpecialFrame(pctx, frameToken, W / 2, W / 2, outerRadius, drawPreview)) {
+      tokenFrame(pctx, shape, W / 2, W / 2, radius, frameColorI.value, frameSel.value);
+    }
   }
   const imageCache = { src: null, img: new Image() };
   imageCache.img.onload = () => drawPreview();

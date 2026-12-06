@@ -1,3 +1,4 @@
+import { dungeonBounds } from './core/dungeon.js';
 // ============================================================
 // EmberKeeper · приложение игрока (телефон/планшет)
 //
@@ -817,10 +818,12 @@ function renderMap(main) {
     const map = rend.state.doc || first;
     const r = board.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const z = Math.min(r.width / (map.cols * map.gridSize), r.height / (map.rows * map.gridSize));
+    const b = dungeonBounds(map.dungeon), x = b ? b.x - 2 : 0, y = b ? b.y - 2 : 0;
+    const width = b ? b.right - b.x + 4 : map.cols, height = b ? b.bottom - b.y + 4 : map.rows;
+    const z = Math.min(r.width / (width * map.gridSize), r.height / (height * map.gridSize));
     view.zoom = z;
-    view.ox = (r.width - map.cols * map.gridSize * z) / 2;
-    view.oy = (r.height - map.rows * map.gridSize * z) / 2;
+    view.ox = (r.width - width * map.gridSize * z) / 2 - x * map.gridSize * z;
+    view.oy = (r.height - height * map.gridSize * z) / 2 - y * map.gridSize * z;
     rend.paint();
   };
   requestAnimationFrame(() => { rend.resize(); fit(); });
@@ -838,6 +841,12 @@ function renderMap(main) {
 
 function renderTable(main) {
   const st = S.stage || {};
+  if (st.pause?.paused) {
+    main.append(el('div', { class: 'pa-stage-card', style: { textAlign: 'center', padding: '32px', background: /^#[0-9a-f]{6}$/i.test(st.pause.color || '') ? st.pause.color : '#100d0c' } },
+      el('div', { class: 'pa-stage-title' }, String(st.pause.title || 'Ждём мастера').slice(0, 100)),
+      el('div', { class: 'pa-stage-text' }, String(st.pause.subtitle || '').slice(0, 180))));
+    return;
+  }
   const nodes = [];
 
   // карта — главное, что нужно видеть игрокам

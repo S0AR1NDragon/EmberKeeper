@@ -4,7 +4,7 @@
 // ============================================================
 
 import { uid, todayISO, nowISO } from '../core/util.js';
-import { Campaign, applyDemoPortraits, applyDemoNpcPortraits, applyDemoMapPortraits, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
+import { Campaign, linkLegacyMapTokens, applyDemoPortraits, applyDemoNpcPortraits, applyDemoMapPortraits, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
 import { db } from '../core/db.js';
 
 export const DEMO_ID = 'demo';
@@ -338,6 +338,8 @@ export async function seedDemo() {
       ] }],
     },
   ];
+
+  linkLegacyMapTokens(c);
 
   // ---------- сохраняем ----------
   await c.saveMeta();

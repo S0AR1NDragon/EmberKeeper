@@ -1150,3 +1150,37 @@ html[data-appearance="manuscript"] :is(.party-member, .clock-group) { border: 3p
 .monster-portrait-image { width: 92px; height: 92px; border-radius: 12px; object-fit: cover; background: var(--panel-3); flex: none; }
 .monster-portrait-controls { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; flex: 1; min-width: 180px; }
 .monster-portrait-file { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+
+/* Второй экран и его постоянный мини-просмотр у мастера. */
+body.player-mode #shell { display:block !important; position:fixed; inset:0; width:100%; height:100%; }
+body.player-mode #shell > .main, body.player-mode #view { width:100%; height:100%; min-height:0; }
+body.player-mode #view { position:relative; overflow:hidden; padding:0 !important; }
+body.player-mode .player-full { position:fixed; inset:0; }
+body.player-mode .player-full .pv-board { border:0; border-radius:0; }
+.projection-wait { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; gap:14px; padding:30px; background:#100d0c; color:#f3e4c9; }
+.projection-wait .theme-logo { width:clamp(70px,12vw,160px); height:clamp(70px,12vw,160px); }
+.projection-wait h1 { font-family:var(--font-display); font-size:clamp(22px,4vw,54px); }
+.projection-wait p { color:#dbc6aa; font-size:clamp(13px,1.5vw,20px); }
+.map-player-monitor { position:absolute; z-index:9; right:12px; bottom:12px; width:min(300px,42%); border:1px solid var(--line); border-radius:12px; background:var(--panel,#1b1410); box-shadow:0 6px 24px #0009; overflow:hidden; }
+.map-player-monitor-head { display:flex; align-items:center; gap:6px; padding:5px 8px; font-size:11px; }
+.map-player-monitor-body { width:100%; aspect-ratio:16/9; background:#080605; overflow:hidden; }
+.map-player-monitor-frame { display:block; width:100%; height:100%; border:0; pointer-events:none; }
+.map-player-monitor-actions { display:flex; gap:4px; padding:6px; flex-wrap:wrap; }
+.map-player-monitor.collapsed .map-player-monitor-body { display:none; }
+.map-player-monitor.paused { border-color:var(--rose,#c65b53); }
+@media (max-width:700px) { .map-player-monitor { width:min(235px,48%); } .map-player-monitor-actions .btn { font-size:10px; } }
+
+/* Вход в конструктор модульного подземелья. */
+.dungeon-create { color: var(--gold); }
+
+.dungeon-counts,.dungeon-creature-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.dungeon-creature-list { display:grid; gap:8px; }
+.dungeon-creature-row { display:grid; gap:7px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--bg-2); }
+.dungeon-creature-row .row .input { flex:1; min-width:0; }
+
+.map-player-monitor.collapsed .map-player-monitor-actions { display:none; }
+.map-ribbon-group { position:relative; }
+.map-ribbon-group[open] { display:flex; gap:4px; flex-wrap:wrap; }
+.map-ribbon-group summary { cursor:pointer; list-style:none; }
+
+.manual-grid-canvas { display:block; width:100%; height:auto; background:#090807; border:1px solid var(--line); border-radius:8px; touch-action:none; cursor:crosshair; }

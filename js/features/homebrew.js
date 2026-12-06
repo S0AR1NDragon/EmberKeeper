@@ -7,7 +7,7 @@ import {
   btn, iconBtn, toast, toastWarn, openModal, confirmDialog, field, input, textarea,
   select, emptyState,
 } from '../core/ui.js';
-import { App, bus } from '../core/store.js';
+import { App, bus, hasMapToken } from '../core/store.js';
 import { addMonsterToMap, addMonsterToInit, crNum, xpForCr, MONSTER_COLORS, monsterImage, monsterImageKey, monsterPortraitEditor } from './library.js';
 
 const MT = ['Аберрация', 'Великан', 'Гуманоид', 'Гоблиноид', 'Дракон', 'Животное', 'Зверь',
@@ -17,7 +17,7 @@ const SZ = ['Крошечный', 'Маленький', 'Средний', 'Бо�
 export function renderBestiary(view, header) {
   view.classList.add('no-scroll');
   const c = App.c;
-  const state = { q: '', type: '', onlyMine: false, selected: null };
+  const state = { q: '', type: '', onlyMine: false, selected: header.params?.id || null };
 
   const listHost = el('div', { class: 'lib-list' });
   const detailHost = el('section', { class: 'lib-detail' });
@@ -165,6 +165,7 @@ export function renderBestiary(view, header) {
         } }),
         btn('Удалить', { icon: 'trash', cls: 'danger', onClick: async () => {
           if (await confirmDialog({ title: 'Удалить монстра?', text: m.n, danger: true, ok: 'Удалить' })) {
+            if (hasMapToken(c, 'mob', m.id)) { toast('Сначала уберите все фишки с карт', { type: 'warn' }); return; }
             if (c.meta.monsterImages) { delete c.meta.monsterImages[monsterImageKey(m)]; c.saveMeta(); }
             c.homebrew = c.homebrew.filter(x => x.id !== m.id);
             c.saveHomebrew(); state.selected = null; drawList(); drawDetail(); drawTypeNav();
@@ -297,12 +298,14 @@ export function openHomebrewEditor(entry, draft) {
       el('button', { class: 'btn', onclick: () => m.close() }, 'Отмена'),
       existing ? el('button', { class: 'btn danger', onclick: async () => {
         if (await confirmDialog({ title: 'Удалить?', text: base.n, danger: true })) {
+          if (hasMapToken(c, 'mob', existing.id)) { toast('Сначала уберите все фишки с карт', { type: 'warn' }); return; }
           c.homebrew = c.homebrew.filter(x => x.id !== existing.id);
           c.saveHomebrew(); m.close(); bus.emit('homebrew:changed');
         }
       } }, 'Удалить') : null,
       el('button', { class: 'btn primary', onclick: () => {
         const out = {
+          ...existing,
           id: existing?.id || uid('hb_'),
           n: nameI.value.trim() || 'Безымянный',
           mt: typeSel.value, size: sizeSel.value,

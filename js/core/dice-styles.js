@@ -6,20 +6,26 @@ export const DICE_MODELS = Object.freeze({
 });
 export const DICE_MATERIALS = Object.freeze({
   opaque: { name: 'Непрозрачный', opacity: 1, metalness: 0.10, roughness: 0.34 },
-  transparent: { name: 'Полупрозрачный', opacity: 0.68, metalness: 0.03, roughness: 0.16 },
+  transparent: { name: 'Полупрозрачный', opacity: 0.5, metalness: 0.03, roughness: 0.16 },
   metallic: { name: 'Металлический', opacity: 1, metalness: 0.8, roughness: 0.23 },
 });
+// URLs are resolved against the module, so desktop, Android and subpaths agree.
+const textureImage = name => new URL(`../../assets/img/dice-textures/${name}.jpg`, import.meta.url).href;
 export const DICE_TEXTURES = Object.freeze({
-  plain: { name: 'Гладкая', preview: 'linear-gradient(135deg,#fff5,#0004)' },
-  marble: { name: 'Мрамор', preview: 'repeating-linear-gradient(135deg,#fff8 0 2px,transparent 3px 13px,#1118 14px 17px,transparent 19px 30px)' },
-  galaxy: { name: 'Космос', preview: 'radial-gradient(circle at 30% 30%,#fff 0 1px,transparent 2px), radial-gradient(ellipse at 55% 40%,#f5b9ffbb,transparent 55%), linear-gradient(130deg,#080d2d99,#0003)' },
-  glitter: { name: 'Звёздная пыль', preview: 'radial-gradient(circle at 20% 30%,#fff 0 2px,transparent 3px),radial-gradient(circle at 65% 65%,#ffdca8 0 2px,transparent 3px),linear-gradient(130deg,#fff4,#0004)' },
-  stone: { name: 'Гранит', preview: 'repeating-radial-gradient(circle at 40% 50%,#eee8 0 1px,#2228 2px 3px,transparent 4px 7px)' },
-  pearl: { name: 'Перламутр', preview: 'linear-gradient(130deg,#fff9,#a8e3ff88,#f9b8e888,#ffeaad88,#fff5)' },
-  wood: { name: 'Древесина', preview: 'repeating-linear-gradient(80deg,#20120988 0 2px,transparent 4px 8px,#fff5 10px 11px,transparent 13px 17px)' },
-  scales: { name: 'Чешуя дракона', preview: 'repeating-radial-gradient(ellipse at 50% 0,#fff8 0 1px,transparent 2px 8px,#0008 9px 10px,transparent 11px 16px)' },
+  plain: { name: 'Гладкая', image: null },
+  marble: { name: 'Мрамор', image: textureImage('marble') },
+  galaxy: { name: 'Космос', image: textureImage('galaxy') },
+  glitter: { name: 'Звёздная пыль', image: textureImage('glitter') },
+  stone: { name: 'Кристальный камень', image: textureImage('stone') },
+  pearl: { name: 'Перламутр', image: textureImage('pearl') },
+  wood: { name: 'Древесина', image: textureImage('wood') },
+  scales: { name: 'Чешуя дракона', image: textureImage('scales') },
 });
-export const DEFAULT_DICE_STYLE = Object.freeze({ model: 'soft', material: 'opaque', color: '#e9e0cd', texture: 'plain' });
+export const DICE_GLITTER = Object.freeze({
+  none: 'Без блёсток', silver: 'Серебряные', gold: 'Золотые', iridescent: 'Радужные',
+});
+export const DICE_COLOR_MIX = Object.freeze({ single: 'Один цвет', layered: 'Два цвета слоями', swirl: 'Два цвета с разводами' });
+export const DEFAULT_DICE_STYLE = Object.freeze({ model: 'soft', material: 'opaque', color: '#e9e0cd', texture: 'plain', glitter: 'none', colorMix: 'single', color2: '#4e62ba', random: false });
 const KEY = 'emberkeeper.dice.appearance';
 const LEGACY = {
   ivory: ['opaque', '#e9e0cd'], obsidian: ['opaque', '#121720'], arcane: ['metallic', '#1260d4'],
@@ -29,12 +35,31 @@ const LEGACY = {
 export function normalizeDiceAppearance(value) {
   const old = typeof value?.preset === 'string' && Object.hasOwn(LEGACY, value.preset) ? LEGACY[value.preset] : null;
   return {
+    random: value?.random === true,
     model: typeof value?.model === 'string' && Object.hasOwn(DICE_MODELS, value.model) ? value.model : DEFAULT_DICE_STYLE.model,
     material: typeof value?.material === 'string' && Object.hasOwn(DICE_MATERIALS, value.material) ? value.material : old?.[0] || DEFAULT_DICE_STYLE.material,
     texture: typeof value?.texture === 'string' && Object.hasOwn(DICE_TEXTURES, value.texture) ? value.texture : DEFAULT_DICE_STYLE.texture,
+    glitter: typeof value?.glitter === 'string' && Object.hasOwn(DICE_GLITTER, value.glitter) ? value.glitter : DEFAULT_DICE_STYLE.glitter,
+    colorMix: typeof value?.colorMix === 'string' && Object.hasOwn(DICE_COLOR_MIX, value.colorMix) ? value.colorMix : DEFAULT_DICE_STYLE.colorMix,
+    color2: typeof value?.color2 === 'string' && /^#[0-9a-f]{6}$/i.test(value.color2) ? value.color2.toLowerCase() : DEFAULT_DICE_STYLE.color2,
     color: typeof value?.color === 'string' && /^#[0-9a-f]{6}$/i.test(value.color) ? value.color.toLowerCase() : old?.[1] || DEFAULT_DICE_STYLE.color,
   };
 }
+// A roll ID and a die index determine the same palette on every client; this
+// never consumes the game's random numbers and never changes the roll result.
+export function diceAppearanceForDie(appearance, rollSeed, dieIndex) {
+  const style = normalizeDiceAppearance(appearance);
+  if (!style.random) return style;
+  let state = 2166136261;
+  for (const ch of `${String(rollSeed ?? '')}:${dieIndex}`) state = Math.imul(state ^ ch.charCodeAt(0), 16777619) >>> 0;
+  const random = () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
+  const pick = values => values[Math.floor(random() * values.length)];
+  const hue = random(), saturation = .58 + random() * .37, lightness = .3 + random() * .32;
+  const f = n => { const k = (n + hue * 12) % 12, a = saturation * Math.min(lightness, 1 - lightness); return lightness - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  const color = '#' + [f(0), f(8), f(4)].map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+  return { ...style, model: pick(Object.keys(DICE_MODELS)), material: pick(Object.keys(DICE_MATERIALS)), texture: pick(Object.keys(DICE_TEXTURES)), color };
+}
+
 export function loadDiceAppearance() {
   try { return normalizeDiceAppearance(JSON.parse(localStorage.getItem(KEY) || '{}')); } catch { return { ...DEFAULT_DICE_STYLE }; }
 }

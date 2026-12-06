@@ -7,7 +7,7 @@ import { el, icon, clamp, randInt } from '../core/util.js';
 import { openModal, toast, btn } from '../core/ui.js';
 import { bus } from '../core/store.js';
 import { diceFromResult, showDiceRoll, rollId, diceSoundEnabled, setDiceSoundEnabled } from '../core/dice-visual.js';
-import { DICE_MODELS, DICE_MATERIALS, DICE_TEXTURES, loadDiceAppearance, saveDiceAppearance } from '../core/dice-styles.js';
+import { DICE_MODELS, DICE_MATERIALS, DICE_TEXTURES, DICE_GLITTER, DICE_COLOR_MIX, loadDiceAppearance, saveDiceAppearance } from '../core/dice-styles.js';
 
 const HISTORY_MAX = 60;
 let history = [];
@@ -42,7 +42,14 @@ export function diceAppearanceControl() {
   const choices = el('div', { class: 'dice-model-choices' });
   const material = el('select', { class: 'input', 'aria-label': 'Материал кубиков' }, ...Object.entries(DICE_MATERIALS).map(([id, item]) => el('option', { value: id }, item.name)));
   material.value = selected.material;
+  const random = el('input', { type: 'checkbox', checked: selected.random, 'aria-label': 'Случайное оформление каждого кубика', onchange: e => { selected = saveDiceAppearance({ ...selected, random: e.target.checked }); } });
   const textures = el('div', { class: 'dice-texture-choices', 'aria-label': 'Текстура кубиков' });
+  const glitter = el('select', { class: 'input', 'aria-label': 'Блёстки кубиков' }, ...Object.entries(DICE_GLITTER).map(([id, name]) => el('option', { value: id }, name)));
+  glitter.value = selected.glitter;
+  const mix = el('select', { class: 'input', 'aria-label': 'Смешение цветов кубиков' }, ...Object.entries(DICE_COLOR_MIX).map(([id, name]) => el('option', { value: id }, name)));
+  mix.value = selected.colorMix;
+  const color2 = el('input', { type: 'color', value: selected.color2, 'aria-label': 'Второй цвет кубиков' });
+  color2.disabled = selected.colorMix === 'single';
   const color = el('input', { type: 'color', value: selected.color, 'aria-label': 'Цвет кубиков' });
   const refresh = () => choices.replaceChildren(...Object.entries(DICE_MODELS).map(([id, item]) => el('button', {
     type: 'button', class: 'dice-model-choice' + (selected.model === id ? ' selected' : ''),
@@ -54,8 +61,11 @@ export function diceAppearanceControl() {
     type: 'button', class: 'dice-texture-choice' + (selected.texture === id ? ' selected' : ''),
     'aria-pressed': selected.texture === id ? 'true' : 'false', title: item.name, 'data-dice-texture': id,
     onclick: () => { selected = saveDiceAppearance({ ...selected, texture: id }); refreshTextures(); },
-  }, el('span', { class: 'dice-texture-swatch', style: { backgroundColor: selected.color, backgroundImage: item.preview } }), el('span', {}, item.name))));
+  }, el('span', { class: 'dice-texture-swatch', style: { backgroundColor: selected.color, backgroundImage: item.image ? `url("${item.image}")` : 'linear-gradient(135deg,#fff5,#0004)', backgroundSize: 'cover', backgroundBlendMode: item.image ? 'multiply' : 'normal' } }), el('span', {}, item.name))));
   material.addEventListener('change', () => { selected = saveDiceAppearance({ ...selected, material: material.value }); });
+  glitter.addEventListener('change', () => { selected = saveDiceAppearance({ ...selected, glitter: glitter.value }); });
+  mix.addEventListener('change', () => { selected = saveDiceAppearance({ ...selected, colorMix: mix.value }); color2.disabled = selected.colorMix === 'single'; });
+  color2.addEventListener('input', () => { selected = saveDiceAppearance({ ...selected, color2: color2.value }); });
   color.addEventListener('input', () => { selected = saveDiceAppearance({ ...selected, color: color.value }); refresh(); refreshTextures(); });
   refresh(); refreshTextures();
   return el('details', { class: 'dice-style-panel' },
@@ -67,7 +77,9 @@ export function diceAppearanceControl() {
 .dice-texture-choice.selected{border-color:var(--accent,#df985d);box-shadow:inset 0 0 0 1px var(--accent,#df985d)}
 .dice-texture-choice:focus-visible{outline:2px solid var(--accent,#df985d);outline-offset:2px}
 .dice-texture-swatch{display:block;width:42px;height:30px;border-radius:8px;border:1px solid #ffffff70;box-shadow:inset 0 2px 4px #fff6,inset 0 -3px 5px #0006}`), choices,
+    el('label', { class: 'dice3d-setting' }, random, ' Случайные — у каждого кубика своя форма, материал, цвет и текстура'),
     el('div', { class: 'dice-style-options' }, el('label', {}, 'Материал', material), el('label', {}, 'Цвет', color)),
+    el('div', { class: 'dice-style-options' }, el('label', {}, 'Смешение цветов', mix), el('label', {}, 'Второй цвет', color2), el('label', {}, 'Блёстки', glitter)),
     el('div', { class: 'dice-texture-title' }, 'Текстура'), textures,
     el('button', { type: 'button', class: 'btn sm soft', onclick: () => showDiceRoll({ id: rollId(), from: 'Образец', formula: 'd20 + d6 + d4', total: 24, dice: [{ sides: 20, value: 15 }, { sides: 6, value: 6 }, { sides: 4, value: 3 }], appearance: selected }) }, 'Показать пробный бросок'),
     el('div', { class: 'tiny muted' }, 'У каждого набора своя форма и шрифт. Оформление ваших публичных бросков увидят участники стола.'),

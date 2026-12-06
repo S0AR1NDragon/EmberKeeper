@@ -64,10 +64,27 @@ export function specialFrameOptions(token) {
   const shape = tokenShape(token);
   return SPECIAL_FRAMES.filter(frame => !frame.shape || frame.shape === shape);
 }
-// Художественная рамка снаружи должна оставаться в пределах фишки, а не соседних клеток.
+// Artwork assets have different opening sizes. The portrait and the outer
+// ornament must be sized independently: scaling the portrait by each image's
+// historical `size` leaves a visible gap inside newer, thicker frames.
+const FRAME_OPENING = Object.freeze({
+  'boss-dragon': .662, 'boss-skull': .578, 'npc-royal': .644, 'npc-arcane': .628,
+  'boss-infernal': .619, 'boss-necromancer': .616, 'boss-spider': .659, 'boss-abyss': .653,
+  'boss-warlord': .584, 'boss-plague': .584, 'boss-vampire': .650, 'boss-glacier': .613,
+  'boss-clockwork': .559, 'boss-void': .600, 'ally-forest': .750, 'ally-celestial': .666,
+  'ally-druid': .694, 'ally-knight': .634, 'ally-moon': .681, 'ally-ocean': .637,
+  'ally-dwarven': .684, 'ally-sun': .688, 'ally-bard': .716, 'ally-arcane': .644,
+});
+export const SPECIAL_FRAME_OUTER_DIAMETER = 2.05;
+function selectedSpecialFrame(token) {
+  return SPECIAL_FRAMES.find(f => f.value === token.specialFrame && f.shape && f.shape === tokenShape(token));
+}
 export function specialFramePortraitRadius(token, radius) {
-  const frame = SPECIAL_FRAMES.find(f => f.value === token.specialFrame && f.shape === tokenShape(token));
-  return frame ? radius * 2.05 / (frame.size || 2.9) : radius;
+  const frame = selectedSpecialFrame(token);
+  if (!frame) return radius;
+  const opening = FRAME_OPENING[frame.value] || .70;
+  const shapeInset = frame.shape === 'octagon' ? Math.cos(Math.PI / 8) : 1;
+  return radius * Math.max(.72, (opening * SPECIAL_FRAME_OUTER_DIAMETER / 2 + .025) / shapeInset);
 }
 
 export const REMAINS_STYLES = [
@@ -120,8 +137,8 @@ export function remainsFlip(token) {
 
 const specialFrameCache = new Map();
 export function drawSpecialFrame(ctx, token, cx, cy, r, onReady = null) {
-  const frame = SPECIAL_FRAMES.find(f => f.value === token.specialFrame && f.shape === tokenShape(token));
-  if (!frame || typeof Image === 'undefined') return;
+  const frame = selectedSpecialFrame(token);
+  if (!frame || typeof Image === 'undefined') return false;
   let entry = specialFrameCache.get(frame.value);
   if (!entry) {
     const image = new Image();
@@ -133,9 +150,11 @@ export function drawSpecialFrame(ctx, token, cx, cy, r, onReady = null) {
   }
   if (!entry.ready && !entry.failed && onReady) entry.listeners.add(onReady);
   if (entry.ready) {
-    const size = r * (frame.size || 2.9);
+    const size = r * SPECIAL_FRAME_OUTER_DIAMETER;
     ctx.drawImage(entry.image, cx - size / 2, cy - size / 2, size, size);
+    return true;
   }
+  return false;
 }
 
 export const AURA_STYLES = [

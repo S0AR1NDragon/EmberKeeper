@@ -141,6 +141,10 @@ export function buildExposure(campaign) {
     // чужие листы не раскрываем — только визитка для партии
   });
 
+  const maps = Array.isArray(c.maps) ? c.maps : [];
+  const activeMap = maps.find(m => m.id === c.activeMapId);
+  const exposedMaps = activeMap && maps.indexOf(activeMap) >= 8 ? [...maps.slice(0, 7), activeMap] : maps.slice(0, 8);
+
   const handouts = (Array.isArray(meta.handouts) ? meta.handouts : [])
     .filter((h) => h && h.shared)                      // только открытые мастерителем
     .map((h) => ({ id: h.id, title: h.title || '', text: h.text || '', image: h.image || '', at: h.at || null }));
@@ -171,6 +175,7 @@ export function buildExposure(campaign) {
       taken: false,
     })),
     handouts,
+    relations: c.relations ? { nodes: (c.relations.nodes || []).map(({ id, name }) => ({ id, name })), links: (c.relations.links || []).map(({ a, b, label }) => ({ a, b, label })) } : null,
     initiative: (Array.isArray(c.initiative) ? c.initiative : []).map((cb) => ({
       id: cb.id, name: cb.name, init: cb.init, hp: cb.hp, maxHp: cb.maxHp,
       conditions: Array.isArray(cb.conditions) ? [...cb.conditions] : [],
@@ -182,8 +187,9 @@ export function buildExposure(campaign) {
     })),
     // Явно скрытые мастером токены не отправляем; остальные клиент обрезает
     // по полю зрения, включая частично видимые у края.
-    maps: (Array.isArray(c.maps) ? c.maps : []).slice(0, 8).map((m) => ({
+    maps: exposedMaps.map((m) => ({
       id: m.id, name: m.name || 'Карта', cols: m.cols, rows: m.rows,
+      dungeon: m.dungeon && Array.isArray(m.dungeon.cells) ? { cells: m.dungeon.cells, rooms: (Array.isArray(m.dungeon.rooms) ? m.dungeon.rooms : []).map(({ module, cells, art, variant }) => ({ module, cells, art, ...(Number.isInteger(variant) ? {variant} : {}) })), collapses: Array.isArray(m.dungeon.collapses) ? m.dungeon.collapses : [] } : null,
       gridSize: m.gridSize, feetPerCell: m.feetPerCell || 5,
       // подложка и её подгонка: без этого у игроков фон «плыл» относительно сетки
       background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
@@ -208,7 +214,7 @@ export function buildExposure(campaign) {
         })),
       props: (Array.isArray(m.props) ? m.props : []).filter(p => !p.hidden && p.alwaysVisible).map(p => ({
         id: p.id, x: p.x, y: p.y, cells: p.cells || 1, icon: p.icon || 'chest',
-        image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', alwaysVisible: !!p.alwaysVisible,
+        image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', rotation: Number.isFinite(p.rotation) ? p.rotation : 0, alwaysVisible: !!p.alwaysVisible,
       })),
       templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
     })),

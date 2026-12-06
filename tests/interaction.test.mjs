@@ -466,36 +466,37 @@ if (xp1 > xp0) {
   await wait(80);
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
-  const roleSelect = [...view.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'enemy') && [...s.options].some(o => o.value === 'object'));
+  tok.type = 'mob'; tok.role = 'enemy';
+  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Настроить объект')?.click();
+  const roleSelect = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'enemy') && [...s.options].some(o => o.value === 'object'));
   check('карта: выбор формы по роли доступен', () => !!roleSelect);
-  tok.type = 'mob';
   if (roleSelect) { roleSelect.value = 'enemy'; roleSelect.dispatchEvent(new window.Event('change')); }
-  const frameInput = view.querySelector('input[aria-label="Цвет рамки токена"]');
+  const frameInput = document.querySelector('input[aria-label="Цвет рамки токена"]');
   check('карта: выбор цвета рамки доступен', () => !!frameInput);
   if (frameInput) { frameInput.value = '#3579ac'; frameInput.dispatchEvent(new window.Event('change')); }
-  const frameStyle = view.querySelector('select[aria-label="Материал рамки токена"]');
+  const frameStyle = document.querySelector('select[aria-label="Материал рамки токена"]');
   if (frameStyle) { frameStyle.value = 'wood'; frameStyle.dispatchEvent(new window.Event('change')); }
-  const remainsSelect = view.querySelector('select[aria-label="Вид останков"]');
+  const remainsSelect = document.querySelector('select[aria-label="Вид останков"]');
   if (remainsSelect) { remainsSelect.value = 'remains-titan-2'; remainsSelect.dispatchEvent(new window.Event('change')); }
-  const remainsRotation = view.querySelector('select[aria-label="Поворот останков"]');
+  const remainsRotation = document.querySelector('select[aria-label="Поворот останков"]');
   if (remainsRotation) { remainsRotation.value = '135'; remainsRotation.dispatchEvent(new window.Event('change')); }
-  const remainsFlip = view.querySelector('select[aria-label="Отражение останков"]');
+  const remainsFlip = document.querySelector('select[aria-label="Отражение останков"]');
   if (remainsFlip) { remainsFlip.value = 'both'; remainsFlip.dispatchEvent(new window.Event('change')); }
-  const specialFrame = view.querySelector('select[aria-label="Особая рамка"]');
+  const specialFrame = document.querySelector('select[aria-label="Особая рамка"]');
   if (specialFrame) { specialFrame.value = 'boss-infernal'; specialFrame.dispatchEvent(new window.Event('change')); }
-  const auraStyle = view.querySelector('select[aria-label="Вид ауры"]');
+  const auraStyle = document.querySelector('select[aria-label="Вид ауры"]');
   if (auraStyle) { auraStyle.value = 'tentacles'; auraStyle.dispatchEvent(new window.Event('change')); }
-  const auraColor = view.querySelector('input[aria-label="Цвет ауры"]');
+  const auraColor = document.querySelector('input[aria-label="Цвет ауры"]');
   if (auraColor) { auraColor.value = '#7744bb'; auraColor.dispatchEvent(new window.Event('change')); }
-  const auraToggle = [...view.querySelectorAll('label.check')].find(el => el.textContent.trim() === 'Аура')?.querySelector('input');
+  const auraToggle = [...document.querySelectorAll('label.check')].find(el => el.textContent.trim() === 'Аура')?.querySelector('input');
   if (auraToggle) { auraToggle.checked = true; auraToggle.dispatchEvent(new window.Event('change')); }
-  const animAura = view.querySelector('input[aria-label="Анимация ауры"]');
+  const animAura = document.querySelector('input[aria-label="Анимация ауры"]');
   if (animAura) { animAura.checked = false; animAura.dispatchEvent(new window.Event('change')); }
-  const dashedAura = view.querySelector('input[aria-label="Пунктирная граница ауры"]');
+  const dashedAura = document.querySelector('input[aria-label="Пунктирная граница ауры"]');
   if (dashedAura) { dashedAura.checked = true; dashedAura.dispatchEvent(new window.Event('change')); }
-  const transparency = view.querySelector('input[aria-label="Прозрачность ауры"]');
+  const transparency = document.querySelector('input[aria-label="Прозрачность ауры"]');
   if (transparency) { transparency.value = '60'; transparency.dispatchEvent(new window.Event('input', { bubbles: true })); transparency.dispatchEvent(new window.Event('change')); }
-  const dashTransparency = view.querySelector('input[aria-label="Прозрачность пунктира"]');
+  const dashTransparency = document.querySelector('input[aria-label="Прозрачность пунктира"]');
   if (dashTransparency) { dashTransparency.value = '70'; dashTransparency.dispatchEvent(new window.Event('input', { bubbles: true })); dashTransparency.dispatchEvent(new window.Event('change')); }
   check('карта: доступны материалы и анимированные ауры', () => !!frameStyle && !!auraStyle && !!auraColor && !!auraToggle && tok.frameStyle === 'wood' && tok.specialFrame === 'boss-infernal' && tok.remainsStyle === 'remains-titan-2' && tok.remainsRotation === 135 && tok.remainsFlip === 'both' && tok.auraStyle === 'tentacles' && tok.auraOn && !!animAura && tok.auraAnimated === false && tok.auraDashed && tok.auraOpacity === .4 && !!dashTransparency && Math.abs(tok.auraDashOpacity - .3) < 1e-9);
   await wait(500);
@@ -505,12 +506,12 @@ if (xp1 > xp0) {
   const { flushAll, Campaign } = await import(url('js/core/store.js'));
   await flushAll(); const persisted = new Campaign(c.id); await persisted.load();
   check('карта: роль и рамка переживают перезагрузку', () => persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraStyle === 'tentacles' && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraAnimated === false && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsRotation === 135 && persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.remainsFlip === 'both' && Math.abs(persisted.maps.find(map => map.id === m.id)?.tokens.find(t => t.id === tok.id)?.auraDashOpacity - .3) < 1e-9);
-  const resetAura = [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Сбросить цвет');
+  const resetAura = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Сбросить цвет');
   resetAura?.click();
   check('карта: сброс возвращает стандартный цвет текущей ауры', () => tok.auraColor === '#8258a7');
-  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Оформление')?.click();
+  [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Оформление')?.click();
   await wait(200);
-  const designer = document.querySelector('[role="dialog"]');
+  const designer = [...document.querySelectorAll('[role="dialog"]')].at(-1);
   check('оформление токена: доступны материалы и виды аур', () => !!designer?.querySelector('select[aria-label="Особая рамка"]') && !!designer?.querySelector('select[aria-label="Материал рамки"]') && !!designer?.querySelector('select[aria-label="Вид ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность ауры"]') && !!designer?.querySelector('input[aria-label="Прозрачность пунктира"]') && !!designer?.querySelector('input[aria-label="Анимация ауры"]') && !!designer?.querySelector('select[aria-label="Вид останков"]') && !!designer?.querySelector('select[aria-label="Поворот останков"]') && !!designer?.querySelector('select[aria-label="Отражение останков"]'));
   designer?.querySelector('button[aria-label="Закрыть"]')?.click();
   m.tokens = m.tokens.filter((t) => t !== tok);
@@ -908,12 +909,23 @@ check('демо: у связей есть типы', () => {
   choices[2].click();
   const material = ui.querySelector('select');
   material.value = 'transparent'; material.dispatchEvent(new window.Event('change'));
+  const random = ui.querySelector('[aria-label="Случайное оформление каждого кубика"]');
+  random.click();
+  check('стили костей: случайное оформление сохраняется', () => styles.loadDiceAppearance().random === true);
   const textureChoices = ui.querySelectorAll('.dice-texture-choice');
   check('стили костей: доступны восемь текстур', () => textureChoices.length === 8);
   check('стили костей: кнопки текстуры доступны даже со старой таблицей стилей', () => ui.querySelector('style')?.textContent.includes('.dice-texture-choice') && textureChoices[3].dataset.diceTexture === 'glitter');
+  check('стили костей: превью использует изображение выбранной текстуры', () => textureChoices[3].querySelector('.dice-texture-swatch').style.backgroundImage.includes('glitter.jpg'));
   textureChoices[3].click();
   check('стили костей: выбранная текстура визуально отмечена', () => ui.querySelector('[data-dice-texture="glitter"]').getAttribute('aria-pressed') === 'true');
-  const color = ui.querySelector('input[type="color"]');
+  const glitter = ui.querySelector('[aria-label="Блёстки кубиков"]');
+  glitter.value = 'gold'; glitter.dispatchEvent(new window.Event('change'));
+  const mix = ui.querySelector('[aria-label="Смешение цветов кубиков"]');
+  mix.value = 'swirl'; mix.dispatchEvent(new window.Event('change'));
+  const color2 = ui.querySelector('[aria-label="Второй цвет кубиков"]');
+  color2.value = '#245abc'; color2.dispatchEvent(new window.Event('input'));
+  check('стили костей: второй цвет и блёстки настраиваются независимо от текстуры', () => !color2.disabled && styles.loadDiceAppearance().glitter === 'gold' && styles.loadDiceAppearance().colorMix === 'swirl' && styles.loadDiceAppearance().color2 === '#245abc');
+  const color = ui.querySelector('[aria-label="Цвет кубиков"]');
   color.value = '#8d32c9'; color.dispatchEvent(new window.Event('input'));
   check('стили костей: выбор набора, материала и цвета сохраняется', () => {
     const a = styles.loadDiceAppearance(); return a.model === 'faceted' && a.material === 'transparent' && a.color === '#8d32c9' && a.texture === 'glitter';
@@ -923,7 +935,7 @@ check('демо: у связей есть типы', () => {
   localStorage.setItem('emberkeeper.dice.public', '1');
   diceFeature.presentRoll(diceFeature.rollFormula('d6', { rng: () => 0 }));
   await new Promise(r => setTimeout(r, 30));
-  check('стили костей: выбранное оформление передаётся с публичным броском', () => sent.length === 1 && sent[0].appearance.model === 'faceted' && sent[0].appearance.material === 'transparent' && sent[0].appearance.color === '#8d32c9' && sent[0].appearance.texture === 'glitter');
+  check('стили костей: выбранное оформление передаётся с публичным броском', () => sent.length === 1 && sent[0].appearance.model === 'faceted' && sent[0].appearance.material === 'transparent' && sent[0].appearance.color === '#8d32c9' && sent[0].appearance.texture === 'glitter' && sent[0].appearance.glitter === 'gold' && sent[0].appearance.colorMix === 'swirl' && sent[0].appearance.color2 === '#245abc' && sent[0].appearance.random === true);
   window.__emberLive = previous; ui.remove();
   localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
 }

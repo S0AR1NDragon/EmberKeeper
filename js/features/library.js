@@ -2,7 +2,7 @@
 // EmberKeeper · библиотека dnd.su: поиск, фильтры, статьи, статблоки
 // ============================================================
 
-import { el, icon, artIcon, debounce, imageToDataURL } from '../core/util.js';
+import { el, icon, artIcon, debounce, imageToDataURL, uid } from '../core/util.js';
 import { btn, iconBtn, badge, chips, segmented, emptyState, openModal, toast, copy, select, input } from '../core/ui.js';
 import { App, bus, flush } from '../core/store.js';
 import { quickRoll, parseFormula } from './dice.js';
@@ -46,7 +46,7 @@ export function monsterDefaultImage(m) {
 }
 export function monsterImage(m, edition = '', campaign = App.c) {
   const stored = campaign?.meta?.monsterImages?.[monsterImageKey(m, edition)];
-  return typeof stored === 'string' && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(stored) ? stored : monsterDefaultImage(m);
+  return typeof stored === 'string' && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(stored) ? stored : (m.image || monsterDefaultImage(m));
 }
 
 // Картинки принадлежат кампании, входят в резервную копию и не меняют справочник.
@@ -587,7 +587,7 @@ export function renderLibrary(view, header, opts = {}) {
     }
 
     const foot = el('div', { class: 'detail-actions' },
-      btn('На карту', { icon: 'map', cls: 'primary', onClick: () => addMonsterToMap(m, state.ed) }),
+      btn('Добавить в мой бестиарий', { icon: 'plus', cls: 'primary', onClick: () => { const copy = addMonsterToBestiary(m, state.ed); if (copy) toast(`«${copy.n}» добавлен в бестиарий`, {type:'ok'}); } }),
       btn('В инициативу', { icon: 'clash', onClick: () => addMonsterToInit(m) }),
       btn('Своя версия', { icon: 'edit', onClick: () => openHomebrewFrom(m) }),
     );
@@ -902,14 +902,31 @@ export function classFeaturesByLevel(feats) {
 
 // ---------------- действия из статьи ----------------
 
+export function addMonsterToBestiary(m, edition = '') {
+  const c = App.c;
+  if (!c) return null;
+  const source = `${edition}|${m.n}`;
+  let copy = (c.homebrew || []).find(x => x.librarySource === source);
+  if (copy) return copy;
+  copy = { ...structuredClone(m), id: uid('hb_'), librarySource: source, from: m.n };
+  c.homebrew ||= []; c.homebrew.push(copy);
+  const image = monsterImage(m, edition, c);
+  c.meta.monsterImages ||= {}; c.meta.monsterImages[monsterImageKey(copy)] = image;
+  c.saveMeta(); c.saveHomebrew(); bus.emit('homebrew:changed');
+  return copy;
+}
+
 export function addMonsterToMap(m, edition = '') {
   const c = App.c;
   if (!c) return;
+  const record = (c.homebrew || []).find(x => x.id === m.id) || addMonsterToBestiary(m, edition);
+  if (!record) return;
+  m = record;
   const map = c.activeMap;
   if (!map) return;
   const { newToken } = window.__emberModel;
   const t = newToken({
-    name: m.n, type: 'mob', refId: m.n, image: monsterImage(m, edition, c),
+    name: m.n, type: 'mob', refId: m.id, image: monsterImage(m, edition, c),
     hp: m.hp || 10, maxHp: m.hp || 10, ac: m.ac || 10, init: m.init || 0,
     cells: m.size === 'Большой' ? 2 : m.size === 'Огромный' ? 3 : m.size === 'Громадный' ? 4 : 1,
     color: MONSTER_COLORS[m.mt] || '#7c2a2c',

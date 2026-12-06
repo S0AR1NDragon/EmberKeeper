@@ -274,16 +274,16 @@ await test('бросок игрока виден мастеру', async () => {
 
 await test('кубики передаются всем с исходными значениями и проверяются сервером', async () => {
   player.clear(); dm.clear();
-  dm.send({ type: 'dice', id: 'visual-test', formula: 'd20+2d6', total: 22, appearance: { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'galaxy' }, dice: [
+  dm.send({ type: 'dice', id: 'visual-test', formula: 'd20+2d6', total: 22, appearance: { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'galaxy', glitter: 'gold', colorMix: 'swirl', color2: '#245abc', random: true }, dice: [
     { sides: 20, value: 15 }, { sides: 6, value: 3 }, { sides: 6, value: 4 }, { sides: 6, value: 999 },
   ] });
   const roll = await player.wait('dice', 2500, m => m.id === 'visual-test');
   assert.deepEqual(roll.dice, [{ sides: 20, value: 15 }, { sides: 6, value: 3 }, { sides: 6, value: 4 }]);
   assert.equal(roll.total, 22);
-  assert.deepEqual(roll.appearance, { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'galaxy' });
+  assert.deepEqual(roll.appearance, { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'galaxy', glitter: 'gold', colorMix: 'swirl', color2: '#245abc', random: true });
   dm.send({ type: 'dice', id: 'bad-style', formula: 'd6', total: 1, dice: [{ sides: 6, value: 1 }], appearance: { preset: '__proto__', model: 'bad', material: 'bad', color: 'red' } });
   const sanitized = await player.wait('dice', 2500, m => m.id === 'bad-style');
-  assert.deepEqual(sanitized.appearance, { model: 'soft', material: 'opaque', color: '#e9e0cd', texture: 'plain' });
+  assert.deepEqual(sanitized.appearance, { model: 'soft', material: 'opaque', color: '#e9e0cd', texture: 'plain', glitter: 'none', colorMix: 'single', color2: '#4e62ba', random: false });
 });
 
 await test('d100 и подсветка преимущества и помехи передаются без потерь', async () => {

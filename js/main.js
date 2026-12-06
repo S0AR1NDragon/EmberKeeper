@@ -25,7 +25,7 @@ const NAV = [
   { id: 'home', label: 'Пульт', icon: 'home', group: 'Стол' },
   { id: 'map', label: 'Карта', icon: 'map', group: 'Стол' },
   { id: 'initiative', label: 'Инициатива', icon: 'clash', group: 'Стол' },
-  { id: 'table', label: 'Экран игроков', icon: 'screen', group: 'Стол' },
+  { id: 'table', label: 'Управление экраном', icon: 'screen', group: 'Стол' },
   { id: 'heroes', label: 'Герои', icon: 'user', group: 'Персонажи' },
   { id: 'npcs', label: 'НПС', icon: 'users', group: 'Персонажи' },
   { id: 'relations', label: 'Связи', icon: 'link', group: 'Персонажи' },
@@ -514,6 +514,14 @@ async function bootApp() {
     }));
     boot?.remove();
     return;
+  }
+
+  // The projection publisher belongs to the master, not to the display/preview.
+  if (!location.hash.startsWith('#/player')) {
+    const [{ startProjectionSync }, { campaignSnapshot, projectionSnapshot }] = await Promise.all([
+      import('./features/table.js'), import('./features/live.js'),
+    ]);
+    startProjectionSync(campaignSnapshot, projectionSnapshot);
   }
 
   window.__bootStage = 'построение меню';

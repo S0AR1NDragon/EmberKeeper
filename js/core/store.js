@@ -6,6 +6,35 @@
 import { db, settings } from './db.js';
 import { uid, deepClone, nowISO } from './util.js';
 
+// Preserve old maps: reconstruct missing campaign records instead of losing tokens.
+export function linkLegacyMapTokens(c) {
+  let changed = false;
+  for (const map of c.maps || []) for (const t of map.tokens || []) {
+    const type = t.type === 'player' ? 'player' : t.type === 'npc' ? 'npc' : 'mob';
+    const list = type === 'player' ? c.heroes : type === 'npc' ? c.npcs : c.homebrew;
+    let record = list.find(x => x.id === t.refId);
+    if (!record && type === 'mob') record = list.find(x => x.n === (t.refId || t.name));
+    if (!record) {
+      if (type === 'player') record = { ...newHero(t.name), hp:t.hp, maxHp:t.maxHp, ac:t.ac, portrait:t.image || '' };
+      else if (type === 'npc') record = { ...newNpc(t.name), hp:t.hp, ac:t.ac, portrait:t.image || '' };
+      else record = { id:uid('hb_'), n:t.name || 'Существо', mt:'Монстр', size:'Средний', cr:'0', hp:t.maxHp || t.hp || 10, ac:t.ac || 10, init:t.init || 0, image:t.image || '', sections:[] };
+      list.push(record); changed = true;
+    }
+    if (t.type !== type || t.refId !== record.id) { t.type=type; t.refId=record.id; changed=true; }
+  }
+  // Older generator lists held free-form creatures; turn them into reusable records.
+  for (const map of c.maps || []) for (const entry of map.dungeon?.settings?.creatureList || []) {
+    if (!entry?.name) continue;
+    let record = c.homebrew.find(m => m.id === entry.refId) || c.homebrew.find(m => m.n === entry.name);
+    if (!record) { record = {id:uid('hb_'), n:entry.name, mt:'Монстр', size:'Средний', cr:'0', hp:entry.hp || 10, ac:entry.ac || 10, image:entry.image || '', sections:[]}; c.homebrew.push(record); changed=true; }
+    if (entry.refId !== record.id) { entry.refId=record.id; changed=true; }
+  }
+  return changed;
+}
+export function hasMapToken(c, type, id) {
+  return (c.maps || []).some(m => (m.tokens || []).some(t => t.type === type && t.refId === id));
+}
+
 // Одноразовое обновление только встроенной демонстрационной кампании.
 const DEMO_PORTRAITS = {
   'Серена Дюбуа': 'assets/img/demo/serena.jpg',
@@ -297,6 +326,7 @@ export class Campaign {
     this.sessions = sessions || [];
     this.clues = clues || [];
     this.date = date || { date: '', time: '', weather: '', note: '' };
+    if (linkLegacyMapTokens(this)) { this.saveMaps(); this.saveHeroes(); this.saveNpcs(); this.saveHomebrew(); }
   }
 
   _save(key, value) {

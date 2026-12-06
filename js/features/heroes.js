@@ -9,7 +9,7 @@ import {
   btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog,
   promptDialog, field, input, textarea, badge, emptyState, contextMenu,
 } from '../core/ui.js';
-import { App, bus, newHero } from '../core/store.js';
+import { App, bus, newHero, hasMapToken } from '../core/store.js';
 import { quickRoll, openDiceTray, rollInitiative } from './dice.js';
 
 const ABIL = [
@@ -542,7 +542,8 @@ export function renderHeroes(view, header) {
       { sep: true },
       { icon: 'trash', label: 'Удалить', danger: true, onClick: async () => {
         if (await confirmDialog({ title: 'Удалить героя?', text: h.name, danger: true, ok: 'Удалить' })) {
-          c.heroes = c.heroes.filter(x => x.id !== h.id);
+          if (hasMapToken(c, 'player', h.id)) { toast('Сначала уберите все фишки с карт', { type: 'warn' }); return; }
+            c.heroes = c.heroes.filter(x => x.id !== h.id);
           c.saveHeroes(); state.id = c.heroes[0]?.id; drawList(); drawSheet();
         }
       } },

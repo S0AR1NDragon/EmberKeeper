@@ -253,12 +253,35 @@ await test('3D: три готовые формы, материалы и пров
   assert.equal(Object.keys(styles.DICE_TEXTURES).length, 8);
   assert.equal(styles.normalizeDiceAppearance({ texture: 'galaxy' }).texture, 'galaxy');
   assert.equal(styles.normalizeDiceAppearance({ texture: '__proto__' }).texture, 'plain');
+  assert.equal(styles.normalizeDiceAppearance({ glitter: 'gold', colorMix: 'swirl', color2: '#ABCDEF' }).color2, '#abcdef');
+  assert.equal(styles.normalizeDiceAppearance({ glitter: '__proto__', colorMix: 'evil', color2: 'url(evil)' }).glitter, 'none');
+  assert.equal(styles.normalizeDiceAppearance({ colorMix: 'evil' }).colorMix, 'single');
   assert.ok(styles.DICE_MATERIALS.transparent.opacity < 1);
   assert.ok(styles.DICE_MATERIALS.metallic.metalness > 0.7);
   assert.deepEqual(styles.normalizeDiceAppearance({ preset: '__proto__', model: 'fake', material: 'bad', color: 'url(evil)' }), styles.DEFAULT_DICE_STYLE);
-  assert.deepEqual(styles.normalizeDiceAppearance({ preset: 'amethyst', model: 'faceted' }), { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'plain' });
+  assert.deepEqual(styles.normalizeDiceAppearance({ preset: 'amethyst', model: 'faceted' }), { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'plain', glitter: 'none', colorMix: 'single', color2: '#4e62ba', random: false });
   const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-  for (const file of ['js/core/dice-styles.js', 'js/core/dice-textures.js', 'js/core/dice-carved.js', 'assets/vendor/FontLoader.js', 'assets/vendor/dice-fonts/helvetiker_regular.js', 'assets/vendor/dice-fonts/gentilis_regular.js', 'assets/vendor/dice-fonts/optimer_bold.js']) assert.ok(sw.includes(file));
+  for (const [name, item] of Object.entries(styles.DICE_TEXTURES)) {
+    if (name === 'plain') { assert.equal(item.image, null); continue; }
+    const relative = `assets/img/dice-textures/${name}.jpg`;
+    assert.ok(item.image.endsWith(relative), `URL текстуры ${name}`);
+    assert.ok(fs.statSync(path.join(ROOT, relative)).size > 10000, `изображение текстуры ${name}`);
+    assert.ok(sw.includes(relative), `текстура ${name} доступна офлайн`);
+  }
+  for (const file of ['js/core/dice-styles.js', 'js/core/dice-textures.js', 'js/core/dice-glitter.js', 'js/core/dice-carved.js', 'assets/vendor/FontLoader.js', 'assets/vendor/dice-fonts/helvetiker_regular.js', 'assets/vendor/dice-fonts/gentilis_regular.js', 'assets/vendor/dice-fonts/optimer_bold.js']) assert.ok(sw.includes(file));
+});
+
+await test('3D: случайный вид индивидуален, воспроизводим и не меняет настройки', async () => {
+  const { diceAppearanceForDie, normalizeDiceAppearance, DICE_MODELS, DICE_MATERIALS, DICE_TEXTURES } = await import('../js/core/dice-styles.js');
+  const original = normalizeDiceAppearance({ random: true, model: 'sharp', glitter: 'gold' });
+  const results = Array.from({ length: 24 }, (_, i) => diceAppearanceForDie(original, 'roll-123', i));
+  assert.deepEqual(results, Array.from({ length: 24 }, (_, i) => diceAppearanceForDie(original, 'roll-123', i)));
+  assert.notDeepEqual(results, Array.from({ length: 24 }, (_, i) => diceAppearanceForDie(original, 'roll-456', i)));
+  for (const key of ['model', 'material', 'texture', 'color']) assert.ok(new Set(results.map(v => v[key])).size > 1, `${key} не меняется`);
+  for (const style of results) { assert.ok(Object.hasOwn(DICE_MODELS, style.model) && Object.hasOwn(DICE_MATERIALS, style.material) && Object.hasOwn(DICE_TEXTURES, style.texture)); assert.match(style.color, /^#[0-9a-f]{6}$/); assert.equal(style.glitter, 'gold'); }
+  assert.equal(original.model, 'sharp');
+  assert.deepEqual(diceAppearanceForDie({ random: false, model: 'sharp' }, 'seed', 1), normalizeDiceAppearance({ random: false, model: 'sharp' }));
+  assert.equal(normalizeDiceAppearance({ random: 'true' }).random, false);
 });
 
 await test('3D: цифра вырезана в поверхности и имеет дно и боковые стенки', async () => {
@@ -269,6 +292,9 @@ await test('3D: цифра вырезана в поверхности и име�
   const carved = carvedDieGeometry(die, 0.12, [{ faceIndex: index, value: 8, winning: true, center: face.center, size: 0.9 }], 'helvetiker');
   assert.ok(carved.winner.attributes.position.count > 6);
   assert.ok(carved.walls.attributes.position.count > 0, 'у гравировки есть отдельные стенки из материала кубика');
+  assert.ok(carved.outlineDark.attributes.position.count > 0 && carved.outlineLight.attributes.position.count > 0, 'у цифры есть двойной контрастный контур');
+  assert.equal(carved.outlineDark.attributes.engravingNormal.count, carved.outlineDark.attributes.position.count);
+  assert.equal(carved.outlineLight.attributes.engravingNormal.count, carved.outlineLight.attributes.position.count);
   const p = carved.winner.attributes.position;
   const a = new THREE.Vector3().fromBufferAttribute(p, 0), b = new THREE.Vector3().fromBufferAttribute(p, 1), c = new THREE.Vector3().fromBufferAttribute(p, 2);
   const center = a.clone().add(b).add(c).divideScalar(3);
@@ -281,6 +307,34 @@ await test('3D: цифра вырезана в поверхности и име�
   const pWall = carved.walls.attributes.position;
   const distances = Array.from({ length: pWall.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(pWall, i).sub(face.center).dot(face.normal));
   assert.ok(Math.min(...distances) < -0.07 && Math.max(...distances) > -0.001, 'есть дно и стенки настоящей выемки');
+});
+
+await test('3D: высота одно- и двузначных цифр согласована для всех трёх шрифтов', async () => {
+  const { geometry, faces } = await import('../js/core/dice-webgl.js');
+  const { carvedDieGeometry } = await import('../js/core/dice-carved.js');
+  const die = geometry(6), fs = faces(die), index = fs.findIndex(f => f.normal.z > .9);
+  for (const font of ['helvetiker', 'gentilis', 'optimer']) {
+    const heights = [];
+    for (const value of [0, 1, 2, 3, 4, 5, 7, 8, 10, 11, 12, 19, 20, 90]) {
+      const geo = carvedDieGeometry(die, .12, [{ faceIndex: index, value, winning: true, center: fs[index].center, size: .7 }], font).winner;
+      geo.computeBoundingBox(); heights.push(geo.boundingBox.max.y - geo.boundingBox.min.y);
+      assert.ok(geo.boundingBox.max.x - geo.boundingBox.min.x <= .7 * 1.18 + .0001, `${font} ${value} не помещается по ширине`);
+    }
+    assert.ok(Math.min(...heights) / Math.max(...heights) > .9, `${font}: высота цифр слишком различается`);
+  }
+});
+
+await test('3D: блёстки — геометрические включения на поверхности и внутри, воспроизводимые по seed', async () => {
+  const { geometry } = await import('../js/core/dice-webgl.js');
+  const { carvedDieGeometry } = await import('../js/core/dice-carved.js');
+  const { glitterGeometry } = await import('../js/core/dice-glitter.js');
+  const shell = carvedDieGeometry(geometry(6), .12, [], 'helvetiker').shell;
+  const outer = glitterGeometry(shell, 'gold', 14), repeated = glitterGeometry(shell, 'gold', 14), inner = glitterGeometry(shell, 'gold', 14, true);
+  assert.equal(outer.attributes.position.count, 270 * 6);
+  assert.equal(inner.attributes.position.count, 160 * 6);
+  assert.deepEqual(outer.attributes.position.array, repeated.attributes.position.array);
+  assert.notDeepEqual(inner.attributes.position.array, outer.attributes.position.array);
+  assert.equal(outer.attributes.color.count, outer.attributes.position.count);
 });
 
 await test('rollFormula: 10000 бросков d6 в диапазоне, распределение ровное', () => {
@@ -1054,9 +1108,23 @@ await test('особые рамки: только для нужной формы
   const { specialFramePortraitRadius, REMAINS_STYLES, remainsStyle, remainsRotation, remainsFlip } = await import('../js/core/token-art.js');
   for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
     const t = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
-    assert.ok(specialFramePortraitRadius(t, 40) * (f.size || 2.9) <= 82.01, f.value);
+    const radius = specialFramePortraitRadius(t, 40);
+    assert.ok(radius >= 28.799 && radius <= 40, `${f.value}: портрет не должен чрезмерно уменьшаться или выходить за фишку`);
   }
   assert.equal(specialFramePortraitRadius({ type: 'mob' }, 40), 40);
+  assert.equal(specialFramePortraitRadius({ role: 'enemy', specialFrame: 'boss-dragon' }, 40), specialFramePortraitRadius({ role: 'enemy', specialFrame: 'boss-glacier' }, 40));
+  const beforeImage = globalThis.Image;
+  try {
+    globalThis.Image = class { set src(value) { this.url = value; this.onload(); } };
+    for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
+      let rectangle;
+      const ctx = { drawImage(...args) { rectangle = args.slice(1); } };
+      const token = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
+      assert.equal(drawSpecialFrame(ctx, token, 80, 80, 40), true);
+      assert.deepEqual(rectangle.map(n => Math.round(n * 1000) / 1000), [39, 39, 82, 82], f.value);
+    }
+  } finally { if (beforeImage === undefined) delete globalThis.Image; else globalThis.Image = beforeImage; }
+
   assert.equal(remainsStyle({ id: 'x', cells: 1 }).group, 'medium');
   assert.equal(remainsStyle({ id: 'x', cells: 2 }).group, 'large');
   assert.equal(remainsStyle({ id: 'x', cells: 3 }).group, 'huge');
@@ -1318,6 +1386,40 @@ await test('зрение вырезается из слоя тумана, а н�
     doc.tokens[0].x = 6; renderer.paint();
     assert.equal(seesPoint(renderer.state.sight[0], 8, 3.5), true);
     renderer.destroy();
+  } finally { Object.assign(globalThis, old); }
+});
+
+await test('аура видна в обзоре независимо от видимости токена, но не раскрывает скрытых токенов', async () => {
+  const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
+  try {
+    const calls = [];
+    const context = new Proxy({}, { get(t, p) {
+      if (p in t) return t[p];
+      if (p === 'createRadialGradient' || p === 'createLinearGradient') return () => ({ addColorStop() {} });
+      if (p === 'measureText') return () => ({ width: 20 });
+      return (...args) => { calls.push([p, ...args]); };
+    }, set(t, p, v) { t[p] = v; return true; } });
+    globalThis.window = { devicePixelRatio: 1, matchMedia: () => ({ matches: true }) };
+    globalThis.document = { documentElement: {}, createElement: () => ({ width: 0, height: 0, getContext: () => context, toDataURL: () => '' }) };
+    globalThis.getComputedStyle = () => ({ getPropertyValue: () => '' });
+    globalThis.ResizeObserver = class { observe() {} disconnect() {} };
+    globalThis.Image = class { constructor() { this.complete = false; } };
+    const canvas = { getContext: () => context, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+    const { createMapRenderer, sightCoverage } = await import('../js/features/map.js');
+    for (const asPlayer of [false, true]) {
+      const enemy = { id: 'enemy', name: 'Враг', type: 'npc', x: 10, y: 2, cells: 1, auraOn: true, auraAnimated: false, auraStyle: 'fill', auraColor: '#ff0000', auraFt: 20 };
+      const doc = { cols: 20, rows: 15, gridSize: 40, feetPerCell: 5, fogOn: true, visionMode: true, gridVisible: false, layers: {}, tokens: [{ id: 'hero', name: 'Герой', type: 'player', x: 2, y: 2, cells: 1, visionFt: 30 }, enemy], walls: [], props: [], templates: [], lights: [] };
+      const renderer = createMapRenderer(canvas, { doc, asPlayer, view: { zoom: 1, ox: 0, oy: 0 } });
+      assert.equal(sightCoverage(enemy, renderer.state.sight).any, false);
+      calls.length = 0; renderer.paint();
+      assert.ok(calls.some(([name, x, y]) => name === 'translate' && x === 420 && y === 100), 'аура рисуется, хотя фишка вне обзора');
+      assert.ok(calls.some(([name]) => name === 'clip'), 'аура ограничена полем зрения');
+      if (asPlayer) {
+        enemy.hidden = true; calls.length = 0; renderer.paint();
+        assert.ok(!calls.some(([name, x, y]) => name === 'translate' && x === 420 && y === 100), 'скрытая мастером фишка не раскрывается');
+      }
+      renderer.destroy();
+    }
   } finally { Object.assign(globalThis, old); }
 });
 
@@ -1697,6 +1799,411 @@ await test('образцы статей: метаданные, текст и б�
       assert.doesNotMatch(detail.textContent, /document\.addEventListener|const COMPENDIUM/);
     }
   } finally { mod.default.data = prev.data; mod.default.index = prev.index; Object.assign(globalThis, old); dom.window.close(); }
+});
+
+await test('модульное подземелье: стартовые формы, открытые проходы и стены без пересечений', async () => {
+  const { DUNGEON_MODULES, createDungeonMap, attachDungeonModule, dungeonBounds } = await import(moduleUrl('js/core/dungeon.js'));
+  assert.ok(DUNGEON_MODULES.length >= 16);
+  assert.ok(DUNGEON_MODULES.find(m => m.id === 'boss').cells.length >= 100);
+  for (const m of DUNGEON_MODULES) {
+    const map = createDungeonMap(m.id);
+    assert.equal(map.dungeon.rooms.length, 1);
+    assert.equal(map.dungeon.exits.length, m.exits.length);
+    assert.ok(map.walls.length > 0);
+    assert.ok(dungeonBounds(map.dungeon));
+    const exit = map.dungeon.exits[0], before = map.dungeon.cells.length;
+    assert.equal(attachDungeonModule(map, exit.id, 'small', { random: () => .5 }).ok, true);
+    assert.equal(map.dungeon.rooms.length, 2);
+    const edge = [
+      [exit.x, exit.y, exit.x + 1, exit.y], [exit.x + 1, exit.y, exit.x + 1, exit.y + 1],
+      [exit.x, exit.y + 1, exit.x + 1, exit.y + 1], [exit.x, exit.y, exit.x, exit.y + 1],
+    ][exit.dir];
+    assert.ok(!map.walls.some(w => [w.x1,w.y1,w.x2,w.y2].every((v,i)=>v===edge[i])), 'соединение не перекрыто стеной');
+    assert.equal(map.dungeon.exits.length, m.exits.length - 1 + 3);
+    assert.equal(map.dungeon.cells.length, before + DUNGEON_MODULES.find(m=>m.id==='small').cells.length);
+    assert.equal(new Set(map.dungeon.cells.map(c => c.join(','))).size, map.dungeon.cells.length);
+    assert.equal(attachDungeonModule(map, exit.id).ok, false);
+    assert.ok(map.dungeon.cells.every(([x,y]) => map.fog[`${x},${y}`]));
+    assert.ok(map.tokens.every(t => map.dungeon.cells.some(([x,y]) => t.x === x && t.y === y)));
+    assert.ok(map.props.every(t => map.dungeon.cells.some(([x,y]) => t.x === x && t.y === y)));
+    assert.deepEqual(JSON.parse(JSON.stringify(map)).dungeon, map.dungeon);
+  }
+});
+
+await test('изображения модулей сохраняют собственный контур и поворачиваются с комнатой', async () => {
+  const { DUNGEON_MODULES, createDungeonMap, attachDungeonModule } = await import(moduleUrl('js/core/dungeon.js'));
+  for (const mod of DUNGEON_MODULES) {
+    assert.ok(fs.existsSync(path.join(ROOT, 'assets/img/dungeon/shaped', `${mod.art}.webp`)), mod.id);
+    const map=createDungeonMap(mod.id), room=map.dungeon.rooms[0];
+    assert.equal(room.art.name, mod.art); assert.equal(room.art.size, mod.artSize);
+    assert.equal(room.art.rotation, 0);
+    assert.ok(room.cells.every(([x,y]) => x >= room.art.cx-room.art.size/2 && x+1 <= room.art.cx+room.art.size/2 && y >= room.art.cy-room.art.size/2 && y+1 <= room.art.cy+room.art.size/2), mod.id);
+    assert.deepEqual(JSON.parse(JSON.stringify(map)).dungeon.rooms[0].art,room.art);
+  }
+  const seen=new Set();
+  for (const value of [0, .26, .51, .76]) {
+    const map=createDungeonMap('boss'), exit=map.dungeon.exits[0];
+    const added=attachDungeonModule(map,exit.id,'small',{populate:false,random:()=>value});
+    assert.equal(added.ok,true);
+    const art=map.dungeon.rooms.at(-1).art;
+    seen.add(art.rotation);
+    assert.ok(map.dungeon.rooms.at(-1).cells.every(([x,y]) => x >= art.cx-art.size/2 && x+1 <= art.cx+art.size/2 && y >= art.cy-art.size/2 && y+1 <= art.cy+art.size/2));
+  }
+  assert.ok(seen.size>=2,'при размещении сохраняется поворот изображения');
+});
+
+await test('коридоры имеют только два прохода, перекрёстки и тупики отличаются по устройству', async () => {
+  const { createDungeonMap, attachDungeonModule } = await import(moduleUrl('js/core/dungeon.js'));
+  for (const id of ['short','corridor','corner']) {
+    const map=createDungeonMap('small'), exit=map.dungeon.exits[0], count=map.dungeon.exits.length;
+    assert.equal(attachDungeonModule(map,exit.id,id,{populate:false,random:()=>0}).ok,true);
+    assert.equal(map.dungeon.exits.length,count, 'один вход и один выход');
+    assert.equal(map.dungeon.exits.filter(e=>e.roomId===map.dungeon.rooms.at(-1).id).length,1);
+  }
+  const map=createDungeonMap('small'), exit=map.dungeon.exits[0];
+  assert.equal(attachDungeonModule(map,exit.id,'cross',{populate:false,random:()=>0}).ok,true);
+  assert.equal(map.dungeon.exits.filter(e=>e.roomId===map.dungeon.rooms.at(-1).id).length,3);
+  const last=createDungeonMap('small'); last.dungeon.exits=[last.dungeon.exits[0]];
+  const only=last.dungeon.exits[0];
+  assert.equal(attachDungeonModule(last,only.id,'deadend',{populate:false,random:()=>0}).ok,false);
+  assert.equal(last.dungeon.exits[0].id,only.id);
+  const branching=createDungeonMap('small'), entry=branching.dungeon.exits[0];
+  assert.equal(attachDungeonModule(branching,entry.id,'deadend',{populate:false,random:()=>0}).ok,true);
+  assert.equal(branching.dungeon.exits.length,3);
+});
+
+await test('настройки существ и сундуков, безопасные комнаты и расположение у стен', async () => {
+  const { createDungeonMap, attachDungeonModule, dungeonSettings }=await import(moduleUrl('js/core/dungeon.js'));
+  const map=createDungeonMap('small');
+  map.dungeon.settings=dungeonSettings({ creatures:true,chests:true,minCreatures:2,maxCreatures:2,creatureList:[{refId:'hb_guard',name:'Страж',hp:137,ac:18,image:'custom.png'}] });
+  const result=attachDungeonModule(map,map.dungeon.exits[0].id,'workshop',{random:()=>.99});
+  assert.equal(result.ok,true); assert.equal(map.tokens.length,2); assert.ok(map.props.length>0);
+  assert.ok(map.tokens.every(t=>t.refId==='hb_guard' && t.name==='Страж' && t.hp===137 && t.maxHp===137 && t.ac===18 && t.image==='custom.png'));
+  const room=map.dungeon.rooms.at(-1), cells=new Set(room.cells.map(c=>c.join(',')));
+  for (const p of map.props) assert.ok([[0,-1],[1,0],[0,1],[-1,0]].some(([dx,dy])=>!cells.has(`${p.x+dx},${p.y+dy}`)), 'сундук расположен у границы');
+  const before=map.tokens.length;
+  assert.equal(attachDungeonModule(map,map.dungeon.exits[0].id,'refuge',{random:()=>.99}).ok,true);
+  assert.equal(map.tokens.length,before); assert.equal(map.dungeon.rooms.at(-1).safe,true);
+  map.dungeon.settings=dungeonSettings({creatures:false,chests:false,minCreatures:4,maxCreatures:4});
+  const objects=map.props.length;
+  assert.equal(attachDungeonModule(map,map.dungeon.exits[0].id,'small',{random:()=>.99}).ok,true);
+  assert.equal(map.tokens.length,before); assert.equal(map.props.length,objects);
+  assert.deepEqual(JSON.parse(JSON.stringify(map)).dungeon.settings,map.dungeon.settings);
+  assert.equal(dungeonSettings({creatureList:[]}).creatureList.length,0);
+});
+
+await test('единый декор остаётся внутри повёрнутых комнат и не занимает проходы или существ', async () => {
+  const { DUNGEON_MODULES, createDungeonMap, attachDungeonModule, dungeonDecor } = await import(moduleUrl('js/core/dungeon.js'));
+  for (const mod of DUNGEON_MODULES) for (const value of [0,.26,.51,.76]) {
+    const map=createDungeonMap('boss');
+    map.dungeon.settings={ creatures:true, chests:true, minCreatures:3, maxCreatures:3, creatureList:[{refId:'hb_guard',name:'Страж',hp:10,ac:10}] };
+    const result=attachDungeonModule(map,map.dungeon.exits[0].id,mod.id,{random:()=>value});
+    if (!result.ok) continue;
+    const room=map.dungeon.rooms.at(-1), cells=new Set(room.cells.map(c=>c.join(','))), decor=dungeonDecor(room);
+    assert.deepEqual(decor,dungeonDecor(JSON.parse(JSON.stringify(room))));
+    for (const item of decor) for(let y=item.y;y<item.y+item.size;y++) for(let x=item.x;x<item.x+item.size;x++) {
+      assert.ok(cells.has(`${x},${y}`),mod.id);
+      if(item.solid) {
+        assert.ok(Number.isInteger(item.side) && item.side >= 0 && item.side < 4, 'мебель привязана к стене');
+        assert.ok(!map.dungeon.exits.some(e=>e.x===x&&e.y===y),mod.id);
+        assert.ok(!map.tokens.some(t=>t.x===x&&t.y===y),mod.id);
+        assert.ok(!map.props.some(t=>t.x===x&&t.y===y),mod.id);
+      }
+    }
+  }
+});
+
+await test('декорации различаются по назначению комнат, фонтаны стоят у стены', async () => {
+  const { createDungeonMap, dungeonDecor }=await import(moduleUrl('js/core/dungeon.js'));
+  for (const [id,expected] of [['boss',['statue','fountain','skeleton','web']], ['crypt',['sarcophagus','skeleton','web']], ['refuge',['bedroll']], ['workshop',['workbench','library']]]) {
+    const room=createDungeonMap(id).dungeon.rooms[0], decor=dungeonDecor(room), cells=new Set(room.cells.map(c=>c.join(',')));
+    for (const name of expected) assert.ok(decor.some(d=>d.name===name),`${id}: ${name}`);
+    for (const skeleton of decor.filter(d=>d.name==='skeleton')) assert.equal(skeleton.size,2, 'скелет в человеческом масштабе');
+    for (const d of decor) {
+      assert.ok(fs.existsSync(path.join(ROOT,'assets/img/dungeon/decor',`${d.name}.webp`)),d.name);
+      if (d.name==='fountain') {
+        const [dx,dy]=[[0,-1],[1,0],[0,1],[-1,0]][d.side];
+        const edge=d.side===0 ? [[d.x,d.y],[d.x+1,d.y]] : d.side===1 ? [[d.x+1,d.y],[d.x+1,d.y+1]] : d.side===2 ? [[d.x,d.y+1],[d.x+1,d.y+1]] : [[d.x,d.y],[d.x,d.y+1]];
+        assert.ok(edge.every(([x,y])=>!cells.has(`${x+dx},${y+dy}`)));
+      }
+    }
+  }
+});
+
+await test('статуи поворачиваются внутрь и близкие пары смотрят друг на друга', async () => {
+  const {createDungeonMap,dungeonDecor}=await import(moduleUrl('js/core/dungeon.js'));
+  const angles=new Set(); let pairs=0;
+  for (const id of ['shrine','boss','crypt','large','hall']) for(let variant=0;variant<5;variant++) {
+    const room={...createDungeonMap(id).dungeon.rooms[0],variant}, decor=dungeonDecor(room), statues=decor.filter(d=>d.name==='statue');
+    const cells=new Set(room.cells.map(c=>c.join(',')));
+    assert.deepEqual(decor,dungeonDecor(JSON.parse(JSON.stringify(room))));
+    for(const s of statues) {
+      assert.equal(s.angle%45,0); angles.add(s.angle);
+      const rad=s.angle*Math.PI/180, dx=-Math.sin(rad),dy=Math.cos(rad),x=s.x+s.size/2,y=s.y+s.size/2;
+      assert.ok(cells.has(`${Math.floor(x+dx*s.size*.75)},${Math.floor(y+dy*s.size*.75)}`),`${id}: статуя обращена к стене`);
+      const peer=statues.find(t=>t!==s && Math.hypot(t.x-s.x,t.y-s.y)<=5);
+      if(peer) { const tx=peer.x-s.x,ty=peer.y-s.y; assert.ok((dx*tx+dy*ty)/Math.hypot(tx,ty)>.7,`${id}: пара не обращена друг к другу`); pairs++; }
+    }
+  }
+  assert.ok(angles.size>=4); assert.ok(pairs>=2);
+});
+
+await test('пять воспроизводимых вариантов, тюрьма и большой зал босса', async () => {
+  const { DUNGEON_MODULES,createDungeonMap,dungeonDecor }=await import(moduleUrl('js/core/dungeon.js'));
+  for (const mod of DUNGEON_MODULES) {
+    const map=createDungeonMap(mod.id), room=map.dungeon.rooms[0];
+    assert.ok(Number.isInteger(room.variant)&&room.variant>=0&&room.variant<5);
+    const variants=Array.from({length:5},(_,variant)=>JSON.stringify(dungeonDecor({...room,variant})));
+    assert.equal(new Set(variants).size,5,mod.id);
+    assert.deepEqual(dungeonDecor(room),dungeonDecor(JSON.parse(JSON.stringify(room))));
+  }
+  const boss=createDungeonMap('boss').dungeon.rooms[0], xs=boss.cells.map(c=>c[0]), ys=boss.cells.map(c=>c[1]);
+  assert.equal(Math.max(...xs)-Math.min(...xs)+1,30);
+  assert.equal(Math.max(...ys)-Math.min(...ys)+1,20);
+  assert.ok(dungeonDecor(createDungeonMap('prison').dungeon.rooms[0]).some(d=>d.name==='cage'));
+});
+
+await test('следы на полу разнообразны, воспроизводимы и не блокируют перемещение', async () => {
+  const { createDungeonMap,dungeonDecor }=await import(moduleUrl('js/core/dungeon.js'));
+  const room=createDungeonMap('boss').dungeon.rooms[0], marks=dungeonDecor(room).filter(d=>['blood','puddle','cracks','moss'].includes(d.name));
+  assert.ok(['blood','cracks','puddle'].every(name=>marks.some(d=>d.name===name)));
+  assert.deepEqual(marks,dungeonDecor(JSON.parse(JSON.stringify(room))).filter(d=>['blood','puddle','cracks','moss'].includes(d.name)));
+  assert.ok(marks.every(d=>!d.solid && fs.existsSync(path.join(ROOT,'assets/img/dungeon/decor',`${d.name}.webp`))));
+});
+
+await test('варианты пола стабильны после сохранения и передачи игрокам', async () => {
+  const {createDungeonMap,dungeonFloor}=await import(moduleUrl('js/core/dungeon.js'));
+  const {buildExposure}=await import(moduleUrl('server-room.mjs'));
+  const map=createDungeonMap('small'), room=map.dungeon.rooms[0];
+  const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
+  const floors=new Set(Array.from({length:4},(_,variant)=>dungeonFloor({...room,variant})));
+  assert.equal(floors.size,4);
+  for(const floor of floors) { assert.ok(fs.existsSync(path.join(ROOT,'assets/img/dungeon',`${floor}.jpg`))); assert.ok(sw.includes(`'./assets/img/dungeon/${floor}.jpg'`)); }
+  assert.ok(sw.includes("'./assets/img/dungeon/path-worn.jpg'"));
+  assert.equal(dungeonFloor(room),dungeonFloor(JSON.parse(JSON.stringify(room))));
+  const snapshot=buildExposure({maps:[map],activeMapId:map.id});
+  const published=snapshot.maps.find(m=>m.id===map.id).dungeon.rooms[0];
+  assert.equal(published.variant,room.variant);
+  assert.equal(dungeonFloor(published),dungeonFloor(room));
+  assert.equal(dungeonFloor({module:'crypt'}),dungeonFloor({module:'crypt'}));
+});
+
+await test('тропы связывают реальные проходы и доходят до центра тупика', async () => {
+  const { createDungeonMap,attachDungeonModule,dungeonPaths }=await import(moduleUrl('js/core/dungeon.js'));
+  const map=createDungeonMap('small');
+  const exit=map.dungeon.exits[0];
+  assert.equal(attachDungeonModule(map,exit.id,'deadend',{populate:false,random:()=>0}).ok,true);
+  for(const room of map.dungeon.rooms) {
+    const paths=dungeonPaths(room,map.walls), cells=new Set(room.cells.map(c=>c.join(',')));
+    assert.equal(paths.length,room.module==='deadend'?1:4);
+    assert.ok(paths.every(p=>p.slice(1).every(([x,y])=>cells.has(`${Math.floor(x)},${Math.floor(y)}`))));
+    assert.ok(paths.every(p=>JSON.stringify(p.at(-1))===JSON.stringify(paths[0].at(-1))));
+    assert.deepEqual(paths,dungeonPaths(JSON.parse(JSON.stringify(room)),JSON.parse(JSON.stringify(map.walls))));
+  }
+  const room=map.dungeon.rooms.at(-1), path=dungeonPaths(room,map.walls)[0];
+  const [bx,by]=path[0], [ix,iy]=path[1];
+  const wall=bx!==ix ? {kind:'wall',x1:bx,x2:bx,y1:iy-.5,y2:iy+.5} : {kind:'wall',x1:ix-.5,x2:ix+.5,y1:by,y2:by};
+  assert.equal(dungeonPaths(room,[...map.walls,wall]).length,0,'закрытый проход больше не рисуется');
+});
+
+await test('объекты подземелья имеют верхние изображения и доступны офлайн', async () => {
+  const { DUNGEON_PROP_ART,propImageSrc }=await import('../js/core/fx.js');
+  const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
+  for (const id of ['chest','rune','portal','stairs','door','trap','barrel','crystal','bed','fire','grave','skeleton']) {
+    const src=DUNGEON_PROP_ART[id]; assert.ok(fs.existsSync(path.join(ROOT,src)),id); assert.ok(sw.includes(`'./${src}'`),id);
+  }
+  assert.equal(propImageSrc({icon:'rune',image:'custom.png'}),'custom.png');
+});
+
+await test('случайная комната вписывается в выделенную область и не затрагивает карту при отказе', async () => {
+  const {createDungeonMap,addDungeonRoomInArea}=await import(moduleUrl('js/core/dungeon.js'));
+  const chosen=new Set();
+  for(const n of [0,.2,.4,.6,.8,.99]) {
+    const map=createDungeonMap('small'), old=map.dungeon.cells.map(c=>c.join(','));
+    map.dungeon.settings={creatures:false,chests:false};
+    const result=addDungeonRoomInArea(map,{x:3,y:3},{x:20,y:20},{random:()=>n});
+    assert.equal(result.ok,true,result.reason); chosen.add(result.module);
+    const room=map.dungeon.rooms.at(-1);
+    assert.ok(room.cells.every(([x,y])=>x>=3 && x<20 && y>=3 && y<20));
+    assert.deepEqual([Math.min(...room.cells.map(c=>c[0])),Math.min(...room.cells.map(c=>c[1])),Math.max(...room.cells.map(c=>c[0]))+1,Math.max(...room.cells.map(c=>c[1]))+1],[3,3,20,20]);
+    assert.ok(old.every(k=>map.dungeon.cells.some(c=>c.join(',')===k)));
+    assert.equal(new Set(map.dungeon.cells.map(c=>c.join(','))).size,map.dungeon.cells.length);
+    assert.equal(map.tokens.length,0); assert.equal(map.props.length,0);
+    assert.deepEqual(JSON.parse(JSON.stringify(map)).dungeon,map.dungeon);
+  }
+  assert.ok(chosen.size>=3,'формы выбираются случайно');
+  const map=createDungeonMap('small'), before=JSON.stringify(map);
+  assert.equal(addDungeonRoomInArea(map,{x:1,y:1},{x:2,y:2},{random:()=>0}).ok,false);
+  assert.equal(JSON.stringify(map),before);
+  const box=map.dungeon.rooms[0].cells; const x=Math.min(...box.map(c=>c[0])),y=Math.min(...box.map(c=>c[1]));
+  assert.equal(addDungeonRoomInArea(map,{x,y},{x:x+4,y:y+4},{random:()=>0}).ok,false);
+  assert.equal(JSON.stringify(map),before);
+});
+
+await test('масштабированная случайная комната касается всех четырёх сторон области', async () => {
+  const {createDungeonMap,addDungeonRoomInArea}=await import(moduleUrl('js/core/dungeon.js'));
+  for(const [w,h] of [[4,4],[16,7],[7,16],[25,20]]) for(const n of [0,.16,.34,.51,.68,.84,.99]) {
+    const map=createDungeonMap('small'), result=addDungeonRoomInArea(map,{x:3+w,y:3+h},{x:3,y:3},{random:()=>n,populate:false});
+    assert.ok(result.ok, `${w}×${h}: ${result.reason}`);
+    const room=map.dungeon.rooms.at(-1), cells=new Set(room.cells.map(c=>c.join(',')));
+    assert.deepEqual([Math.min(...room.cells.map(c=>c[0])),Math.min(...room.cells.map(c=>c[1])),Math.max(...room.cells.map(c=>c[0]))+1,Math.max(...room.cells.map(c=>c[1]))+1],[3,3,3+w,3+h]);
+    assert.ok(room.cells.every(([x,y])=>x>=3&&x<3+w&&y>=3&&y<3+h));
+    assert.ok(map.dungeon.exits.filter(e=>e.roomId===room.id).every(e=>cells.has(`${e.x},${e.y}`)));
+    const queue=[room.cells[0]],seen=new Set([queue[0].join(',')]);
+    for(let i=0;i<queue.length;i++) for(const [dx,dy] of [[0,-1],[1,0],[0,1],[-1,0]]) { const x=queue[i][0]+dx,y=queue[i][1]+dy,k=`${x},${y}`; if(cells.has(k)&&!seen.has(k)) {seen.add(k);queue.push([x,y]);} }
+    assert.equal(seen.size,cells.size);
+  }
+});
+
+await test('факел направлен внутрь, а паутина крепится в углу комнаты', async () => {
+  const {createDungeonMap,dungeonDecor,dungeonSconceNormal}=await import(moduleUrl('js/core/dungeon.js'));
+  const set=new Set(['3,3']);
+  assert.deepEqual(dungeonSconceNormal({kind:'wall',x1:3,y1:3,x2:4,y2:3},set),[0,1]);
+  assert.deepEqual(dungeonSconceNormal({kind:'wall',x1:3,y1:3,x2:3,y2:4},set),[1,0]);
+  assert.deepEqual(dungeonSconceNormal({kind:'wall',x1:4,y1:3,x2:4,y2:4},set),[-1,0]);
+  assert.equal(dungeonSconceNormal({kind:'wall',x1:5,y1:3,x2:5,y2:4},set),null);
+  let found=0;
+  for(const id of ['boss','crypt','prison','shrine','small']) {
+    const room=createDungeonMap(id).dungeon.rooms[0], cells=new Set(room.cells.map(c=>c.join(',')));
+    for(const web of dungeonDecor(room).filter(d=>d.name==='web')) {
+      found++; const {x,y}=web;
+      const corner=[[x,y,0,-1,-1,0],[x+1,y,0,-1,1,0],[x+1,y+1,0,1,1,0],[x,y+1,0,1,-1,0]][web.angle/90];
+      assert.ok(corner); const [cx,cy,dx,dy,ex,ey]=corner;
+      assert.ok(!cells.has(`${cx+dx},${cy+dy}`)&&!cells.has(`${cx+ex},${cy+ey}`),id);
+    }
+  }
+  assert.ok(found>=3);
+});
+
+await test('ручной проход открывает внешнюю стену и позволяет присоединить модуль', async () => {
+  const {createDungeonMap,addDungeonExit,attachDungeonModule,dungeonPaths}=await import(moduleUrl('js/core/dungeon.js'));
+  const map=createDungeonMap('large'), initial=map.dungeon.exits.length;
+  let added;
+  for(const [x,y] of map.dungeon.cells) { for(let dir=0;dir<4;dir++) { const result=addDungeonExit(map,x,y,dir); if(result.ok) {added=result.exit;break;} } if(added) break; }
+  assert.ok(added); assert.equal(map.dungeon.exits.length,initial+1);
+  assert.equal(addDungeonExit(map,added.x,added.y,added.dir).ok,false);
+  assert.ok(dungeonPaths(map.dungeon.rooms[0],map.walls).some(p=>Math.abs(p[0][0]-(added.x+.5+[[0,-1],[1,0],[0,1],[-1,0]][added.dir][0]*.5))<.01 && Math.abs(p[0][1]-(added.y+.5+[[0,-1],[1,0],[0,1],[-1,0]][added.dir][1]*.5))<.01));
+  assert.equal(attachDungeonModule(map,added.id,'short',{populate:false,random:()=>0}).ok,true);
+  assert.ok(!map.dungeon.exits.some(e=>e.id===added.id));
+  assert.deepEqual(JSON.parse(JSON.stringify(map.dungeon)),map.dungeon);
+  const corridor=createDungeonMap('corridor');
+  assert.equal(addDungeonExit(corridor,...corridor.dungeon.cells[0],0).ok,false);
+});
+
+await test('новые малые колонны включены в предметы и офлайн-кеш', async () => {
+  const {DUNGEON_PROP_ART,PROPS}=await import('../js/core/fx.js'), sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
+  for(const id of ['pillar_square','pillar_round','pillar_broken']) {
+    assert.ok(PROPS[id]); const src=DUNGEON_PROP_ART[id];
+    assert.ok(fs.existsSync(path.join(ROOT,src))); assert.ok(sw.includes(`'./${src}'`));
+  }
+});
+
+await test('обвал закрывает непроходимый выход и сохраняет стены и старые комнаты', async () => {
+  const { createDungeonMap, attachDungeonModule, capDungeonExit } = await import(moduleUrl('js/core/dungeon.js'));
+  for (const length of [0,1,2]) {
+    const map=createDungeonMap('small'), exit=map.dungeon.exits.find(e=>e.dir===1);
+    const before=map.dungeon.cells.length, walls=map.walls.length;
+    // Make the cell immediately after the desired stub occupied, without
+    // changing existing rooms, so zero/one/two-cell cases are deterministic.
+    const blockerX=exit.x + length + 1;
+    if (length<2) map.dungeon.cells.push([blockerX,exit.y]);
+    const result=capDungeonExit(map,exit.id);
+    assert.equal(result.ok,true); assert.equal(result.length,length);
+    assert.equal(map.dungeon.exits.some(e=>e.id===exit.id),false);
+    assert.equal(map.dungeon.cells.length,before + length + (length<2 ? 1 : 0));
+    assert.ok(map.walls.length>walls);
+    assert.equal(map.dungeon.collapses.length,1);
+    const end=map.dungeon.collapses[0];
+    assert.equal(end.x,exit.x + length); assert.equal(end.y,exit.y);
+    assert.ok(map.walls.some(w=>w.x1===end.x+1 && w.x2===end.x+1 && w.y1===end.y && w.y2===end.y+1), 'завал блокирует зрение стеной');
+    assert.deepEqual(JSON.parse(JSON.stringify(map)).dungeon,map.dungeon);
+  }
+  const full=createDungeonMap('small'), exit=full.dungeon.exits[0];
+  for (let y=1;y<full.rows-1;y++) for (let x=1;x<full.cols-1;x++) {
+    if (!full.dungeon.cells.some(c=>c[0]===x && c[1]===y)) full.dungeon.cells.push([x,y]);
+  }
+  const result=attachDungeonModule(full,exit.id,null,{random:()=>0});
+  assert.equal(result.capped,true); assert.equal(result.length,0);
+});
+
+await test('непоместившийся зал босса не закрывает проход, если есть место для коридора', async () => {
+  const { createDungeonMap, attachDungeonModule } = await import(moduleUrl('js/core/dungeon.js'));
+  const map=createDungeonMap('small'), exit=map.dungeon.exits[0];
+  // Limit vertical room: the smaller corridor can fit, the boss hall cannot.
+  map.rows=20;
+  const offset=map.dungeon.cells.reduce((a,c)=>Math.min(a,c[1]),Infinity)-7;
+  for (const cell of map.dungeon.cells) cell[1]-=offset;
+  for (const e of map.dungeon.exits) e.y-=offset;
+  for (const w of map.walls) { w.y1-=offset; w.y2-=offset; }
+  const result=attachDungeonModule(map,exit.id,'boss');
+  assert.equal(result.ok,false);
+  assert.ok(map.dungeon.exits.some(e=>e.id===exit.id));
+});
+
+await test('активное подземелье передаётся по LAN даже после восьмой карты', async () => {
+  const { buildExposure } = await import(moduleUrl('server-room.mjs'));
+  const maps = Array.from({length: 10}, (_, i) => ({ id:`m${i}`, tokens:[], props:[], templates:[], dungeon: i === 9 ? { cells:[[3,4]], rooms:[{ module:'boss', cells:[[3,4]], art:{name:'boss',size:13,cx:3,cy:4,rotation:1}, notes:'секрет' }], collapses:[{x:3,y:4,dir:1}], exits:[{id:'secret-exit'}] } : null }));
+  const exposed = buildExposure({ maps, activeMapId:'m9' });
+  assert.equal(exposed.maps.length, 8);
+  assert.deepEqual(exposed.maps.find(m=>m.id==='m9').dungeon, { cells:[[3,4]], rooms:[{ module:'boss', cells:[[3,4]], art:{name:'boss',size:13,cx:3,cy:4,rotation:1} }], collapses:[{x:3,y:4,dir:1}] });
+  assert.equal(exposed.activeMapId, 'm9');
+});
+
+await test('экран игроков получает публичный снимок без скрытых данных', async () => {
+  const { projectionSnapshot } = await import(moduleUrl('js/features/live.js'));
+  const result = projectionSnapshot({
+    meta: { name: 'Игра', handouts: [{ id: 'open', shared: true }, { id: 'secret', text: 'тайна' }], clocks: [] },
+    heroes: [{ id: 'h', name: 'Герой', hp: 8, notes: 'секрет листа' }],
+    initiative: [{ id: 'a', name: 'Открытый' }, { id: 'b', name: 'Скрытый', hidden: true }],
+    maps: [{ id: 'm', tokens: [{ id: 't', x: 2, image: 'image', notes: 'тайна' }, { id: 'hidden', hidden: true }], props: [{ id: 'p', alwaysVisible: true }, { id: 'secret-prop', hidden: true }], templates: [] }],
+    scenes: [], activeMapId: 'm',
+  });
+  assert.deepEqual(result.meta.handouts.map(h => h.id), ['open']);
+  assert.equal(result.heroes[0].notes, undefined);
+  assert.deepEqual(result.initiative.map(x => x.id), ['a']);
+  assert.deepEqual(result.maps[0].tokens.map(t => t.id), ['t']);
+  assert.equal(result.maps[0].tokens[0].notes, undefined);
+  assert.equal(result.maps[0].tokens[0].image, 'image');
+  assert.deepEqual(result.maps[0].props.map(p => p.id), ['p']);
+});
+
+await test('библиотека предметов разбита на группы и доступна офлайн', async () => {
+  const { PROPS, PROP_GROUPS, DUNGEON_PROP_ART } = await import('../js/core/fx.js');
+  const items = PROP_GROUPS.flatMap(g => g.items);
+  assert.equal(new Set(items).size, items.length);
+  assert.deepEqual([...items].sort(), Object.keys(PROPS).sort());
+  const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  for (const id of ['dining_table','chains','statue','fountain','blood','crates']) {
+    const src = DUNGEON_PROP_ART[id];
+    assert.ok(fs.existsSync(path.join(ROOT, src)), id);
+    assert.ok(sw.includes(`'./${src}'`), id);
+  }
+});
+
+await test('старые фишки получают записи кампании без потери и без повторного создания', async () => {
+  const {linkLegacyMapTokens, hasMapToken} = await import('../js/core/store.js');
+  const c={heroes:[],npcs:[],homebrew:[],maps:[{tokens:[{type:'mob',name:'Скелет',hp:9,ac:13},{type:'mob',name:'Скелет',hp:8},{type:'npc',name:'Ивар',hp:11},{type:'player',name:'Арина',hp:5,maxHp:10}]}]};
+  assert.equal(linkLegacyMapTokens(c), true);
+  assert.equal(c.homebrew.length,1); assert.equal(c.npcs.length,1); assert.equal(c.heroes.length,1);
+  for (const t of c.maps[0].tokens) assert.ok(hasMapToken(c,t.type,t.refId));
+  assert.equal(c.maps[0].tokens[0].refId,c.maps[0].tokens[1].refId);
+  assert.equal(linkLegacyMapTokens(c),false);
+});
+await test('генератор не создаёт существ без записи бестиария', async () => {
+  const {createDungeonMap,attachDungeonModule,dungeonSettings}=await import('../js/core/dungeon.js');
+  const m=createDungeonMap(); m.dungeon.settings=dungeonSettings({minCreatures:2,maxCreatures:2,creatureList:[{name:'Без записи'}]});
+  assert.ok(attachDungeonModule(m,m.dungeon.exits[0].id,'small',{random:()=>.5}).ok);
+  assert.equal(m.tokens.length,0);
+});
+
+await test('ручная калибровка сохраняет индекс отмеченной клетки и отклоняет неверный размер', async () => {
+  const {manualGridTransform}=await import('../js/features/map.js');
+  const v=manualGridTransform({x:150,y:90,size:50,col:4,row:3});
+  assert.deepEqual(v,{bgCellPx:50,bgScale:0,bgOffsetX:1,bgOffsetY:1.2});
+  assert.equal(v.bgOffsetX+150/v.bgCellPx,4);
+  assert.equal(v.bgOffsetY+90/v.bgCellPx,3);
+  assert.equal(manualGridTransform({x:0,y:0,size:0,col:0,row:0}),null);
+  assert.equal(manualGridTransform({x:NaN,y:0,size:50,col:0,row:0}),null);
 });
 
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
