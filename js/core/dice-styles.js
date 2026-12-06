@@ -6,7 +6,7 @@ export const DICE_MODELS = Object.freeze({
 });
 export const DICE_MATERIALS = Object.freeze({
   opaque: { name: 'Непрозрачный', opacity: 1, metalness: 0.10, roughness: 0.34 },
-  transparent: { name: 'Полупрозрачный', opacity: 0.5, metalness: 0.03, roughness: 0.16 },
+  transparent: { name: 'Полупрозрачный', opacity: 0.84, metalness: 0.03, roughness: 0.12 },
   metallic: { name: 'Металлический', opacity: 1, metalness: 0.8, roughness: 0.23 },
 });
 // URLs are resolved against the module, so desktop, Android and subpaths agree.

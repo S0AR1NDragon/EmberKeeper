@@ -113,6 +113,45 @@ function addPigmentMix(material, options) {
   };
 }
 
+// Approximate light scattering through the solid resin, sampling a soft 3D
+// density field along the orthographic view ray in die-local coordinates. The
+// field rotates with the die, unlike a flat overlay or a second glass shell.
+function resinVolume(material) {
+  const previous = material.onBeforeCompile;
+  material.onBeforeCompile = shader => {
+    previous.call(material, shader);
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>
+      varying vec3 resinPosition;
+      varying vec3 resinView;`);
+    shader.vertexShader = shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      resinPosition = position;
+      resinView = normalize(vec3(modelViewMatrix[0].z, modelViewMatrix[1].z, modelViewMatrix[2].z));`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+      varying vec3 resinPosition;
+      varying vec3 resinView;
+      float resinCloud(vec3 p) {
+        float a = sin(p.x * 2.1 + sin(p.z * 2.0)) * cos(p.y * 2.4 - p.z);
+        float b = sin(p.y * 3.3 + p.x * 1.2) * cos(p.z * 3.0 + p.x);
+        return 0.5 + 0.32 * a + 0.18 * b;
+      }`);
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float resinEdge = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 2.0);
+      float density = 0.0;
+      for (int i = 0; i < 8; i++) {
+        vec3 p = resinPosition - normalize(resinView) * (float(i) + 0.5) * 0.35;
+        float inside = 1.0 - smoothstep(1.20, 1.55, length(p));
+        density += inside * (0.48 + 0.52 * resinCloud(p));
+      }
+      density = clamp(density / 5.0, 0.0, 1.0);
+      // Scattered light is tinted by the chosen pigment, not a white fog layer.
+      vec3 scatter = mix(diffuseColor.rgb, vec3(1.0), 0.12) * (0.65 + 0.35 * density);
+      outgoingLight = mix(outgoingLight, scatter, 0.12 + 0.25 * density);
+      outgoingLight += vec3(0.15, 0.18, 0.20) * resinEdge;
+      diffuseColor.a = min(0.97, diffuseColor.a + 0.14 * density + 0.10 * resinEdge);
+      #include <opaque_fragment>`);
+  };
+}
+
 export function animateDice(canvas, dice, seed, appearance) {
   const selectedAppearance = normalizeDiceAppearance(appearance);
   let renderer;
@@ -170,12 +209,15 @@ export function animateDice(canvas, dice, seed, appearance) {
     const mat = new THREE.MeshPhysicalMaterial({ color: options.color, map: texture, roughness: style.roughness, metalness: style.metalness,
       transparent: style.opacity < 1, opacity: style.opacity, depthWrite: style.opacity === 1, clearcoat: 0.65, clearcoatRoughness: 0.18, envMapIntensity: 0.7 });
     addPigmentMix(mat, options);
+    if (options.material === 'transparent') resinVolume(mat);
     const wallMat = mat.clone();
     addPigmentMix(wallMat, options);
     wallMat.side = THREE.DoubleSide;
     frontEngraving(wallMat);
     // Dark unlit ink makes even the ordinary white result visibly light up.
-    const inkColor = '#191820';
+    const color = new THREE.Color(options.color);
+    const luminance = .2126 * color.r + .7152 * color.g + .0722 * color.b;
+    const inkColor = options.material === 'transparent' && luminance < .45 ? '#fffdf4' : '#191820';
     const darkOutline = new THREE.MeshStandardMaterial({ color: '#08090e', roughness: .8 });
     const lightOutline = new THREE.MeshStandardMaterial({ color: '#fffdf4', roughness: .8 });
     frontEngraving(darkOutline); frontEngraving(lightOutline);

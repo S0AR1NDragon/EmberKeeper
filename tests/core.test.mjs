@@ -256,7 +256,8 @@ await test('3D: три готовые формы, материалы и пров
   assert.equal(styles.normalizeDiceAppearance({ glitter: 'gold', colorMix: 'swirl', color2: '#ABCDEF' }).color2, '#abcdef');
   assert.equal(styles.normalizeDiceAppearance({ glitter: '__proto__', colorMix: 'evil', color2: 'url(evil)' }).glitter, 'none');
   assert.equal(styles.normalizeDiceAppearance({ colorMix: 'evil' }).colorMix, 'single');
-  assert.ok(styles.DICE_MATERIALS.transparent.opacity < 1);
+  assert.ok(styles.DICE_MATERIALS.transparent.opacity >= .65 && styles.DICE_MATERIALS.transparent.opacity < 1);
+  assert.ok(styles.DICE_MATERIALS.transparent.roughness < styles.DICE_MATERIALS.opaque.roughness);
   assert.ok(styles.DICE_MATERIALS.metallic.metalness > 0.7);
   assert.deepEqual(styles.normalizeDiceAppearance({ preset: '__proto__', model: 'fake', material: 'bad', color: 'url(evil)' }), styles.DEFAULT_DICE_STYLE);
   assert.deepEqual(styles.normalizeDiceAppearance({ preset: 'amethyst', model: 'faceted' }), { model: 'faceted', material: 'transparent', color: '#8d32c9', texture: 'plain', glitter: 'none', colorMix: 'single', color2: '#4e62ba', random: false });
