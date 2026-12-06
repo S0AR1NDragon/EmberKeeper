@@ -32,6 +32,7 @@ const NAV = [
   { id: 'library', label: 'Библиотека', icon: 'book', group: 'Знания' },
   { id: 'bestiary', label: 'Бестиарий', icon: 'skull', group: 'Знания' },
   { id: 'glossary', label: 'Справочник', icon: 'scroll', group: 'Знания' },
+  { id: 'assistant', label: 'Помощник мастера', icon: 'sparkles', group: 'Творчество' },
   { id: 'generator', label: 'Генераторы', icon: 'sparkles', group: 'Творчество' },
   { id: 'scenes', label: 'Сцены', icon: 'image', group: 'Творчество' },
   { id: 'dice', label: 'Кости', icon: 'dice', group: 'Творчество' },
@@ -197,6 +198,7 @@ mount('library', L('./features/library.js'));
 mount('bestiary', L('./features/homebrew.js'));
 mount('glossary', L('./features/glossary.js'));
 mount('generator', L('./features/generator.js'));
+mount('assistant', L('./features/assistant.js'));
 mount('scenes', L('./features/scenes.js'));
 mount('sessions', L('./features/sessions.js'));
 mount('dice', L('./features/dice.js'));

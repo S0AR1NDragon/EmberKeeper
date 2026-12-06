@@ -15,6 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
+import { assistantRequest, isAssistantRequestLocal, pullRecommendedModel } from './assistant-gateway.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -93,6 +94,21 @@ const server = http.createServer((req, res) => {
       });
       req.on('end', () => {
         if (over) return;
+        if (url.pathname === '/api/assistant/install') {
+          res.setHeader('cache-control', 'no-store');
+          if (!isAssistantRequestLocal(req)) { res.writeHead(403, {'content-type':'application/json'}); res.end(JSON.stringify({error:'Установка доступна только в локальном окне мастера.'})); return; }
+          if (body !== '{}') { res.writeHead(400, {'content-type':'application/json'}); res.end(JSON.stringify({error:'Некорректный запрос.'})); return; }
+          pullRecommendedModel(res);
+          return;
+        }
+        if (url.pathname === '/api/assistant') {
+          res.setHeader('cache-control', 'no-store');
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          if (!isAssistantRequestLocal(req)) { res.writeHead(403); res.end(JSON.stringify({error:'Помощник доступен только в локальном окне мастера.'})); return; }
+          if (body.length > 70000) { res.writeHead(413); res.end(JSON.stringify({error:'Запрос слишком большой.'})); return; }
+          assistantRequest(body,res).then(text=>{if(!res.destroyed){res.writeHead(200);res.end(JSON.stringify({text}));}}).catch(e=>{if(!res.destroyed){res.writeHead(400);res.end(JSON.stringify({error:e.name === 'SyntaxError' ? 'Некорректный запрос.' : String(e.message || 'Ошибка помощника.')}));}});
+          return;
+        }
         if (url.pathname === '/api/update') {
           // Установку заказывает только окно приложения на этой машине.
           // Секрет лаунчера сюда передать нельзя: он живёт в памяти .exe и

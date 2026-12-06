@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.26-dungeon-unified-24';
+const VERSION = 'emberkeeper-v1.11.27-assistant-install-27';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -31,6 +31,8 @@ const SHELL_FILES = [
   './js/core/dice-textures.js',
   './js/core/dice-glitter.js',
   './js/core/dice-webgl.js',
+  './js/core/relations-hierarchy.js',
+  './js/core/assistant.js',
   './js/core/dice-physics.js',
   './js/core/dice-carved.js',
   './assets/vendor/cannon-es.js',
@@ -136,6 +138,7 @@ const SHELL_FILES = [
   './js/features/heroes.js',
   './js/features/npcs.js',
   './js/features/relations.js',
+  './js/features/assistant.js',
   './js/features/library.js',
   './js/features/homebrew.js',
   './js/features/glossary.js',

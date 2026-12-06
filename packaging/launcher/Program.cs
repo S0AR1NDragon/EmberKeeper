@@ -235,6 +235,13 @@ internal static class Program
                     form.FormBorderStyle = web.CoreWebView2.ContainsFullScreenElement
                         ? FormBorderStyle.None
                         : FormBorderStyle.Sizable;
+                // Ссылка установки Ollama открывается в обычном браузере, а не в окне мастера.
+                web.CoreWebView2.NewWindowRequested += (_, e) =>
+                {
+                    if (!string.Equals(e.Uri, "https://ollama.com/download", StringComparison.OrdinalIgnoreCase)) return;
+                    e.Handled = true;
+                    try { Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true }); } catch { }
+                };
                 Info($"WebView2: перехожу на {url}");
                 web.CoreWebView2.Navigate(url);
                 ready = true;

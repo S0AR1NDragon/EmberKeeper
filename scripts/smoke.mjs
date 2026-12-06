@@ -141,7 +141,7 @@ else pass(`демо-кампания: «${App.c.meta.name}», карт ${App.c.m
 
 // --- 2. разделы ---
 const routes = ['home', 'map', 'initiative', 'table', 'heroes', 'npcs', 'relations', 'library',
-  'bestiary', 'glossary', 'generator', 'scenes', 'sessions', 'dice', 'settings'];
+  'bestiary', 'glossary', 'generator', 'assistant', 'scenes', 'sessions', 'dice', 'settings'];
 
 const view = window.document.getElementById('view');
 for (const name of routes) {

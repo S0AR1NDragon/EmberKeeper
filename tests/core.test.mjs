@@ -2241,5 +2241,22 @@ await test('слишком мелкая сетка и модульное под�
   for(const dungeon of [null,{}]) {const m={cols:20,rows:20,gridSize:64,dungeon,tokens:[],props:[],walls:[],fog:{}};const before=JSON.stringify(m);assert.equal(regridPreservingBackground(m,1000,1000,1).ok,false);assert.equal(JSON.stringify(m),before);}
 });
 
+await test('иерархия связей: вложенность, независимые и общие объекты без циклов', async () => {
+  const {relationParents, relationHierarchy}=await import('../js/core/relations-hierarchy.js');
+  const nodes=[{id:'s1',kind:'state'},{id:'s2',kind:'state'},
+    {id:'o1',kind:'organization',parentIds:['s1']},{id:'shared',kind:'organization',parentIds:['s1','s2']},
+    {id:'g',kind:'group',parentIds:['o1']},{id:'hero',kind:'hero',parentIds:['g','g','missing']},
+    {id:'free',kind:'npc'},{id:'invalid',kind:'state',parentIds:['g']},
+    {id:'state-group',kind:'group',parentIds:['s2']}];
+  const tree=relationHierarchy(nodes);
+  assert.deepEqual(tree.children.get('s1').map(n=>n.id),['o1']);
+  assert.deepEqual(tree.children.get('o1').map(n=>n.id),['g']);
+  assert.deepEqual(tree.children.get('s2').map(n=>n.id),['state-group']);
+  assert.deepEqual(tree.children.get('g').map(n=>n.id),['hero']);
+  assert.ok(tree.roots.some(n=>n.id==='shared') && tree.roots.some(n=>n.id==='free'));
+  assert.deepEqual(relationParents(nodes[3],nodes).map(n=>n.id),['s1','s2']);
+  assert.deepEqual(relationParents(nodes[7],nodes),[]);
+});
+
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);
 process.exit(failed ? 1 : 0);

@@ -612,6 +612,45 @@ check('демо: у связей есть типы', () => {
   return styles.size >= 2;
 });
 
+/* ---------- вложенная карта связей ---------- */
+{
+  const { renderRelations } = await import(url('js/features/relations.js'));
+  const oldRelations = c.relations;
+  c.relations = { nodes: [
+    {id:'rel-state',kind:'state',name:'Астория',x:.2,y:.2},
+    {id:'rel-org',kind:'organization',name:'Орден',parentIds:['rel-state'],x:.4,y:.4},
+    {id:'rel-group',kind:'group',name:'Разведчики',parentIds:['rel-org'],x:.6,y:.6},
+    {id:'rel-person',kind:'character',name:'Элин',parentIds:['rel-group'],x:.8,y:.8},
+  ], links: [], collapsed: {'rel-state':false,'rel-org':false,'rel-group':false} };
+  const header = document.createElement('header'); header.navigate = () => {};
+  const instance = renderRelations(view, header);
+  await wait(30);
+  check('связи: персонаж вложен в группу, организацию и государство', () => {
+    const person=view.querySelector('.rel-hierarchy [data-node-id="rel-person"]');
+    return !!person?.closest('[data-node-id="rel-group"]')?.closest('[data-node-id="rel-org"]')?.closest('[data-node-id="rel-state"]');
+  });
+  view.querySelector('[aria-label="Свернуть Астория"]')?.click();
+  check('связи: сворачивание скрывает содержимое', () => !view.querySelector('.rel-hierarchy [data-node-id="rel-person"]') && c.relations.collapsed['rel-state']);
+  const search=view.querySelector('[aria-label="Поиск по связям"]'); search.value='Элин'; search.dispatchEvent(new window.Event('input', {bubbles:true}));
+  check('связи: поиск показывает совпадение внутри свёрнутой структуры', () => !!view.querySelector('.rel-hierarchy [data-node-id="rel-person"]'));
+  instance.destroy(); c.relations=oldRelations;
+}
+
+/* ---------- помощник мастера ---------- */
+{
+  const {renderAssistant}=await import(url('js/features/assistant.js'));
+  const header=document.createElement('header'); header.navigate=()=>{};
+  const instance=renderAssistant(view,header);
+  check('помощник: по умолчанию выключен и категории не выбраны',()=>view.querySelector('[aria-label="Режим помощника"]').value==='off' && view.querySelector('.assistant-actions button').disabled && [...view.querySelectorAll('.assistant-source input')].every(i=>!i.checked));
+  const mode=view.querySelector('[aria-label="Режим помощника"]');mode.value='ollama';mode.dispatchEvent(new window.Event('change',{bubbles:true}));
+  check('помощник: перед локальной установкой показаны требования без названия модели',()=>{const note=view.querySelector('.assistant-requirements');return !!note && /16 ГБ/.test(note.textContent) && /2,5 ГБ/.test(note.textContent) && /6 ГБ/.test(note.textContent) && !/qwen|gemma/i.test(note.textContent);});
+  check('помощник: локальный режим не требует API-ключа и ничего не сохраняет',()=>!!view.querySelector('[aria-label="Локальная модель"]') && !view.querySelector('[aria-label="Ключ API"]'));
+  mode.value='external';mode.dispatchEvent(new window.Event('change',{bubbles:true}));
+  check('помощник: локальные требования не показываются для внешнего сервиса',()=>!view.querySelector('.assistant-requirements'));
+  check('помощник: внешний режим показывает отдельный ключ и адрес',()=>!!view.querySelector('[aria-label="Ключ API"]') && !!view.querySelector('[aria-label="Адрес API"]'));
+  instance.destroy();
+}
+
 /* ---------- партия на главной ---------- */
 {
   const { renderHome } = await import(url('js/features/home.js'));

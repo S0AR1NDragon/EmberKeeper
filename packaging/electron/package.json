@@ -1,7 +1,7 @@
 {
   "name": "emberkeeper-desktop",
   "productName": "EmberKeeper",
-  "version": "1.11.26",
+  "version": "1.11.27",
   "description": "EmberKeeper — компаньон мастера D&D 5e",
   "author": "EmberKeeper",
   "license": "MIT",
@@ -38,6 +38,7 @@
       { "from": "../../sw.js", "to": "sw.js" },
       { "from": "../../server.mjs", "to": "server.mjs" },
       { "from": "../../server-room.mjs", "to": "server-room.mjs" },
+      { "from": "../../assistant-gateway.mjs", "to": "assistant-gateway.mjs" },
       { "from": "../../package.json", "to": "package.json" },
       { "from": "../../css", "to": "css" },
       { "from": "../../js", "to": "js" },

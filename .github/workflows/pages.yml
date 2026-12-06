@@ -44,7 +44,7 @@ jobs:
           rsync -a --exclude 'node_modules' --exclude '.git' --exclude '.github' \
             --exclude 'package.json' --exclude 'package-lock.json' \
             --exclude 'tests' --exclude 'scripts' --exclude 'README.md' \
-            --exclude 'server.mjs' --exclude 'site' ./ site/
+            --exclude 'server.mjs' --exclude 'server-room.mjs' --exclude 'assistant-gateway.mjs' --exclude 'site' ./ site/
           : > site/.nojekyll
           # клиентские маршруты вида #/... работают и без этого,
           # но 404.html не помешает при прямых ссылках

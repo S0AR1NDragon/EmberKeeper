@@ -4,10 +4,15 @@
 
 import { el, icon, clamp, uid, debounce } from '../core/util.js';
 
-import { btn, iconBtn, toast, toastOk, toastWarn, openModal, promptDialog, field, input, select, badge, contextMenu } from '../core/ui.js';
+import { btn, toast, toastOk, toastWarn, openModal, promptDialog, confirmDialog, field, input, select, contextMenu } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
+import { RELATION_PARENT_KINDS, relationParents, relationHierarchy } from '../core/relations-hierarchy.js';
 
 const KINDS = {
+  state: { label: 'Государство', cls: 'state', icon: 'shield' },
+  organization: { label: 'Организация', cls: 'organization', icon: 'users' },
+  group: { label: 'Группа', cls: 'group', icon: 'users' },
+  character: { label: 'Персонаж', cls: 'character', icon: 'user' },
   hero: { label: 'Герой', cls: 'hero', icon: 'user' },
   npc: { label: 'НПС', cls: 'npc', icon: 'users' },
   place: { label: 'Место', cls: 'place', icon: 'map' },
@@ -22,19 +27,25 @@ export function renderRelations(view, header) {
   const canvas = el('div', { class: 'rel-canvas', id: 'relCanvas' });
   const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   canvas.append(svgEl);
-  const side = el('div', { class: 'stack-2' });
+  const side = el('div', { class: 'stack-2 rel-sidebar' });
+  const hierarchy = el('div', {class:'rel-hierarchy'});
+  const board = el('div', {class:'rel-board'}, hierarchy, canvas);
+  const search = input('', {type:'search', placeholder:'Найти персонажа или объединение…', 'aria-label':'Поиск по связям', oninput:()=>draw()});
+  const viewButton = btn('Граф', {icon:'link', size:'sm', onClick:()=>{ mode = mode === 'tree' ? 'graph' : 'tree'; viewButton.textContent = mode === 'tree' ? 'Граф' : 'Структура'; draw(); }});
   const page = el('div', { class: 'page' },
     el('div', { class: 'panel', style: { padding: '0', overflow: 'hidden' } },
-      el('div', { class: 'row between', style: { padding: '10px 14px', borderBottom: '1px solid var(--line-soft)' } },
-        el('div', { class: 'kicker' }, 'Граф связей', ' · перетаскивайте узлы, тяните от узла к узлу для новой связи'),
-        el('div', { class: 'row tight' },
-          btn('＋ Связь', { icon: 'link', size: 'sm', onClick: () => startLinkMode() }),
-          btn('＋ Узел', { icon: 'plus', size: 'sm', onClick: addNode }),
-          btn('Автораскладка', { icon: 'sparkles', size: 'sm', onClick: autoLayout }),
+      el('div', { class: 'row between rel-topbar', style: { padding: '10px 14px', borderBottom: '1px solid var(--line-soft)' } },
+        el('div', {}, el('div',{class:'rel-heading'},'Карта связей'), el('div',{class:'tiny muted'},'Государства, организации, группы и персонажи')),
+        el('div', { class: 'row tight rel-top-actions' },
+          btn('Связь', { icon: 'link', size: 'sm', onClick: () => startLinkMode() }),
+          btn('Создать', { icon: 'plus', size: 'sm', onClick: () => addNode() }),
+          viewButton,
+          btn('Разложить граф', { icon: 'sparkles', size: 'sm', onClick: autoLayout }),
           btn('Экспорт', { icon: 'download', size: 'sm', onClick: exportGraph }),
         ),
       ),
-      el('div', { class: 'rel-wrap', style: { padding: '12px' } }, canvas, side),
+      el('div',{class:'rel-searchbar'},icon('search'), search, el('span',{class:'tiny muted'},'Поиск по всем уровням')),
+      el('div', { class: 'rel-wrap', style: { padding: '12px' } }, board, side),
     ),
   );
   view.replaceChildren(page);
@@ -43,11 +54,12 @@ export function renderRelations(view, header) {
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Связи'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'карта интриг')),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
-      btn('Узел', { icon: 'plus', size: 'sm', onClick: addNode }),
+      btn('Создать', { icon: 'plus', size: 'sm', onClick: () => addNode() }),
       btn('Связь', { icon: 'link', size: 'sm', cls: 'primary', onClick: () => startLinkMode() }),
     ),
   );
 
+  let mode = 'tree';
   let selected = null;
   let linkFrom = null;
   let drag = null;
@@ -55,6 +67,8 @@ export function renderRelations(view, header) {
 
   function ensureDefaultNodes() {
     c.relations.nodes = c.relations.nodes || [];
+    c.relations.links = c.relations.links || [];
+    c.relations.collapsed = c.relations.collapsed || {};
     // герои и НПС → узлы
     for (const h of c.heroes) {
       if (!c.relations.nodes.some(n => n.id === h.id)) {
@@ -68,7 +82,8 @@ export function renderRelations(view, header) {
     }
     // удаляем узлы, которых больше нет
     const alive = new Set([...c.heroes.map(h => h.id), ...c.npcs.map(n => n.id)]);
-    c.relations.nodes = c.relations.nodes.filter(n => n.kind === 'place' || n.kind === 'faction' || alive.has(n.id));
+    c.relations.nodes = c.relations.nodes.filter(n => !(['hero','npc'].includes(n.kind) && n.refId) || alive.has(n.refId));
+    for (const n of c.relations.nodes) { const record = n.kind === 'hero' ? c.hero(n.refId) : n.kind === 'npc' ? c.npc(n.refId) : null; if (record) n.name = record.name; }
     c.relations.links = c.relations.links.filter(l => c.relations.nodes.some(n => n.id === l.a) && c.relations.nodes.some(n => n.id === l.b));
     // раскладка по кругу для новых
     const missing = c.relations.nodes.filter(n => !n.x && !n.y);
@@ -80,16 +95,19 @@ export function renderRelations(view, header) {
     c.saveRelations();
   }
 
-  function addNode() {
+  function addNode(parent = null) {
     const nameI = input('', { placeholder: 'Название' });
-    const kindI = select(Object.entries(KINDS).map(([id, v]) => ({ value: id, label: v.label })), 'place');
+    const kindI = select(Object.entries(KINDS).filter(([id]) => !['hero','npc'].includes(id)).map(([id, v]) => ({ value: id, label: v.label })), parent?.kind === 'state' ? 'organization' : parent && ['organization','faction'].includes(parent.kind) ? 'group' : parent?.kind === 'group' ? 'character' : 'state');
     const m = openModal({
       title: 'Новый узел', size: 'sm',
       body: el('div', { class: 'stack-2' }, field('Название', nameI), field('Тип', kindI)),
       foot: [el('button', { class: 'btn', onclick: () => m.close() }, 'Отмена'),
         el('button', { class: 'btn primary', onclick: () => {
           const n = { id: uid('node_'), kind: kindI.value, name: nameI.value.trim() || 'Без имени', refId: null, x: 0.5, y: 0.5 };
+          if (parent && (RELATION_PARENT_KINDS[n.kind] || []).includes(parent.kind)) n.parentIds = [parent.id];
           c.relations.nodes.push(n);
+          if (n.parentIds?.length) c.relations.collapsed[parent.id] = false;
+          selected = n.id;
           c.saveRelations(); m.close(); draw();
         } }, 'Создать')],
     });
@@ -99,7 +117,7 @@ export function renderRelations(view, header) {
     if (!selected) return toastWarn('Выберите первый узел');
     linkFrom = selected;
     canvas.classList.add('linking');
-    toast('Тяните к другому узлу, чтобы создать связь');
+    toast('Выберите второй объект, чтобы создать связь');
     draw();
   }
 
@@ -109,7 +127,7 @@ export function renderRelations(view, header) {
     if (!n) return;
     // группируем: герои слева, НПС справа, места сверху, фракции снизу
     const groups = { hero: [], npc: [], place: [], faction: [] };
-    for (const nd of nodes) groups[nd.kind || 'npc'].push(nd);
+    for (const nd of nodes) (groups[nd.kind] || groups.faction).push(nd);
     const placeIn = (arr, y) => {
       arr.forEach((nd, i) => {
         const t = arr.length === 1 ? 0.5 : (i + 1) / (arr.length + 1);
@@ -126,11 +144,17 @@ export function renderRelations(view, header) {
   }
 
   function draw() {
+    canvas.style.display = mode === 'graph' ? '' : 'none';
+    hierarchy.style.display = mode === 'tree' ? '' : 'none';
+    if (mode === 'tree') { drawHierarchy(); drawSide(); return; }
     canvas.querySelectorAll('.rel-node').forEach(n => n.remove());
     const w = canvas.clientWidth || 640, h = canvas.clientHeight || 520;
     for (const n of c.relations.nodes) {
+      const q=search.value.trim().toLocaleLowerCase('ru');
+      if(q && !`${n.name || ''} ${KINDS[n.kind]?.label || ''}`.toLocaleLowerCase('ru').includes(q)) continue;
       const src = n.kind === 'hero' ? (c.hero(n.refId)?.portrait) : n.kind === 'npc' ? (c.npc(n.refId)?.portrait) : null;
       const node = el('div', {
+        'data-node-id': n.id,
         class: `rel-node ${KINDS[n.kind]?.cls || 'npc'}` + (selected === n.id ? ' sel' : '') + (linkFrom === n.id ? ' link-from' : ''),
         style: { left: (n.x * (w - 150)) + 'px', top: (n.y * (h - 60)) + 'px' },
         onclick: (e) => {
@@ -177,14 +201,97 @@ export function renderRelations(view, header) {
     drawSide();
   }
 
+  function drawHierarchy() {
+    const nodes = c.relations.nodes;
+    const {roots, children} = relationHierarchy(nodes);
+    const q = search.value.trim().toLocaleLowerCase('ru');
+    const order = ['state','organization','faction','group','place','hero','npc','character'];
+    const sort = arr => [...arr].sort((a,b) => (order.indexOf(a.kind) - order.indexOf(b.kind)) || (a.name || '').localeCompare(b.name || '', 'ru'));
+    const matches = n => !q || [n.name, KINDS[n.kind]?.label, ...relationParents(n, nodes).map(p=>p.name)].join(' ').toLocaleLowerCase('ru').includes(q) || (children.get(n.id) || []).some(matches);
+    const renderNode = n => {
+      const contents = sort(children.get(n.id) || []).filter(matches);
+      const allChildren = children.get(n.id) || [];
+      const parents = relationParents(n, nodes);
+      const expandable = allChildren.length > 0;
+      const expanded = expandable && (q || c.relations.collapsed[n.id] === false);
+      const record = n.kind === 'hero' ? c.hero(n.refId) : n.kind === 'npc' ? c.npc(n.refId) : null;
+      const avatar = record?.portrait ? el('img',{class:'rel-tree-avatar',src:record.portrait,alt:''}) : el('span',{class:'rel-tree-icon'},icon(KINDS[n.kind]?.icon || 'user'));
+      const choose = () => {
+        if (linkFrom && linkFrom !== n.id) { finishLink(linkFrom,n.id); return; }
+        selected = n.id; draw();
+      };
+      return el('div',{class:`rel-tree-node rel-kind-${n.kind}`+(selected===n.id?' is-selected':'')+(linkFrom===n.id?' is-link-from':''), 'data-node-id':n.id},
+        el('div',{class:'rel-tree-head'},
+          expandable ? el('button',{class:'rel-expand',type:'button','aria-label':`${expanded?'Свернуть':'Развернуть'} ${n.name}`,'aria-expanded':String(!!expanded),onclick:()=>{c.relations.collapsed[n.id]=!!expanded;c.saveRelations();draw();}},icon('chevron-down')) : el('span',{class:'rel-expand-spacer'}),
+          el('button',{class:'rel-tree-select',type:'button','aria-pressed':String(selected===n.id),onclick:choose},
+            avatar, el('span',{class:'rel-tree-copy'},el('span',{class:'rel-tree-type'},KINDS[n.kind]?.label || 'Объект'),el('strong',{},n.name || 'Без имени'),
+              parents.length>1 ? el('span',{class:'rel-tree-memberships'},`Общее: ${parents.map(p=>p.name).join(' · ')}`) : null)),
+          el('span',{class:'rel-tree-meta'}, expandable?`${allChildren.length} внутри`:null,linkCount(n.id)?`${linkCount(n.id)} связ.`:null)),
+        expanded ? el('div',{class:'rel-tree-children'},...contents.map(renderNode)) : null);
+    };
+    const visible = sort(roots).filter(matches);
+    const containers = visible.filter(n => ['state','organization','faction','group'].includes(n.kind));
+    const people = visible.filter(n => !['state','organization','faction','group'].includes(n.kind));
+    const section=(title,description,arr)=>arr.length ? el('section',{class:'rel-tree-section'},el('div',{class:'rel-tree-section-head'},el('div',{},el('h3',{},title),el('span',{},description)),el('span',{class:'rel-tree-count'},String(arr.length))),el('div',{class:'rel-tree-items'},...arr.map(renderNode))) : null;
+    hierarchy.replaceChildren(
+      el('div',{class:'rel-tree-toolbar'},el('span',{class:'tiny muted'},q?'Найденные объекты и их разделы':'Раскрывайте объединения, чтобы увидеть состав'),
+        btn('Раскрыть всё',{size:'xs',onClick:()=>{for(const n of nodes)c.relations.collapsed[n.id]=false;c.saveRelations();draw();}}),
+        btn('Свернуть всё',{size:'xs',onClick:()=>{for(const n of nodes)c.relations.collapsed[n.id]=true;c.saveRelations();draw();}})),
+      section('Объединения','Государства и независимые или общие объединения',containers),
+      section('Вне объединений','Персонажи и места без единственного владельца',people),
+      !visible.length ? el('div',{class:'rel-tree-empty'},q?'Ничего не найдено. Попробуйте другое название.':'Пока здесь пусто. Создайте государство или другую организацию.') : null);
+  }
+
+  function editMembership(node) {
+    const nodes = c.relations.nodes;
+    const allowed = RELATION_PARENT_KINDS[node.kind] || [];
+    if (!allowed.length) { toastWarn('Этот тип объекта не входит в другие объединения'); return; }
+    const candidates = nodes.filter(n => n.id !== node.id && allowed.includes(n.kind)).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ru'));
+    const picked = new Set(relationParents(node,nodes).map(n=>n.id));
+    const list = el('div',{class:'rel-members-list'});
+    const query = input('',{type:'search',placeholder:'Найти объединение…','aria-label':'Поиск объединения',oninput:drawCandidates});
+    function drawCandidates() {
+      const q=query.value.trim().toLocaleLowerCase('ru');
+      const found=candidates.filter(n=>`${n.name} ${KINDS[n.kind]?.label || ''}`.toLocaleLowerCase('ru').includes(q));
+      list.replaceChildren(...found.map(n=>el('label',{class:'rel-member-option'},el('input',{type:'checkbox',checked:picked.has(n.id) || null,onchange:e=>{if(e.target.checked)picked.add(n.id);else picked.delete(n.id);}}),el('span',{},el('strong',{},n.name),el('small',{},KINDS[n.kind]?.label)))));
+      if(!found.length) list.append(el('div',{class:'rel-tree-empty'},candidates.length?'Не найдено':'Сначала создайте подходящее объединение.'));
+    }
+    drawCandidates();
+    const m=openModal({title:'Принадлежность',sub:node.name,size:'md',body:el('div',{class:'stack-2'},el('div',{class:'tiny muted'},'Один родитель — объект будет вложен внутрь. Несколько — останется отдельно с отметкой всех объединений.'),query,list),foot:[btn('Отмена',{onClick:()=>m.close()}),btn('Сохранить',{cls:'primary',onClick:()=>{node.parentIds=[...picked];if(node.parentIds.length===1)c.relations.collapsed[node.parentIds[0]]=false;c.saveRelations();m.close();draw();}})]});
+  }
+
+  function editContents(parent) {
+    const nodes = c.relations.nodes;
+    const candidates = nodes.filter(n => n.id !== parent.id && (RELATION_PARENT_KINDS[n.kind] || []).includes(parent.kind)).sort((a,b)=>(a.name||'').localeCompare(b.name||'','ru'));
+    const picked = new Set(candidates.filter(n=>relationParents(n,nodes).some(p=>p.id===parent.id)).map(n=>n.id));
+    const list = el('div',{class:'rel-members-list'});
+    const query = input('',{type:'search',placeholder:'Имя или тип объекта…','aria-label':'Поиск объектов',oninput:drawCandidates});
+    function drawCandidates() {
+      const q=query.value.trim().toLocaleLowerCase('ru');
+      const found=candidates.filter(n=>`${n.name} ${KINDS[n.kind]?.label || ''}`.toLocaleLowerCase('ru').includes(q));
+      list.replaceChildren(...found.map(n=>el('label',{class:'rel-member-option'},el('input',{type:'checkbox',checked:picked.has(n.id) || null,onchange:e=>{if(e.target.checked)picked.add(n.id);else picked.delete(n.id);}}),el('span',{},el('strong',{},n.name),el('small',{},KINDS[n.kind]?.label)))));
+      if(!found.length)list.append(el('div',{class:'rel-tree-empty'},candidates.length?'Не найдено':'Подходящих объектов пока нет.'));
+    }
+    drawCandidates();
+    const m=openModal({title:'Состав объединения',sub:parent.name,size:'md',body:el('div',{class:'stack-2'},el('div',{class:'tiny muted'},'Отметьте существующие объекты. Если у объекта несколько объединений, он останется отдельно с их отметками.'),query,list),foot:[btn('Отмена',{onClick:()=>m.close()}),btn('Сохранить',{cls:'primary',onClick:()=>{
+      for(const n of candidates) {
+        const existing=Array.isArray(n.parentIds) ? n.parentIds : [];
+        if (existing.includes(parent.id) === picked.has(n.id)) continue;
+        n.parentIds=existing.filter(id=>id!==parent.id);
+        if(picked.has(n.id))n.parentIds.push(parent.id);
+      }
+      c.relations.collapsed[parent.id]=false;c.saveRelations();m.close();draw();
+    }})]});
+  }
+
   function linkCount(id) {
     return c.relations.links.filter(l => l.a === id || l.b === id).length;
   }
 
   function nodeCenter(id) {
-    const n = c.relations.nodes.find(x => x.id === id);
-    const w = canvas.clientWidth || 640, h = canvas.clientHeight || 520;
-    return { x: n.x * (w - 150) + 70, y: n.y * (h - 60) + 26 };
+    const node = [...canvas.querySelectorAll('.rel-node')].find(el => el.dataset.nodeId === id);
+    if (!node) return null;
+    return {x:node.offsetLeft + node.offsetWidth / 2, y:node.offsetTop + node.offsetHeight / 2};
   }
 
   function drawLinks() {
@@ -249,63 +356,51 @@ export function renderRelations(view, header) {
       { icon: 'link', label: 'Связать…', onClick: () => { selected = n.id; startLinkMode(); } },
       { icon: 'edit', label: 'Переименовать', onClick: async () => {
         const v = await promptDialog({ title: 'Имя узла', value: n.name });
-        if (v) { n.name = v; c.saveRelations(); draw(); }
+        if (v) { const record = n.kind === 'hero' ? c.hero(n.refId) : n.kind === 'npc' ? c.npc(n.refId) : null; if (record) { record.name = v; if (n.kind === 'hero') c.saveHeroes(); else c.saveNpcs(); } n.name = v; c.saveRelations(); draw(); }
       } },
       n.kind === 'npc' ? { icon: 'users', label: 'Открыть карточку', onClick: () => header.navigate('npcs', { id: n.refId }) } : null,
       n.kind === 'hero' ? { icon: 'user', label: 'Открыть лист', onClick: () => header.navigate('heroes', { id: n.refId }) } : null,
       { sep: true },
-      { icon: 'trash', label: 'Удалить узел', danger: true, onClick: () => {
+      !(['hero','npc'].includes(n.kind) && n.refId) ? { icon: 'trash', label: 'Удалить узел', danger: true, onClick: async () => {
+        if (!await confirmDialog({title:'Удалить объект?', text:'Связи этого объекта будут удалены. Вложенные объекты сохранятся и станут независимыми.', danger:true, ok:'Удалить'})) return;
         c.relations.nodes = c.relations.nodes.filter(x => x.id !== n.id);
+        for (const other of c.relations.nodes) if (Array.isArray(other.parentIds)) other.parentIds = other.parentIds.filter(id => id !== n.id);
+        delete c.relations.collapsed[n.id]; if (selected === n.id) selected = null;
         c.relations.links = c.relations.links.filter(x => x.a !== n.id && x.b !== n.id);
         c.saveRelations(); draw();
-      } },
+      } } : null,
     ].filter(Boolean));
   }
 
   function drawSide() {
     const sel = c.relations.nodes.find(n => n.id === selected);
+    side.classList.toggle('has-selection', !!sel);
+    const parents = sel ? relationParents(sel,c.relations.nodes) : [];
+    const parentKinds = sel ? RELATION_PARENT_KINDS[sel.kind] || [] : [];
+    const canContain = sel && Object.values(RELATION_PARENT_KINDS).some(kinds=>kinds.includes(sel.kind));
     side.replaceChildren(
-      el('div', { class: 'panel', style: { padding: '13px' } },
-        el('div', { class: 'kicker' }, sel ? 'Выбранный узел' : 'Подсказки'),
-        sel ? el('div', { class: 'stack-2' },
-          el('div', { class: 'row' }, badge(KINDS[sel.kind]?.label || 'Узел', 'gold'), el('span', { class: 'grow' }), iconBtn('x', 'Снять', () => { selected = null; draw(); })),
-          el('div', { style: { fontWeight: '700' } }, sel.name),
-          el('div', { class: 'tiny muted' }, `${linkCount(sel.id)} связей`),
-          el('div', { class: 'divider' }),
-          ...c.relations.links.filter(l => l.a === sel.id || l.b === sel.id).map(l => {
-            const otherId = l.a === sel.id ? l.b : l.a;
-            const other = c.relations.nodes.find(n => n.id === otherId);
-            return el('div', { class: 'row between', style: { fontSize: '11.5px' } },
-              el('span', {}, other?.name || '?'), badge(l.label || 'связь', ''),
-            );
-          }),
-          btn('Связать с…', { icon: 'link', size: 'sm', onClick: () => startLinkMode() }),
-          btn('Найти в карточке', { icon: 'search', size: 'sm', onClick: () => {
-            if (sel.kind === 'npc') header.navigate('npcs', { id: sel.refId });
-            else if (sel.kind === 'hero') header.navigate('heroes', { id: sel.refId });
-          } }),
-        ) : el('div', { class: 'tiny muted' }, 'Выберите узел, чтобы изменить имя, увидеть связи или начать новую. Узлы перетаскиваются мышью; связь создаётся протяжкой между узлами.'),
+      el('div',{class:'rel-side-panel'},
+        el('div',{class:'rel-side-kicker'},sel?'ВЫБРАННЫЙ ОБЪЕКТ':'КАК ЭТО РАБОТАЕТ'),
+        sel ? el('div',{class:'stack-2'},
+          el('div',{class:'rel-side-title'},el('span',{class:`rel-side-emblem rel-kind-${sel.kind}`},icon(KINDS[sel.kind]?.icon || 'user')),el('div',{},el('small',{},KINDS[sel.kind]?.label || 'Объект'),el('strong',{},sel.name))),
+          el('div',{class:'rel-side-label'},'ПРИНАДЛЕЖНОСТЬ'),
+          parents.length ? el('div',{class:'rel-parent-chips'},...parents.map(p=>el('button',{type:'button',class:'rel-parent-chip',onclick:()=>{selected=p.id;draw();}},p.name))) : el('div',{class:'tiny muted'},'Не состоит в объединении'),
+          parentKinds.length ? btn('Изменить принадлежность',{icon:'edit',size:'sm',onClick:()=>editMembership(sel)}) : null,
+          canContain ? btn('Добавить внутрь',{icon:'plus',size:'sm',onClick:()=>addNode(sel)}) : null,
+          canContain ? btn('Состав: выбрать существующих',{icon:'users',size:'sm',onClick:()=>editContents(sel)}) : null,
+          el('div',{class:'rel-side-label'},`СВЯЗИ · ${linkCount(sel.id)}`),
+          ...c.relations.links.filter(l=>l.a===sel.id||l.b===sel.id).map(l=>{const other=c.relations.nodes.find(n=>n.id===(l.a===sel.id?l.b:l.a));return el('button',{class:'rel-link-row',type:'button',onclick:()=>editLink(l)},el('span',{class:`rel-link-dot rel-link-${l.style||'neutral'}`}),el('span',{},el('strong',{},other?.name || '?'),el('small',{},l.label || 'связь')),icon('edit'));}),
+          linkFrom ? btn('Отменить связь',{size:'sm',onClick:()=>{linkFrom=null;canvas.classList.remove('linking');draw();}}) : btn('Связать с…',{icon:'link',size:'sm',onClick:()=>startLinkMode()}),
+          el('div',{class:'rel-side-actions'},
+            ['hero','npc'].includes(sel.kind) && sel.refId ? btn('Открыть лист',{icon:'user',size:'xs',onClick:()=>header.navigate(sel.kind==='hero'?'heroes':'npcs',{id:sel.refId})}) : null,
+            btn('Ещё',{size:'xs',onClick:e=>nodeMenu(e,sel)})),
+        ) : el('div',{class:'rel-help'},el('p',{},'Создавайте государства, организации и группы, затем добавляйте их содержимое.'),el('p',{},'Выберите объект, чтобы изменить принадлежность и увидеть его связи.'),el('p',{},'Если объект относится к нескольким объединениям, он остаётся снаружи — с отметкой каждого.')),
       ),
-      el('div', { class: 'panel', style: { padding: '13px' } },
-        el('div', { class: 'kicker' }, 'Легенда'),
-        el('div', { class: 'rel-legend' },
-          ...Object.entries(KINDS).map(([id, k]) => el('div', { class: 'l' }, el('span', { class: 'dot', style: { width: '8px', height: '8px', borderRadius: '50%', background: { hero: 'var(--gold)', npc: 'var(--sage)', place: 'var(--teal)', faction: 'var(--violet)' }[id] } }), k.label)),
-          el('div', { class: 'l' }, el('span', { style: { width: '16px', borderTop: '2px solid var(--sage)' } }), 'союз'),
-          el('div', { class: 'l' }, el('span', { style: { width: '16px', borderTop: '2px Solid var(--rose)' } }), 'вражда'),
-          el('div', { class: 'l' }, el('span', { style: { width: '16px', borderTop: '2px dashed var(--muted)' } }), 'тайная'),
-        ),
-      ),
-      el('div', { class: 'panel', style: { padding: '13px' } },
-        el('div', { class: 'kicker' }, 'Статистика'),
-        el('div', { class: 'tiny muted' },
-          `Узлов: ${c.relations.nodes.length}`, el('br'), `Связей: ${c.relations.links.length}`, el('br'),
-          `Героев: ${c.heroes.length} · НПС: ${c.npcs.length}`,
-        ),
-        el('div', { class: 'row tight', style: { marginTop: '8px' } },
-          btn('Показать игрокам', { icon: 'screen', size: 'xs', onClick: () => header.navigate('table', { mode: 'relations' }) }),
-        ),
-      ),
-    );
+      el('div',{class:'rel-side-panel'},el('div',{class:'rel-side-kicker'},'ОБОЗНАЧЕНИЯ'),
+        el('div',{class:'rel-type-legend'},...['state','organization','group','hero','npc','place'].map(id=>el('div',{class:`rel-legend-item rel-kind-${id}`},el('span',{},icon(KINDS[id].icon)),KINDS[id].label))),
+        el('div',{class:'rel-side-label'},'ТИПЫ СВЯЗЕЙ'),
+        el('div',{class:'rel-link-legend'},el('span',{},el('i',{class:'rel-link-dot rel-link-ally'}),'Союз'),el('span',{},el('i',{class:'rel-link-dot rel-link-enemy'}),'Вражда'),el('span',{},el('i',{class:'rel-link-dot rel-link-secret'}),'Тайная'))),
+      el('div',{class:'rel-side-footer'},el('span',{},`${c.relations.nodes.length} объектов · ${c.relations.links.length} связей`),btn('Игрокам',{icon:'screen',size:'xs',onClick:()=>header.navigate('table',{mode:'relations'})})));
   }
 
   function exportGraph() {
@@ -326,9 +421,10 @@ export function renderRelations(view, header) {
   const onResize = debounce(draw, 120);
   window.addEventListener('resize', onResize);
   const off = bus.on('npc:changed', () => { ensureDefaultNodes(); draw(); });
+  const offHero = bus.on('hero:changed', () => { ensureDefaultNodes(); draw(); });
 
   drawSide();
   return {
-    destroy() { window.removeEventListener('resize', onResize); off(); },
+    destroy() { window.removeEventListener('resize', onResize); off(); offHero(); },
   };
 }

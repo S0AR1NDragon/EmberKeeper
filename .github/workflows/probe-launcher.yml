@@ -45,7 +45,7 @@ jobs:
       - name: Разложить приложение
         shell: pwsh
         run: |
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','package.json','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/probe -Recurse -Force
           }
           Copy-Item (Get-Command node).Source dist/probe/node.exe -Force
