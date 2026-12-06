@@ -2212,12 +2212,27 @@ await test('изменение сетки сохраняет изображен�
   for (const cfg of [{bgScale:0,bgCellPx:0},{bgScale:.75,bgCellPx:0},{bgScale:0,bgCellPx:40}]) {
     const m={cols:20,rows:15,gridSize:64,bgOffsetX:-.4,bgOffsetY:.3,...cfg, fog:{'2,2':true},explored:{},tokens:[{x:3,y:4,cells:1}],props:[{x:8,y:7,cells:2}],walls:[{x1:1,y1:2,x2:4,y2:2}],lights:[{x:7,y:2}],templates:[],pins:[]};
     const scale=m.bgScale || (m.bgCellPx ? m.gridSize/m.bgCellPx : Math.min(m.cols*m.gridSize/1000,m.rows*m.gridSize/600));
-    const before={bx:m.bgOffsetX*m.gridSize,by:m.bgOffsetY*m.gridSize,px:m.tokens[0].x*m.gridSize, py:m.tokens[0].y*m.gridSize,ps:m.props[0].cells*m.gridSize,wx:m.walls[0].x1*m.gridSize};
+    const before={bx:m.bgOffsetX*m.gridSize,by:m.bgOffsetY*m.gridSize,px:(m.tokens[0].x+.5)*m.gridSize, py:(m.tokens[0].y+.5)*m.gridSize,ps:m.props[0].cells*m.gridSize,wx:m.walls[0].x1*m.gridSize};
     const r=regridPreservingBackground(m,1000,600,37,100,70);assert.ok(r.ok);
     const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
     near(m.bgScale,scale); near(r.originX+m.bgOffsetX*m.gridSize,before.bx);near(r.originY+m.bgOffsetY*m.gridSize,before.by);
-    near(r.originX+m.tokens[0].x*m.gridSize,before.px);near(r.originY+m.tokens[0].y*m.gridSize,before.py);near(m.props[0].cells*m.gridSize,before.ps);near(r.originX+m.walls[0].x1*m.gridSize,before.wx);
+    near(r.originX+(m.tokens[0].x+.5)*m.gridSize,before.px);near(r.originY+(m.tokens[0].y+.5)*m.gridSize,before.py);assert.equal(m.tokens[0].cells,1);near(m.props[0].cells*m.gridSize,before.ps);near(r.originX+m.walls[0].x1*m.gridSize,before.wx);
     assert.ok(m.bgOffsetX>=0 && m.bgOffsetY>=0);assert.ok(m.bgOffsetX*m.gridSize+1000*scale<=m.cols*m.gridSize+1e-6);assert.ok(m.bgOffsetY*m.gridSize+600*scale<=m.rows*m.gridSize+1e-6);
+  }
+});
+await test('размеры существ остаются в клетках при увеличении и уменьшении сетки', async () => {
+  const {regridPreservingBackground}=await import('../js/features/map.js');
+  for (const size of [32, 128]) {
+    const m={cols:30,rows:30,gridSize:64,bgScale:1,tokens:[{x:10,y:8,cells:1},{x:15,y:12,cells:3},{x:0,y:0,cells:1}],props:[{x:4,y:5,cells:2}]};
+    const centres=m.tokens.slice(0,2).map(t=>[(t.x+t.cells/2)*64,(t.y+t.cells/2)*64]);
+    const r=regridPreservingBackground(m,1920,1920,size); assert.ok(r.ok);
+    assert.deepEqual(m.tokens.map(t=>t.cells),[1,3,1]);
+    for (let i=0;i<2;i++) {
+      assert.ok(Math.abs(r.originX+(m.tokens[i].x+m.tokens[i].cells/2)*size-centres[i][0])<1e-7);
+      assert.ok(Math.abs(r.originY+(m.tokens[i].y+m.tokens[i].cells/2)*size-centres[i][1])<1e-7);
+    }
+    assert.ok(m.tokens[2].x>=0 && m.tokens[2].y>=0);
+    assert.equal(m.props[0].cells*size,128);
   }
 });
 await test('слишком мелкая сетка и модульное подземелье не меняют карту', async () => {

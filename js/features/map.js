@@ -300,9 +300,17 @@ export function regridPreservingBackground(map, imgWidth, imgHeight, newSize, an
   }
   const fog=remap(map.fog), explored=remap(map.explored);
   for(const collection of ['tokens','props','lights','templates','pins']) for(const item of map[collection]||[]) {
-    if(Number.isFinite(item.x)) item.x=tx(item.x);
-    if(Number.isFinite(item.y)) item.y=ty(item.y);
-    if((collection==='tokens'||collection==='props') && Number.isFinite(item.cells)) item.cells*=old/newSize;
+    if (collection === 'tokens') {
+      // Token sizes are expressed in grid cells, unlike free-form map props.
+      // Preserve the centre on the background while the token follows the new cell size.
+      const cells = Number.isFinite(item.cells) && item.cells > 0 ? item.cells : 1;
+      if (Number.isFinite(item.x)) item.x = clamp(tx(item.x + cells / 2) - cells / 2, 0, Math.max(0, cols - cells));
+      if (Number.isFinite(item.y)) item.y = clamp(ty(item.y + cells / 2) - cells / 2, 0, Math.max(0, rows - cells));
+    } else {
+      if(Number.isFinite(item.x)) item.x=tx(item.x);
+      if(Number.isFinite(item.y)) item.y=ty(item.y);
+      if(collection==='props' && Number.isFinite(item.cells)) item.cells*=old/newSize;
+    }
   }
   for(const wall of map.walls||[]) {wall.x1=tx(wall.x1);wall.x2=tx(wall.x2);wall.y1=ty(wall.y1);wall.y2=ty(wall.y2);}
   Object.assign(map,{gridSize:newSize,cols,rows,bgScale:scale,bgCellPx:0,bgOffsetX:(bx-originX)/newSize,bgOffsetY:(by-originY)/newSize,fog,explored});
