@@ -982,7 +982,7 @@ html:not([data-section-icons="minimal"]) .section-icon:not(.art-icon-missing)::b
 /* Roll results are transient and never intercept map gestures. */
 .dice3d-overlay { position: absolute; inset: 0; z-index: 12; pointer-events: none; overflow: hidden; display: flex; align-items: center; justify-content: center; flex-direction: column; animation: dice3d-fade 6.5s both; }
 body > .dice3d-overlay { position: fixed; z-index: 3000; }
-.dice3d-overlay canvas, .map-canvas-wrap .dice3d-overlay canvas, .pa-map .dice3d-overlay canvas { width: min(100%, 860px); height: min(65%, 360px); max-height: 360px; pointer-events: none; }
+.dice3d-overlay canvas, .map-canvas-wrap .dice3d-overlay canvas, .pa-map .dice3d-overlay canvas { width: min(100%, 1280px); height: min(78%, 680px); max-height: 680px; flex: none; pointer-events: none; }
 .dice3d-caption, .dice3d-details { max-width: 90%; color: #fff8e9; text-align: center; text-shadow: 0 2px 6px #000, 0 0 12px #000; font-weight: 700; }
 .dice3d-caption { font-size: clamp(15px, 2vw, 22px); }
 .dice3d-details { font-size: 12px; margin-top: 4px; }

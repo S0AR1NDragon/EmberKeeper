@@ -8,6 +8,11 @@
 
 ---
 
+## Что нового в 1.11.25
+
+- Увеличена область анимации броска: кубики крупнее и лучше видны на экране.
+- Перед обновлением сохраните резервную копию кампаний. Android debug APK может не установиться поверх сборки с другой подписью.
+
 ## Что нового в 1.11.24
 
 - Исправлен масштаб токенов при изменении сетки: существа сохраняют размер в клетках, а фоновая карта остаётся на месте.
@@ -140,14 +145,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.24](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.24).
+Готовые сборки — в [релизе EmberKeeper 1.11.25](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.25).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.24-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.24/EmberKeeper-1.11.24-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.24-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.24/EmberKeeper-1.11.24-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.24-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.24/EmberKeeper-1.11.24-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.24-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.24/EmberKeeper-1.11.24-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.25-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.25/EmberKeeper-1.11.25-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.25-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.25/EmberKeeper-1.11.25-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.25-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.25/EmberKeeper-1.11.25-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.25-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.25/EmberKeeper-1.11.25-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».
