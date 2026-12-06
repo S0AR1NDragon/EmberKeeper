@@ -35,7 +35,7 @@ export function campaignSnapshot() {
       updated: c.meta.updated,
     },
     relations: c.meta.stageMode === 'relations' ? { nodes: (c.relations?.nodes || []).map(({ id, name }) => ({ id, name })), links: (c.relations?.links || []).map(({ a, b, label }) => ({ a, b, label })) } : null,
-    heroes: c.heroes,
+    heroes: c.heroes.filter(h => h.inParty !== false),
     initiative: c.initiative,
     scenes: c.scenes.map((s) => ({
       id: s.id, name: s.name, title: s.title, subtitle: s.subtitle, text: s.text,
@@ -129,7 +129,7 @@ export function openPlayerSheets() {
   if (!c) return;
   const live = window.__emberLive;
   const online = new Set(live?.online || []);
-  const players = c.heroes.slice();
+  const players = c.heroes.filter(h => h.inParty !== false);
 
   const card = (h) => el('div', { class: 'live-sheet' },
     el('div', { class: 'row tight', style: { alignItems: 'center' } },

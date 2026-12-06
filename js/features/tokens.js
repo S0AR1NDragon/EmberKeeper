@@ -4,7 +4,7 @@
 
 import { el, icon, clamp, fileToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
-import { tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, REMAINS_STYLES, REMAINS_ROTATIONS, REMAINS_FLIPS, tokenRole } from '../core/token-art.js';
+import { tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, specialFrameVisualScale, REMAINS_STYLES, REMAINS_ROTATIONS, REMAINS_FLIPS, tokenRole } from '../core/token-art.js';
 import { App } from '../core/store.js';
 import { btn, openModal, field, input, select, toast } from '../core/ui.js';
 
@@ -25,7 +25,8 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
   const colorI = el('input', { type: 'color', value: t.color || '#d99b4a', class: 'input', style: { height: '34px', padding: '3px' } });
   const frameColorI = el('input', { type: 'color', value: t.frameColor || t.color || '#b08948', class: 'input', 'aria-label': 'Цвет рамки', style: { height: '34px', padding: '3px' } });
   const frameSel = select(FRAME_STYLES, t.frameStyle || 'metal', { 'aria-label': 'Материал рамки' });
-  const specialFrames = specialFrameOptions(t);
+  let specialFrames = specialFrameOptions(t);
+  const roleSel = select([{value:'hero',label:'Герой'}, {value:'enemy',label:'Враг / босс'}, {value:'ally',label:'Союзник'}, {value:'neutral',label:'Нейтральный НПС'}, {value:'object',label:'Предмет'}], tokenRole(t), {'aria-label':'Роль и форма токена'});
   const specialFrameSel = select(specialFrames, t.specialFrame || 'none', { 'aria-label': 'Особая рамка' });
   const remainsSel = select([{ value: 'auto', label: 'Автоматически по размеру' }, ...REMAINS_STYLES], t.remainsStyle || 'auto', { 'aria-label': 'Вид останков' });
   const remainsRotationSel = select(REMAINS_ROTATIONS, typeof t.remainsRotation === 'number' && Number.isFinite(t.remainsRotation) ? String(t.remainsRotation) : 'auto', { 'aria-label': 'Поворот останков' });
@@ -58,7 +59,7 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
     const W = 180;
     const shape = tokenShape(t);
     const frameToken = { ...t, specialFrame: specialFrameSel.value };
-    const outerRadius = t.auraOn && specialFrameSel.value === 'none' ? 59 : 80;
+    const outerRadius = (t.auraOn && specialFrameSel.value === 'none' ? 59 : 80) / specialFrameVisualScale(frameToken);
     const radius = specialFramePortraitRadius(frameToken, outerRadius);
     pctx.setTransform(1, 0, 0, 1, 0, 0);
     pctx.clearRect(0, 0, W, W);
@@ -137,8 +138,10 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
         field('Цвет токена', colorI),
         field('Цвет рамки', frameColorI),
       ),
+      field('Роль и форма', roleSel),
       field('Материал рамки', frameSel),
-      specialFrames.length > 1 ? field('Особая рамка', specialFrameSel) : null,
+      field('Особая рамка', specialFrameSel),
+      el('div',{class:'tiny muted'}, 'Для рамки босса выберите роль «Враг / босс». Роль влияет на форму фишки, но не меняет запись в базе.'),
       t.type !== 'player' && tokenRole(t) !== 'object' ? field('Останки', remainsSel) : null,
       t.type !== 'player' && tokenRole(t) !== 'object' ? field('Поворот останков', remainsRotationSel) : null,
       t.type !== 'player' && tokenRole(t) !== 'object' ? field('Отражение останков', remainsFlipSel) : null,
@@ -181,7 +184,7 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
     t.color = colorI.value;
     t.frameColor = frameColorI.value;
     t.frameStyle = frameSel.value;
-    if (specialFrames.length > 1) t.specialFrame = specialFrameSel.value;
+    t.specialFrame = specialFrameSel.value || 'none';
     if (t.type !== 'player' && tokenRole(t) !== 'object') {
       t.remainsStyle = remainsSel.value === 'auto' ? '' : remainsSel.value;
       t.remainsRotation = remainsRotationSel.value === 'auto' ? null : Number(remainsRotationSel.value);
@@ -199,6 +202,15 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
     onSave?.();
     renderer?.paint();
   };
+
+  roleSel.addEventListener('change', () => {
+    t.role=roleSel.value;
+    const selected=specialFrameSel.value;
+    specialFrames=specialFrameOptions(t);
+    specialFrameSel.replaceChildren(...specialFrames.map(f=>el('option',{value:f.value},f.label)));
+    specialFrameSel.value=specialFrames.some(f=>f.value===selected) ? selected : 'none';
+    commit(); drawPreview();
+  });
 
   const suggestAuraColor = () => { auraColorI.value = auraSuggestedColor(t.auraStyle, auraColorI.value, auraSel.value); };
   auraSel.addEventListener('input', suggestAuraColor);

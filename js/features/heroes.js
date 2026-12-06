@@ -56,7 +56,7 @@ export function proficiencyBonus(level) { return 2 + Math.floor((Math.max(1, lev
 export function renderHeroes(view, header) {
   const c = App.c;
   const state = {
-    q: '', filter: 'all', id: header.params?.id || c.heroes[0]?.id || null,
+    q: '', filter: c.hero(header.params?.id)?.inParty === false ? 'reserve' : 'party', id: header.params?.id || c.heroes.find(h => h.inParty !== false)?.id || c.heroes[0]?.id || null,
     tab: header.params?.tab || 'sheet',
   };
 
@@ -72,9 +72,9 @@ export function renderHeroes(view, header) {
         el('div', { class: 'searchbox', style: { marginBottom: '8px' } }, icon('search'),
           input('', { placeholder: 'Поиск героя…', value: state.q, oninput: (e) => { state.q = e.target.value; drawList(); } })),
         el('div', { class: 'seg', style: { marginBottom: '10px' } },
-          ...[['all', 'Все'], ['pc', 'Мои'], ['npc', 'Без игрока']].map(([id, label]) => el('button', {
+          ...[['party', 'Партия'], ['reserve', 'Вне партии'], ['all', 'Все']].map(([id, label]) => el('button', {
             class: state.filter === id ? 'on' : '', style: { flex: 1 },
-            onclick: () => { state.filter = id; drawList(); },
+            onclick: (e) => { state.filter = id; for (const b of e.currentTarget.parentNode.children) b.classList.toggle('on', b === e.currentTarget); drawList(); },
           }, label)),
         ),
         listHost,
@@ -105,8 +105,8 @@ export function renderHeroes(view, header) {
       const q = state.q.toLowerCase();
       list = list.filter(h => (h.name + ' ' + h.klass + ' ' + h.player + ' ' + (h.race || '')).toLowerCase().includes(q));
     }
-    if (state.filter === 'pc') list = list.filter(h => (h.player || '').trim());
-    if (state.filter === 'npc') list = list.filter(h => !(h.player || '').trim());
+    if (state.filter === 'party') list = list.filter(h => h.inParty !== false);
+    if (state.filter === 'reserve') list = list.filter(h => h.inParty === false);
     return list;
   }
 
@@ -199,6 +199,7 @@ export function renderHeroes(view, header) {
       av,
       el('div', { class: 'grow', style: { minWidth: '220px' } },
         nameI,
+        btn(h.inParty === false ? 'Вернуть в партию' : 'Убрать из партии', {size:'xs', onClick:()=>{h.inParty=h.inParty===false; c.saveHeroes(); drawList(); drawSheet(); bus.emit('hero:changed');}}),
         el('div', { class: 'row', style: { gap: '6px', marginTop: '5px', flexWrap: 'wrap' } },
           el('div', { style: { width: '108px' } }, klassI),
           el('div', { style: { width: '108px' } }, raceI),
@@ -564,6 +565,7 @@ export function renderHeroes(view, header) {
   function addHeroToMap(h) {
     const map = c.activeMap;
     if (!map) return;
+    if (map.tokens.some(t => t.type === 'player' && t.refId === h.id)) { toastWarn('Этот герой уже на карте'); return; }
     const { newToken: mk } = window.__emberModel;
     const t = mk({ name: h.name, type: 'player', refId: h.id, hp: h.hp, maxHp: h.maxHp, ac: h.ac, init: h.initiative || 0, color: h.color, image: h.tokenImage || h.portrait || '', visionFt: h.darkvision || 0 });
     const occ = new Set(map.tokens.map(x => `${Math.round(x.x)},${Math.round(x.y)}`));
@@ -585,12 +587,12 @@ export function renderHeroes(view, header) {
   }
 
   function rollAllInitiative() {
-    for (const h of c.heroes) {
+    for (const h of c.heroes.filter(h => h.inParty !== false)) {
       const r = rollInitiative(h.initiative || 0);
       h.lastInit = r.total;
     }
     c.saveHeroes();
-    toast('Броски инициативы: ' + c.heroes.map(h => `${h.name} ${h.lastInit}`).join(' · '));
+    toast('Броски инициативы: ' + c.heroes.filter(h => h.inParty !== false).map(h => `${h.name} ${h.lastInit}`).join(' · '));
   }
 
   function longRest(h) {
@@ -712,6 +714,7 @@ export function renderHeroes(view, header) {
   function mapImport(raw) {
     const src = raw?.data || raw?.character || raw?.hero || raw;
     const h = newHero(pickStr(src, ['name', 'characterName', 'charName', 'имя', 'Имя'], 'Импортированный герой'));
+    h.inParty = src.inParty !== false;
     h.player = pickStr(src, ['player', 'playerName', 'owner', 'игрок']);
     h.race = pickStr(src, ['race', 'species', 'вид', 'раса']);
     h.klass = pickStr(src, ['class', 'klass', 'classes', 'класс']);

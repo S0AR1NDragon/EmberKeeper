@@ -232,7 +232,7 @@ export function renderPlayer(view, header) {
   function drawHeroes() {
     const c = state.data;
     stage.append(el('div', { class: 'pv-wrap' },
-      el('div', { class: 'pv-grid' }, ...(c.heroes || c.party || []).map(h => el('div', { class: 'pv-hero' },
+      el('div', { class: 'pv-grid' }, ...(c.heroes || c.party || []).filter(h => h.inParty !== false).map(h => el('div', { class: 'pv-hero' },
         el('div', { class: 'ava', style: { backgroundImage: `url("${h.portrait || portraitDataURL(h.name)}")` } }),
         el('div', { class: 'nm' }, h.name),
         el('div', { class: 'sub' }, [h.klass, h.level ? h.level + ' ур.' : '', h.race].filter(Boolean).join(' · ')),

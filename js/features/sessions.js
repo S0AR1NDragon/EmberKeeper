@@ -162,8 +162,8 @@ export function renderSessions(view, header) {
           if (isNew) m.sessionLog.push(s);
           if (s.xp && isNew) {
             m.xpTotal = (m.xpTotal || 0) + s.xp;
-            for (const h of c.heroes) {
-              h.xp = (h.xp || 0) + Math.round(s.xp / Math.max(1, c.heroes.length));
+            for (const h of c.heroes.filter(h => h.inParty !== false)) {
+              h.xp = (h.xp || 0) + Math.round(s.xp / Math.max(1, c.heroes.filter(h => h.inParty !== false).length));
             }
             c.saveHeroes();
           }
@@ -186,9 +186,9 @@ export function renderSessions(view, header) {
   async function giveXp(share = false, preset = null) {
     const per = preset || parseInt(await promptDialog({ title: 'Сколько опыта?', value: '300' }), 10);
     if (!Number.isFinite(per) || per <= 0) return;
-    const each = share ? Math.round(per / Math.max(1, c.heroes.length)) : per;
+    const each = share ? Math.round(per / Math.max(1, c.heroes.filter(h => h.inParty !== false).length)) : per;
     m.xpTotal = (m.xpTotal || 0) + per;
-    for (const h of c.heroes) h.xp = (h.xp || 0) + each;
+    for (const h of c.heroes.filter(h => h.inParty !== false)) h.xp = (h.xp || 0) + each;
     c.saveHeroes(); c.saveMeta();
     toastOk(share ? `По ${each} оп каждому герою` : `+${per} оп героям`);
     header.navigate('sessions');
@@ -199,7 +199,7 @@ export function renderSessions(view, header) {
     if (!Number.isFinite(per) || per <= 0) return;
     const note = `\n+${per} ЗМ (${fmtDate(Date.now())})`;
     m.sessionNotes = (m.sessionNotes || '') + note;
-    for (const h of c.heroes) h.currency = (h.currency || '') + note;
+    for (const h of c.heroes.filter(h => h.inParty !== false)) h.currency = (h.currency || '') + note;
     c.saveHeroes(); c.saveMeta();
     toastOk(`+${per} ЗМ в листы и заметки`);
   }

@@ -467,7 +467,7 @@ if (xp1 > xp0) {
   check('карта: токен двигается перетаскиванием', () => tok.x !== start.x || tok.y !== start.y);
   check('карта: перетаскивание не падает', () => errors.length === 0 || (console.log('    ошибки:', errors.slice(0, 2)), false));
   tok.type = 'mob'; tok.role = 'enemy';
-  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Настроить объект')?.click();
+  [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Настройки токена')?.click();
   const roleSelect = [...document.querySelectorAll('select')].find(s => [...s.options].some(o => o.value === 'enemy') && [...s.options].some(o => o.value === 'object'));
   check('карта: выбор формы по роли доступен', () => !!roleSelect);
   if (roleSelect) { roleSelect.value = 'enemy'; roleSelect.dispatchEvent(new window.Event('change')); }
@@ -631,6 +631,11 @@ check('демо: у связей есть типы', () => {
   check('партия: используется портрет героя и запасная эмблема', () => cards[0].querySelector('img').getAttribute('src') === c.heroes[0].portrait && cards[1].querySelector('img').getAttribute('src').startsWith('data:image/svg+xml'));
   cards[3].click();
   check('партия: карточка открывает нужного героя', () => navigation[0] === 'heroes' && navigation[1].id === 'test-3');
+  c.heroes[0].inParty = false;
+  renderHome(view, header);
+  check('партия: персонаж вне партии остаётся в базе, но не показывается в составе', () => c.heroes.length === 8 && view.querySelectorAll('.party-member').length === 7 && !view.querySelector('.party-grid').textContent.includes('Герой 0'));
+  const { campaignSnapshot } = await import(url('js/features/live.js'));
+  check('партия: вне партии не попадает в список подключения игроков', () => !campaignSnapshot().heroes.some(h => h.id === 'test-0'));
   c.heroes = oldHeroes;
 }
 

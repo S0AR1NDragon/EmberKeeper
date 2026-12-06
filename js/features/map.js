@@ -5,7 +5,7 @@
 import { el, icon, clamp, uid, debounce, throttle, deepClone, initials, imageToDataURL } from '../core/util.js';
 import { portraitDataURL, drawPropIcon, PROPS, PROP_GROUPS, PROP_ART, DUNGEON_PROP_ART, propImageSrc } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
-import { tokenRole, tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, remainsStyle, REMAINS_STYLES, remainsRotation, REMAINS_ROTATIONS, remainsFlip, REMAINS_FLIPS } from '../core/token-art.js';
+import { tokenRole, tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, specialFrameVisualScale, remainsStyle, REMAINS_STYLES, remainsRotation, REMAINS_ROTATIONS, remainsFlip, REMAINS_FLIPS } from '../core/token-art.js';
 import { DUNGEON_MODULES, createDungeonMap, attachDungeonModule, capDungeonExit, addDungeonExit, addDungeonRoomInArea, dungeonSconceNormal, dungeonBounds, dungeonSettings, dungeonDecor, dungeonPaths, dungeonFloor } from '../core/dungeon.js';
 import { monsterImage } from './library.js';
 import { openProjectionWindow, projectionPause, setProjectionPause, openProjectionPauseSettings } from './table.js';
@@ -268,6 +268,45 @@ export function isDeadCreature(t) { return !!t.dead && t.type !== 'player' && to
 export function manualGridTransform({ x, y, size, col, row }) {
   if (![x,y,size,col,row].every(Number.isFinite) || size < 1 || size > 10000) return null;
   return { bgCellPx:size, bgScale:0, bgOffsetX:col-x/size, bgOffsetY:row-y/size };
+}
+
+// Re-grid around an unchanged background in map-pixel space. Existing geometry
+// is rebased so it does not jump; fog is conservatively resampled.
+export function regridPreservingBackground(map, imgWidth, imgHeight, newSize, anchorX=0, anchorY=0) {
+  const old=map.gridSize;
+  if (map.dungeon) return {ok:false,reason:'Размер сетки модульного подземелья менять нельзя: комнаты построены по клеткам.'};
+  if (![old,imgWidth,imgHeight,newSize,anchorX,anchorY].every(Number.isFinite) || old<=0 || imgWidth<=0 || imgHeight<=0 || newSize<1 || newSize>10000) return {ok:false,reason:'Некорректный размер клетки.'};
+  const scale=map.bgScale>0 ? map.bgScale : map.bgCellPx>0 ? old/map.bgCellPx : Math.min(map.cols*old/imgWidth,map.rows*old/imgHeight);
+  const bx=(map.bgOffsetX||0)*old, by=(map.bgOffsetY||0)*old;
+  const originX=anchorX+Math.floor((Math.min(0,bx)-anchorX)/newSize)*newSize;
+  const originY=anchorY+Math.floor((Math.min(0,by)-anchorY)/newSize)*newSize;
+  const cols=Math.ceil((Math.max(map.cols*old,bx+imgWidth*scale)-originX)/newSize-1e-10);
+  const rows=Math.ceil((Math.max(map.rows*old,by+imgHeight*scale)-originY)/newSize-1e-10);
+  if(cols<1||rows<1||cols*rows>250000||cols>2000||rows>2000) return {ok:false,reason:'Слишком мелкая сетка для этой карты. Увеличьте размер клетки.'};
+  const tx=x=>(x*old-originX)/newSize, ty=y=>(y*old-originY)/newSize;
+  // A new cell is revealed only if every old cell it overlaps was revealed.
+  function remap(mask) {
+    if(!mask || !Object.keys(mask).length) return {};
+    const out={};
+    for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) {
+      const left=(originX+x*newSize)/old, top=(originY+y*newSize)/old;
+      const right=(originX+(x+1)*newSize)/old, bottom=(originY+(y+1)*newSize)/old;
+      let visible=true;
+      for(let oy=Math.floor(top+1e-9);oy<Math.ceil(bottom-1e-9)&&visible;oy++)
+        for(let ox=Math.floor(left+1e-9);ox<Math.ceil(right-1e-9);ox++) if(!mask[`${ox},${oy}`]){visible=false;break;}
+      if(visible)out[`${x},${y}`]=true;
+    }
+    return out;
+  }
+  const fog=remap(map.fog), explored=remap(map.explored);
+  for(const collection of ['tokens','props','lights','templates','pins']) for(const item of map[collection]||[]) {
+    if(Number.isFinite(item.x)) item.x=tx(item.x);
+    if(Number.isFinite(item.y)) item.y=ty(item.y);
+    if((collection==='tokens'||collection==='props') && Number.isFinite(item.cells)) item.cells*=old/newSize;
+  }
+  for(const wall of map.walls||[]) {wall.x1=tx(wall.x1);wall.x2=tx(wall.x2);wall.y1=ty(wall.y1);wall.y2=ty(wall.y2);}
+  Object.assign(map,{gridSize:newSize,cols,rows,bgScale:scale,bgCellPx:0,bgOffsetX:(bx-originX)/newSize,bgOffsetY:(by-originY)/newSize,fog,explored});
+  return {ok:true,originX,originY};
 }
 
 export function createMapRenderer(canvas, opts = {}) {
@@ -938,6 +977,7 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.fillStyle = 'rgba(240,194,123,.85)';
         ctx.fillText('◌', cx, cy);
       }
+      const visualRadius = r * specialFrameVisualScale(t);
       // имя: у частично видимого токена — «?», чтобы игроки не знали, кто это
       if (g > 22) {
         const label = partial ? '?' : (t.name || '');
@@ -946,13 +986,13 @@ export function createMapRenderer(canvas, opts = {}) {
         const tw = ctx.measureText(label).width;
         ctx.fillStyle = 'rgba(10,8,6,.72)';
         const pad = 4, th = Math.max(11, Math.min(15, g * 0.24));
-        roundRect(ctx, cx - tw / 2 - pad, cy + r + 2, tw + pad * 2, th, 4); ctx.fill();
+        roundRect(ctx, cx - tw / 2 - pad, cy + visualRadius + 2, tw + pad * 2, th, 4); ctx.fill();
         ctx.fillStyle = t.dead ? 'rgba(200,200,200,.8)' : '#f3e8d6';
-        ctx.fillText(label, cx, cy + r + 2 + th - 3);
+        ctx.fillText(label, cx, cy + visualRadius + 2 + th - 3);
         // хп-бар
         if (t.maxHp > 0 && g > 30) {
           const bw = r * 1.7, bh = Math.max(3, g * 0.055);
-          const bx = cx - bw / 2, by = cy + r + th + 4;
+          const bx = cx - bw / 2, by = cy + visualRadius + th + 4;
           ctx.fillStyle = 'rgba(0,0,0,.55)'; roundRect(ctx, bx, by, bw, bh, bh / 2); ctx.fill();
           const frac = clamp(t.hp / t.maxHp, 0, 1);
           ctx.fillStyle = frac > 0.5 ? '#8fae7d' : frac > 0.25 ? '#d9a44a' : '#c9503c';
@@ -964,7 +1004,7 @@ export function createMapRenderer(canvas, opts = {}) {
         ctx.strokeStyle = '#f0c27b';
         ctx.lineWidth = Math.max(2, g * 0.05);
         ctx.setLineDash([Math.max(3, g * 0.12), Math.max(2, g * 0.08)]);
-        tokenPath(ctx, shape, cx, cy, r + Math.max(3, g * 0.1)); ctx.stroke();
+        tokenPath(ctx, shape, cx, cy, visualRadius + Math.max(3, g * 0.1)); ctx.stroke();
         ctx.setLineDash([]);
       }
       // подсветка текущего хода
@@ -1172,6 +1212,10 @@ export function renderMap(view, header) {
   page.append(ribbon, stage);   // сверху лента, под ней карта с панелью
   ribbon._refresh = () => ribbon.replaceChildren(
     el('div', { class: 'rtools' },
+      el('button', { class:'btn sm' + (S.tool === 'select' ? ' on' : ''), title:'Выбирать и перемещать объекты', onclick:()=>setTool('select') }, icon('target'), 'Выбрать'),
+      el('button', { class:'btn sm' + (S.tool === 'token' ? ' on' : ''), title:'Добавить героя, НПС или существо из базы', onclick:()=>setTool('token') }, icon('plus'), 'Добавить существо'),
+      el('button', { class:'btn sm' + (S.tool === 'prop' ? ' on' : ''), title:'Добавить предмет', onclick:()=>setTool('prop') }, icon('chest'), 'Добавить предмет'),
+      el('button', { class:'btn sm ghost', title:'Убрать выбранное с карты', disabled:!S.sel, onclick:deleteSelected }, icon('trash'), 'Убрать'),
       el('button', { class: 'btn sm ghost', title: 'Ручная настройка клеток', 'aria-label': 'Ручная настройка клеток', onclick: () => openManualGridFit(map) }, icon('grid'), el('span', {}, 'Ручная настройка')),
       el('button', { class: 'btn sm ghost', title: 'Как видят игроки', onclick: () => monitor.classList.toggle('collapsed') }, icon('eye'), el('span', {}, 'Как видят игроки')),
       el('button', { class: 'btn sm ghost' + (map.gridVisible ? ' on' : ''), title: 'Сетка (G)', onclick: () => { map.gridVisible = !map.gridVisible; scheduleSave(); renderer.paint(); ribbon._refresh(); toast(map.gridVisible ? 'Сетка включена' : 'Сетка скрыта'); } }, icon('grid'), el('span', {}, 'Сетка')),
@@ -1209,6 +1253,7 @@ export function renderMap(view, header) {
     brushMode: 'reveal', // reveal | hide
     vis: null,
     showPanel: window.innerWidth > 1180,
+    panelGroups: {}, propGroup: 'storage', propSearch: '',
   };
 
   const renderer = createMapRenderer(canvas, {
@@ -1275,6 +1320,7 @@ export function renderMap(view, header) {
 
   function drawEditorOverlay(ctx, o) {
     const { gridX, gridY, g } = o;
+    if (S.sel?.type === 'prop') { const pr=map.props.find(p=>p.id===S.sel.id); if(pr) {ctx.save();ctx.strokeStyle='#ffd987';ctx.lineWidth=2;ctx.setLineDash([5,4]);ctx.strokeRect(gridX(pr.x),gridY(pr.y),g*pr.cells,g*pr.cells);ctx.setLineDash([]);ctx.fillStyle='#ffd987';ctx.fillRect(gridX(pr.x+pr.cells)-5,gridY(pr.y+pr.cells)-5,10,10);ctx.restore();} }
     if (map.dungeon?.exits && map.dungeon.generationMode !== false && S.tool === 'select') {
       for (const e of map.dungeon.exits) {
         const dirs = [[0,-1],[1,0],[0,1],[-1,0]], [dx,dy] = dirs[e.dir];
@@ -1398,6 +1444,7 @@ export function renderMap(view, header) {
   // ---------- инструменты ----------
   function setTool(tool) {
     S.tool = tool;
+    if (tool === 'prop' || tool === 'token') { S.showPanel=true; panel.classList.add('open'); }
     S.wallDraft = null;
     S.ruler = null;
     // классы инструмента переключаем через toggle: пустая строка в classList.add
@@ -1417,6 +1464,7 @@ export function renderMap(view, header) {
     else hintBar.replaceChildren();
     renderer.paint();
     refreshInfo();
+    refreshPanel();
   }
 
   // ---------- события мыши ----------
@@ -1435,6 +1483,10 @@ export function renderMap(view, header) {
       v.fitted = false;    // карту сдвинули руками — авто-подгонку больше не навязываем
       canvas.classList.add('panning');
       return;
+    }
+    if (S.tool === 'select' && S.sel?.type === 'prop') {
+      const pr=map.props.find(item=>item.id===S.sel.id), tolerance=12/(map.gridSize*v.zoom);
+      if(pr && Math.hypot(p.x-pr.x-pr.cells,p.y-pr.y-pr.cells)<tolerance) { S.drag={propResize:pr}; return; }
     }
     if (S.tool === 'select' && !mid && !e.altKey && map.dungeon?.generationMode !== false && map.dungeon?.exits?.length) {
       const dirs = [[0,-1],[1,0],[0,1],[-1,0]];
@@ -1478,13 +1530,14 @@ export function renderMap(view, header) {
       S.handler?.(hit);
       refreshSightNow();
       if (hit.type === 'token') {
+        S.showPanel=true; panel.classList.add('open');
         const t = map.tokens.find(x => x.id === hit.id);
         if (t && !t.locked) S.drag = { token: t, dx: p.x - t.x, dy: p.y - t.y };
         // заблокированный токен не тянется — объясняем, а не молчим
         else if (t?.locked) toast('Токен закреплён — снимите замок в инспекторе, чтобы двигать', { type: 'warn' });
       } else if (hit.type === 'prop') {
         const pr = map.props.find(x => x.id === hit.id);
-        if (pr) S.drag = { prop: pr, dx: p.x - pr.x, dy: p.y - pr.y };
+        if (pr) { S.drag = { prop: pr, dx: p.x - pr.x, dy: p.y - pr.y }; S.showPanel=true; panel.classList.add('open'); }
       }
     } else {
       S.sel = null;
@@ -1526,6 +1579,12 @@ export function renderMap(view, header) {
       } else renderer.paint();
       updateHpInfo();
       return;
+    }
+    if (S.drag?.propResize) {
+      const pr=S.drag.propResize;
+      const wanted=Math.round(Math.max(p.x-pr.x,p.y-pr.y)*2)/2;
+      pr.cells=clamp(wanted,.5,Math.min(8,map.cols-pr.x,map.rows-pr.y));
+      renderer.paint();emitPlayerThrottled();return;
     }
     if (S.drag?.prop) {
       const pr = S.drag.prop;
@@ -1574,7 +1633,7 @@ export function renderMap(view, header) {
         recomputeVis();
       }
     }
-    if (S.drag) { S.drag = null; saveNow(); recomputeVis(); refreshPanel(); emitPlayer(); }
+    if (S.drag) { S.drag = null; scheduleSave(); saveNow(); recomputeVis(); refreshPanel(); emitPlayer(); }
     renderer.paint();
     refreshHud();
   };
@@ -1592,6 +1651,7 @@ export function renderMap(view, header) {
     const p = cellAt(e);
     const hit = hitTest(p);
     if (hit?.type === 'token') openTokenSheet(map.tokens.find(t => t.id === hit.id));
+    else if (hit?.type === 'prop') openObjectSettings('Предмет',()=>propInspector(map.props.find(pr=>pr.id===hit.id)));
   });
 
   canvas.addEventListener('contextmenu', (e) => {
@@ -1614,7 +1674,7 @@ export function renderMap(view, header) {
         { icon: 'edit', label: 'Открыть лист токена', onClick: () => openTokenSheet(t) },
         { icon: 'settings', label: 'Настройки токена', onClick: () => openObjectSettings('Токен', () => tokenInspector(t)) },
         { icon: t.hidden ? 'eye' : 'eye-off', label: t.hidden ? 'Показать игрокам' : 'Скрыть от игроков', onClick: () => { t.hidden = !t.hidden; scheduleSave(); recomputeVis(); renderer.paint(); } },
-        { icon: 'copy', label: 'Дублировать', onClick: () => duplicateToken(t) },
+        ...(t.type === 'player' ? [] : [{ icon: 'copy', label: 'Дублировать', onClick: () => duplicateToken(t) }]),
         { icon: 'copy', label: 'Копировать стиль', onClick: () => { S.styleClip = t; toast('Стиль скопирован'); } },
         { sep: true },
         { icon: t.dead ? 'heart' : 'skull', label: t.dead ? 'Оживить' : 'Повержен', onClick: () => { t.dead = !t.dead; scheduleSave(); renderer.paint(); } },
@@ -1768,24 +1828,43 @@ export function renderMap(view, header) {
 
   function addTokenAt(p) {
     const cell = cellPt(p);
-    const entries = [
-      ...c.heroes.map(h => ({type:'player', id:h.id, label:'Герой · '+h.name, data:h})),
-      ...c.npcs.map(n => ({type:'npc', id:n.id, label:'НПС · '+n.name, data:n})),
-      ...c.homebrew.map(m => ({type:'mob', id:m.id, label:'Бестиарий · '+m.n, data:m})),
+    const groups = [
+      {id:'party', label:'Партия', entries:c.heroes.filter(h=>h.inParty!==false).map(h=>({type:'player',id:h.id,data:h}))},
+      {id:'reserve', label:'Вне партии', entries:c.heroes.filter(h=>h.inParty===false).map(h=>({type:'player',id:h.id,data:h}))},
+      {id:'npc', label:'НПС', entries:c.npcs.map(n=>({type:'npc',id:n.id,data:n}))},
+      {id:'mob', label:'Бестиарий', entries:c.homebrew.map(m=>({type:'mob',id:m.id,data:m}))},
     ];
-    if (!entries.length) { toast('Сначала создайте героя, НПС или существо в бестиарии', {type:'warn'}); return; }
-    const choice = select(entries.map((e,i)=>({value:String(i),label:e.label})), '0', {'aria-label':'Существо из базы'});
-    let modal;
-    modal = openModal({ title:'Разместить существо', sub:'Выберите запись кампании', body:field('Источник',choice), foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Разместить',{cls:'primary',onClick:()=>{
-      const e=entries[Number(choice.value)], a=e.data;
+    if (!groups.some(g=>g.entries.length)) { toast('Сначала создайте героя, НПС или существо в бестиарии', {type:'warn'}); return; }
+    let group='party', chosen=null, modal;
+    const tabs=el('div',{class:'creature-tabs'}), list=el('div',{class:'creature-list',role:'group','aria-label':'Существа'});
+    const search=input('',{type:'search',placeholder:'Имя, игрок или описание…','aria-label':'Поиск существ',oninput:()=>draw()});
+    const place=btn('Разместить',{cls:'primary',onClick:()=>{
+      const e=chosen;
+      if (!e) return;
+      const a=e.data;
       if (!(e.type==='player' ? c.heroes : e.type==='npc' ? c.npcs : c.homebrew).some(x=>x.id===e.id)) { modal.close(); toast('Запись больше не существует',{type:'warn'}); return; }
+      if (e.type==='player' && map.tokens.some(t=>t.type==='player' && t.refId===e.id)) { toast('Этот герой уже на карте',{type:'warn'}); draw(); return; }
       const hp=e.type==='player' ? a.hp : a.hp || 10;
       const t=newToken({x:cell.x,y:cell.y,type:e.type,refId:e.id,name:a.name || a.n,hp,maxHp:e.type==='player' ? a.maxHp : hp,ac:a.ac || 10,init:a.initiative || a.init || 0,color:a.color || '#7c2a2c',image:e.type==='mob' ? monsterImage(a, '', c) : (a.tokenImage || a.portrait || ''),visionFt:a.darkvision || 0,cells:a.size==='Большой'?2:a.size==='Огромный'?3:a.size==='Громадный'?4:1});
-      map.tokens.push(t); S.sel={type:'token',id:t.id}; renderer.setSel(S.sel); scheduleSave(); recomputeVis(); emitPlayerThrottled(); refreshPanel(); modal.close();
-    }})]});
+      map.tokens.push(t); S.sel={type:'token',id:t.id}; renderer.setSel(S.sel); setTool('select'); scheduleSave(); recomputeVis(); emitPlayerThrottled(); refreshPanel(); modal.close();
+    }});
+    const draw=()=>{
+      const q=search.value.trim().toLocaleLowerCase('ru');
+      tabs.replaceChildren(...groups.map(g=>el('button',{type:'button',class:'creature-tab'+(group===g.id?' is-active':''),'aria-pressed':String(group===g.id),onclick:()=>{group=g.id;chosen=null;draw();tabs.querySelector('.is-active')?.focus();}},g.label,el('span',{},String(g.entries.length)))));
+      const entries=groups.find(g=>g.id===group).entries.filter(e=>[e.data.name,e.data.n,e.data.player,e.data.klass,e.data.race].filter(Boolean).join(' ').toLocaleLowerCase('ru').includes(q));
+      list.replaceChildren(...entries.map(e=>{
+        const used=e.type==='player' && map.tokens.some(t=>t.type==='player' && t.refId===e.id);
+        return el('button',{type:'button',class:'creature-option'+(chosen?.id===e.id?' is-selected':''),disabled:used,'aria-pressed':String(chosen?.id===e.id),onclick:()=>{chosen=e;draw();list.querySelector('.is-selected')?.focus();}},el('span',{},e.data.name || e.data.n || 'Без имени'),el('small',{},used?'Уже на карте':([e.data.player,e.data.klass,e.data.race].filter(Boolean).join(' · ') || (e.type==='mob'?'Существо бестиария':e.type==='npc'?'НПС':'Герой'))));
+      }));
+      if(!entries.length) list.append(el('div',{class:'prop-empty'},q?'Ничего не найдено':'Здесь пока нет записей'));
+      place.disabled=!chosen;
+    };
+    draw();
+    modal=openModal({title:'Разместить существо',sub:'Выберите категорию и найдите запись кампании',body:el('div',{class:'creature-picker'},tabs,search,list),foot:[btn('Отмена',{onClick:()=>modal.close()}),place]});
   }
 
   function duplicateToken(t) {
+    if (t.type === 'player') { toast('Героя нельзя добавить на карту дважды', {type:'warn'}); return; }
     const cp = deepClone(t);
     cp.id = uid('t_');
     cp.x = clamp(cp.x + 1, 0, map.cols - cp.cells);
@@ -1800,6 +1879,7 @@ export function renderMap(view, header) {
     map.props.push(pr);
     S.sel = { type: 'prop', id: pr.id };
     renderer.setSel(S.sel);
+    setTool('select'); S.showPanel=true; panel.classList.add('open');
     scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel();
   }
   function addTemplateAt(p) {
@@ -1856,7 +1936,7 @@ export function renderMap(view, header) {
     const linked = type === 'token' && map.tokens.find(t => t.id === id)?.refId;
     const ask = SettingsStore.get('confirmDelete') !== false;
     if (ask && linked) {
-      confirmDialog({ title: 'Убрать токен с карты?', text: 'Герой и его лист останутся в кампании — исчезнет только фишка на карте.', ok: 'Убрать', danger: true })
+      confirmDialog({ title: 'Убрать токен с карты?', text: 'Запись в кампании останется — исчезнет только фишка на этой карте.', ok: 'Убрать', danger: true })
         .then(yes => { if (yes) apply(); });
       return;
     }
@@ -2047,13 +2127,21 @@ export function renderMap(view, header) {
     openModal({title, sub:'Настройки выбранного объекта', size:'md', body:content()});
   }
 
+  function panelGroup(id, label, iconName, ...children) {
+    const details=el('details', {class:'map-panel-group', open:S.panelGroups[id] || null,
+      ontoggle:e=>{ S.panelGroups[id]=e.currentTarget.open; }},
+      el('summary', {}, el('span',{class:'map-panel-group-icon'},icon(iconName)), el('span',{class:'map-panel-group-title'},label), icon('chevron-down','i map-panel-group-chevron')),
+      el('div',{class:'map-panel-group-body'},...children));
+    return details;
+  }
+
   function refreshPanel() {
     ribbon._refresh?.();
     const sections = [];
 
     // состояние (быстрые действия)
-    sections.push(el('details', {},
-      el('summary', {}, 'Управление видимостью'), el('div', { class: 'kicker' }, el('span', {}, 'Быстро'), el('button', { class: 'btn sm ghost', title: 'Как пользоваться картой', onclick: mapGuide }, icon('scroll'))),
+    sections.push(panelGroup('visibility', 'Видимость игроков', 'eye',
+      el('div', { class: 'kicker' }, el('span', {}, 'Быстро'), el('button', { class: 'btn sm ghost', title: 'Как пользоваться картой', onclick: mapGuide }, icon('scroll'))),
       el('div', { class: 'grid cols-2', style: { gap: '6px' } },
         btn('Скрыть всё', { icon: 'eye-off', size: 'sm', onClick: () => { map.fog = {}; map.explored = {}; map.fogOn = true; map.visionMode = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Карта скрыта от игроков'); } }),
         btn('Открыть всё', { icon: 'eye', size: 'sm', onClick: () => { map.fogOn = false; scheduleSave(); recomputeVis(); renderer.paint(); refreshPanel(); toast('Туман выключен'); } }),
@@ -2063,7 +2151,7 @@ export function renderMap(view, header) {
     ));
 
     // локации
-    const locSection = el('details', {}, el('summary', {}, 'Локации'),
+    const locSection = panelGroup('locations', 'Локации', 'map',
       el('div', { class: 'kicker' }, el('span', {}, 'Локации'), el('button', { class: 'btn sm ghost', title: 'Новая локация', onclick: addLocation }, icon('plus'))),
       el('div', { class: 'token-list' },
         ...c.maps.map(m => el('div', {
@@ -2089,8 +2177,27 @@ export function renderMap(view, header) {
     else if (sel?.type === 'prop') inspector = propInspector(map.props.find(p => p.id === sel.id));
     else if (sel?.type === 'light') inspector = lightInspector((map.lights || []).find(l => l.id === sel.id));
     else if (sel?.type === 'template') inspector = templateInspector(map.templates.find(t => t.id === sel.id));
-    if (inspector) sections.push(el('section', {}, el('div', {class:'tiny muted'}, 'Объект выбран. Настройки доступны по правой кнопке мыши.'), btn('Настроить объект', {size:'sm', onClick:()=>openObjectSettings('Настройки объекта',()=>sel.type === 'token' ? tokenInspector(map.tokens.find(t=>t.id===sel.id)) : sel.type === 'prop' ? propInspector(map.props.find(p=>p.id===sel.id)) : sel.type === 'light' ? lightInspector((map.lights || []).find(l=>l.id===sel.id)) : templateInspector(map.templates.find(t=>t.id===sel.id)))})));
-    else sections.push(el('details', {}, el('summary', {}, 'Слои и видимость игроков'), layersSection()));
+    if (S.tool !== 'prop' && sel?.type === 'prop' && map.props.some(p=>p.id===sel.id)) {
+      const pr=map.props.find(p=>p.id===sel.id);
+      const update=()=>{scheduleSave();renderer.paint();emitPlayerThrottled();};
+      const rotate=n=>{pr.rotation=((Number(pr.rotation)||0)+n+360)%360;update();};
+      const resize=n=>{ const centerX=pr.x+pr.cells/2,centerY=pr.y+pr.cells/2;pr.cells=clamp(Math.round((pr.cells+n)*2)/2,.5,Math.min(8,map.cols,map.rows));pr.x=clamp(centerX-pr.cells/2,0,Math.max(0,map.cols-pr.cells));pr.y=clamp(centerY-pr.cells/2,0,Math.max(0,map.rows-pr.cells));update();};
+      sections.push(el('section',{},el('div',{class:'kicker'},pr.name || 'Предмет'),
+        el('div',{class:'tiny muted'},'Перетащите предмет или потяните за угол. Двойной щелчок или ПКМ — все настройки.'),
+        el('div',{class:'row tight'},btn('↶ 45°',{size:'sm',onClick:()=>rotate(-45)}),el('span',{class:'tiny'},`${pr.rotation||0}°`),btn('↷ 45°',{size:'sm',onClick:()=>rotate(45)})),
+        el('div',{class:'row tight'},btn('−',{size:'sm',onClick:()=>resize(-.5)}),el('span',{class:'tiny'},`${Math.round(pr.cells*100)/100} клеток`),btn('+',{size:'sm',onClick:()=>resize(.5)})),
+        el('label',{class:'check'},el('input',{type:'checkbox',checked:!pr.hidden && pr.alwaysVisible || null,onchange:e=>{pr.hidden=false;pr.alwaysVisible=e.target.checked;update();}}),'Показывать игрокам'),
+        el('div',{class:'row tight'},btn('Настройки',{size:'sm',onClick:()=>openObjectSettings('Предмет',()=>propInspector(pr))}),btn('Ещё предмет',{size:'sm',onClick:()=>setTool('prop')}),btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{map.props=map.props.filter(x=>x.id!==pr.id);S.sel=null;renderer.setSel(null);update();}}))));
+    } else if (sel?.type === 'token' && S.tool !== 'prop' && S.tool !== 'token' && map.tokens.some(t=>t.id===sel.id)) {
+      const t=map.tokens.find(t=>t.id===sel.id);
+      sections.push(el('section',{},el('div',{class:'kicker'},t.name || 'Существо'),
+        el('div',{class:'tiny muted'},'Перетащите фишку. Изменения и оформление — в листе токена.'),
+        el('div',{class:'row tight'},btn('Лист токена',{icon:'edit',size:'sm',onClick:()=>openTokenSheet(t)}),btn('Оформление',{icon:'image',size:'sm',onClick:()=>openTokenDesigner(t)}),btn('Настройки токена',{size:'sm',onClick:()=>openObjectSettings('Токен',()=>tokenInspector(t))})),
+        el('div',{class:'row tight'},btn(t.hidden?'Показать игрокам':'Скрыть от игроков',{icon:t.hidden?'eye':'eye-off',size:'sm',onClick:()=>{t.hidden=!t.hidden;scheduleSave();recomputeVis();renderer.paint();emitPlayerThrottled();}}),btn('Убрать с карты',{icon:'trash',size:'sm',cls:'danger',onClick:deleteSelected}))));
+    } else if (inspector && S.tool !== 'prop' && S.tool !== 'token') sections.push(el('section', {}, el('div', {class:'tiny muted'}, 'Объект выбран. Настройки доступны по правой кнопке мыши.'), btn('Настроить объект', {size:'sm', onClick:()=>openObjectSettings('Настройки объекта',()=>sel.type === 'token' ? tokenInspector(map.tokens.find(t=>t.id===sel.id)) : sel.type === 'prop' ? propInspector(map.props.find(p=>p.id===sel.id)) : sel.type === 'light' ? lightInspector((map.lights || []).find(l=>l.id===sel.id)) : templateInspector(map.templates.find(t=>t.id===sel.id)))})));
+    else sections.push(panelGroup('layers', 'Слои и сетка', 'layers', layersSection()));
+
+    if (S.tool === 'token') sections.push(el('section', {}, el('div',{class:'kicker'},'Добавить существо'), el('div',{class:'tiny muted'},'Щёлкните клетку на карте и выберите героя, НПС или существо из Бестиария.'), btn('Отмена',{size:'sm',onClick:()=>setTool('select')})));
 
     // инструменты тумана
     if (S.tool === 'fog') {
@@ -2127,17 +2234,13 @@ export function renderMap(view, header) {
       ));
     }
     if (S.tool === 'prop') {
-      sections.push(el('section', {},
-        el('div', { class: 'kicker' }, 'Библиотека предметов'),
-        el('div', { class: 'tiny faint' }, 'Выберите предмет и щёлкните по карте. В режиме выбора перетащите его; размер и поворот — в инспекторе.'),
-        ...PROP_GROUPS.map(group => el('details', { open: group.items.includes(S.propKind || 'chest') || null },
-          el('summary', { style: { cursor: 'pointer', padding: '8px 0' } }, group.label),
-          el('div', { class: 'chipwrap', style: { display: 'grid', gridTemplateColumns: 'repeat(3,1fr)', gap: '5px' } },
-            ...group.items.map(id => el('label', {
-              class: 'prop-pick', style: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px', padding: '7px 3px', borderRadius: '9px', border: '1px solid ' + ((S.propKind || 'chest') === id ? 'var(--gold)' : 'var(--line-soft)'), cursor: 'pointer', fontSize: '9px', color: 'var(--muted)' },
-            }, el('input', { type: 'radio', name: 'prop', value: id, 'data-prop': id, checked: (S.propKind || 'chest') === id || null, style: { display: 'none' }, onchange: () => { S.propKind = id; panel.querySelectorAll('.prop-pick').forEach(x => x.style.borderColor = 'var(--line-soft)'); panel.querySelector(`[data-prop="${id}"]`).closest('.prop-pick').style.borderColor = 'var(--gold)'; } }), propThumbnail(id), PROPS[id].label)),
-          ),
-        )),
+      sections.unshift(el('section', {class:'prop-library-section'},
+        el('div',{class:'prop-library-heading'},
+          el('span',{class:'prop-library-icon'},icon('chest')),
+          el('div',{},el('div',{class:'prop-library-title'},'Предметы'),el('div',{class:'prop-library-subtitle'},'Выберите и нажмите на карту'))),
+        makePropPicker({ selected:S.propKind || 'chest', initialGroup:S.propGroup, initialSearch:S.propSearch,
+          onGroup:id=>{S.propGroup=id;}, onSearch:value=>{S.propSearch=value;},
+          onChoose:id=>{S.propKind=id; S.propGroup=PROP_GROUPS.find(g=>g.items.includes(id))?.id || S.propGroup;} }),
       ));
     }
 
@@ -2168,6 +2271,36 @@ export function renderMap(view, header) {
       ),
       foot: [el('button', { class: 'btn primary', onclick: () => mm.close() }, 'Понятно')],
     });
+  }
+
+  // A shared compact picker: one category at a time, with optional global search.
+  let propPickerId = 0;
+  function makePropPicker({selected, initialGroup, initialSearch='', onGroup=()=>{}, onSearch=()=>{}, onChoose}) {
+    const radioName = `prop-kind-${++propPickerId}`;
+    const labels={architecture:['Архитектура','wall'],furniture:['Мебель','home'],storage:['Запасы','chest'],crypt:['Гробницы','skull'],light:['Освещение','flame'],magic:['Магия','sparkles'],details:['Следы','image'],markers:['Метки','scroll']};
+    let current=selected, group=PROP_GROUPS.find(g=>g.id===initialGroup)?.id || PROP_GROUPS.find(g=>g.items.includes(selected))?.id || 'storage';
+    const tabs=el('div',{class:'prop-categories','aria-label':'Категории предметов'});
+    const cards=el('div',{class:'prop-card-grid'});
+    const count=el('div',{class:'prop-results'});
+    const search=el('input',{class:'prop-search-input',type:'search',placeholder:'Найти предмет…','aria-label':'Поиск предметов',value:initialSearch});
+    const draw=()=>{
+      const q=search.value.trim().toLocaleLowerCase('ru');
+      tabs.replaceChildren(...PROP_GROUPS.map(g=>el('button',{class:'prop-category'+(group===g.id && !q?' is-active':''),type:'button',title:g.label,'aria-pressed':String(group===g.id&&!q),onclick:()=>{group=g.id;search.value='';onSearch('');onGroup(group);draw();tabs.querySelector('.is-active')?.focus();}},icon(labels[g.id][1]),el('span',{},labels[g.id][0]))));
+      const active=PROP_GROUPS.find(g=>g.id===group) || PROP_GROUPS[0];
+      const ids=(q ? PROP_GROUPS.flatMap(g=>g.items) : active.items).filter(id=>PROPS[id].label.toLocaleLowerCase('ru').includes(q));
+      count.replaceChildren(el('strong',{},q ? 'Результаты поиска' : active.label),el('span',{},String(ids.length)));
+      cards.replaceChildren(...ids.map(id=>{
+        const selectedNow=id===current;
+        const node=el('label',{class:'prop-card'+(selectedNow?' is-selected':''),title:PROPS[id].label},
+          el('input',{type:'radio',name:radioName,value:id,'data-prop':id,checked:selectedNow || null,onchange:()=>{current=id;onChoose(id);draw();cards.querySelector('input:checked')?.focus();}}),
+          el('span',{class:'prop-card-art'},propThumbnail(id)),el('span',{class:'prop-card-label'},PROPS[id].label),
+          selectedNow ? el('span',{class:'prop-card-check','aria-hidden':'true'},icon('check')) : null);
+        return node;
+      }));
+      if(!ids.length)cards.append(el('div',{class:'prop-empty'},'Ничего не найдено. Попробуйте другое название.'));
+    };
+    search.addEventListener('input',()=>{onSearch(search.value);draw();});draw();
+    return el('div',{class:'prop-picker'},el('div',{class:'prop-search'},icon('search'),search),tabs,count,cards);
   }
 
   function propThumbnail(id) {
@@ -2338,17 +2471,9 @@ export function renderMap(view, header) {
   function propInspector(pr) {
     if (!pr) return layersSection();
     const nameI = input(pr.name, { onchange: (e) => { pr.name = e.target.value; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
-    const sizeI = input(String(pr.cells), { type: 'number', min: 1, max: 8, onchange: (e) => { pr.cells = clamp(parseInt(e.target.value, 10) || 1, 1, Math.min(8, map.cols, map.rows)); pr.x = Math.min(pr.x, map.cols - pr.cells); pr.y = Math.min(pr.y, map.rows - pr.cells); e.target.value = String(pr.cells); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
-    const iconsHost = el('details', {}, el('summary', { style: { cursor: 'pointer' } }, 'Заменить предмет'),
-      ...PROP_GROUPS.map(group => el('details', {}, el('summary', { style: { cursor: 'pointer', padding: '6px 0' } }, group.label),
-        el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '5px' } },
-          ...group.items.map(id => el('button', {
-            class: 'btn sm', style: pr.icon === id ? { borderColor: 'var(--gold)', color: 'var(--gold)' } : {}, title: PROPS[id].label,
-            onclick: () => { const oldLabel = PROPS[pr.icon]?.label; pr.icon = id; if (pr.name === oldLabel) pr.name = PROPS[id].label; scheduleSave(); renderer.paint(); emitPlayerThrottled(); refreshPanel(); },
-          }, propThumbnail(id))),
-        ),
-      )),
-    );
+    const sizeI = input(String(pr.cells), { type: 'number', min: 0.5, max: 8, step: 0.5, onchange: (e) => { pr.cells = clamp(Number(e.target.value) || 1, 0.5, Math.min(8, map.cols, map.rows)); pr.x = Math.min(pr.x, map.cols - pr.cells); pr.y = Math.min(pr.y, map.rows - pr.cells); e.target.value = String(pr.cells); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
+    const iconsHost = el('details', {class:'prop-replace'}, el('summary', {}, 'Заменить предмет', icon('chevron-down')),
+      makePropPicker({selected:pr.icon, onChoose:id=>{const oldLabel=PROPS[pr.icon]?.label; pr.icon=id; if(pr.name===oldLabel){pr.name=PROPS[id].label;nameI.value=pr.name;} scheduleSave();renderer.paint();emitPlayerThrottled();}}));
     const upload = el('input', { type: 'file', accept: 'image/*', 'aria-label': 'Изображение предмета', style: { display: 'none' }, onchange: async e => {
       const file = e.target.files?.[0];
       if (!file || !file.type.startsWith('image/')) return;
@@ -2432,6 +2557,7 @@ export function renderMap(view, header) {
   // dragging so existing tokens/walls remain attached to their grid cells.
   function openManualGridFit(m) {
     if (m !== map) { toast('Сначала откройте эту локацию на карте', {type:'warn'}); return; }
+    if (m.dungeon) { toast('Сетка модульного подземелья привязана к комнатам и не может быть перенастроена.', {type:'warn'}); return; }
     if (m.gridShape === 'hex') { toast('Ручная настройка доступна для квадратной сетки. Измените тип сетки в настройках локации.', {type:'warn'}); return; }
     const img=renderer.state.bgImage;
     if (!img || !img.naturalWidth || !img.naturalHeight) { toast('Сначала выберите и загрузите фон карты', {type:'warn'}); return; }
@@ -2485,65 +2611,29 @@ export function renderMap(view, header) {
     });
     draw(); let modal;
     modal=openModal({title:'Ручная настройка клеток',sub:'Совместите квадрат с одной клеткой на изображении',size:'lg',
-      body:el('div',{class:'stack-2'},el('div',{class:'hint'},'Перетащите квадрат на нарисованную клетку и потяните за любой угол. Золотые линии показывают будущую сетку. Токены и стены останутся на своих клетках.'),preview,
+      body:el('div',{class:'stack-2'},el('div',{class:'hint'},'Перетащите квадрат на нарисованную клетку и потяните за угол. Фон и объекты останутся на месте; открытые области тумана могут немного измениться.'),preview,
         el('details',{},el('summary',{},'Точные значения'),el('div',{class:'grid cols-3'},field('Размер клетки, px',cell),field('Левый край, px',xInput),field('Верхний край, px',yInput)))),
       foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Применить',{cls:'primary',onClick:()=>{
         if ([cell,xInput,yInput].some(i=>i.value==='')) {toast('Проверьте размер и положение клетки',{type:'warn'});return;}
         const values=manualGridTransform({size:Number(cell.value),x:Number(xInput.value),y:Number(yInput.value),col,row});
         if(!values){toast('Размер клетки должен быть от 1 до 10000 пикселей',{type:'warn'});return;}
-        Object.assign(m,values);m.gridVisible=true;c.saveMaps();renderer.paint();emitPlayer();refreshPanel();modal.close();toast('Сетка подогнана');
+        const imageScale=m.bgScale>0 ? m.bgScale : m.bgCellPx>0 ? m.gridSize/m.bgCellPx : Math.min(m.cols*m.gridSize/iw,m.rows*m.gridSize/ih);
+        const bx=(m.bgOffsetX||0)*m.gridSize,by=(m.bgOffsetY||0)*m.gridSize;
+        const result=regridPreservingBackground(m,iw,ih,Number(cell.value)*imageScale,bx+Number(xInput.value)*imageScale,by+Number(yInput.value)*imageScale);
+        if(!result.ok){toast(result.reason,{type:'warn'});return;}
+        v.ox+=result.originX*v.zoom;v.oy+=result.originY*v.zoom;v.gridSize=m.gridSize;v.fitted=false;
+        m.gridVisible=true;c.saveMaps();recomputeVis();renderer.paint();emitPlayer();refreshPanel();modal.close();toast('Размер клеток изменён, фон сохранён');
       }})]});
   }
 
   // Ручная калибровка для изображений с уже нарисованной сеткой.
-  function openGridFit(m) {
-    const img = renderer.state.bgImage;
-    if (!img || !img.width || !img.height) {
-      toast('Сначала выберите и загрузите фон карты', { type: 'warn' });
-      return;
-    }
-    // Начальное значение сохраняет текущий вид, а не угадывает сетку рисунка.
-    const initial = m.bgCellPx > 0 ? m.bgCellPx :
-      (m.bgScale > 0 ? m.gridSize / m.bgScale :
-        Math.max(img.width / m.cols, img.height / m.rows));
-    const cell = input(String(+initial.toFixed(2)), { type: 'number', min: 1, max: 10000, step: '0.1' });
-    const x = input(String(m.bgOffsetX || 0), { type: 'number', step: '0.01' });
-    const y = input(String(m.bgOffsetY || 0), { type: 'number', step: '0.01' });
-    const original = { bgCellPx: m.bgCellPx, bgScale: m.bgScale, bgOffsetX: m.bgOffsetX, bgOffsetY: m.bgOffsetY };
-    let saved = false;
-    function apply() {
-      const px = Number(cell.value), ox = Number(x.value), oy = Number(y.value);
-      if (!Number.isFinite(px) || px < 1 || px > 10000 || !Number.isFinite(ox) || !Number.isFinite(oy)) return false;
-      m.bgCellPx = px; m.bgScale = 0; m.bgOffsetX = ox; m.bgOffsetY = oy;
-      renderer.paint();
-      return true;
-    }
-    for (const control of [cell, x, y]) control.addEventListener('input', apply);
-    const box = openModal({
-      title: 'Подогнать сетку под фон',
-      sub: 'Настройте шаг и смещение вручную',
-      body: el('div', { class: 'stack-2' },
-        el('div', { class: 'hint' }, 'Для изображения с нарисованной сеткой укажите размер клетки в пикселях исходной картинки. Смещение задаётся в клетках. Изменения видны на карте за окном.'),
-        field('Клетка на изображении, пикселей', cell),
-        field('Сдвиг фона вправо, клеток', x),
-        field('Сдвиг фона вниз, клеток', y),
-      ),
-      onClose: () => { if (!saved) { Object.assign(m, original); renderer.paint(); } },
-      foot: [
-        el('button', { class: 'btn', onclick: () => box.close() }, 'Отмена'),
-        el('button', { class: 'btn primary', onclick: () => {
-          if (!apply()) { toast('Проверьте значения', { type: 'warn' }); return; }
-          saved = true; c.saveMaps(); emitPlayer(); box.close();
-        } }, 'Сохранить'),
-      ],
-    });
-  }
+  function openGridFit(m) { openManualGridFit(m); }
 
   function openMapSettings(m) {
     const nameI = input(m.name);
-    const colsI = input(String(m.cols), { type: 'number', min: 5, max: 120 });
-    const rowsI = input(String(m.rows), { type: 'number', min: 5, max: 120 });
-    const cellI = input(String(m.gridSize), { type: 'number', min: 16, max: 200 });
+    const colsI = input(String(m.cols), { type: 'number', min: 5, max: Math.max(120,m.cols) });
+    const rowsI = input(String(m.rows), { type: 'number', min: 5, max: Math.max(120,m.rows) });
+    const cellI = input(String(m.gridSize), { type: 'number', min: 1, max: Math.max(10000,m.gridSize), step:'any' });
     const feetI = input(String(m.feetPerCell), { type: 'number', min: 1, max: 50 });
     const bgI = el('input', { type: 'file', accept: 'image/*', class: 'input', style: { padding: '5px' } });
     const bgUrlI = input('', { placeholder: 'или URL картинки' });
@@ -2616,16 +2706,23 @@ export function renderMap(view, header) {
       foot: [
         el('button', { class: 'btn', onclick: () => m2.close() }, 'Закрыть'),
         el('button', { class: 'btn primary', onclick: () => {
+          const nc = clamp(parseInt(colsI.value, 10) || 30, 1, Math.max(120,m.cols));
+          const nr = clamp(parseInt(rowsI.value, 10) || 20, 1, Math.max(120,m.rows));
+          const nextSize = clamp(Number(cellI.value) || 64, 1, 10000);
+          if (m.background && nextSize !== m.gridSize) {
+            if (nc !== m.cols || nr !== m.rows) { toast('Изменяйте размер клеток и размеры поля отдельно', {type:'warn'}); return; }
+            const img=renderer.state.bgImage;
+            if (m !== map || !img?.naturalWidth || !img?.naturalHeight) { toast('Откройте локацию и дождитесь загрузки фона', {type:'warn'}); return; }
+            const result=regridPreservingBackground(m,img.naturalWidth,img.naturalHeight,nextSize);
+            if(!result.ok){toast(result.reason,{type:'warn'});return;}
+            v.ox+=result.originX*v.zoom;v.oy+=result.originY*v.zoom; v.fitted=false;
+          } else { if (nc !== m.cols || nr !== m.rows) { m.cols = nc; m.rows = nr; } m.gridSize=nextSize; }
           m.name = nameI.value;
-          const nc = clamp(parseInt(colsI.value, 10) || 30, 5, 120);
-          const nr = clamp(parseInt(rowsI.value, 10) || 20, 5, 120);
-          if (nc !== m.cols || nr !== m.rows) { m.cols = nc; m.rows = nr; }
-          m.gridSize = clamp(parseInt(cellI.value, 10) || 64, 16, 200);
           m.feetPerCell = clamp(parseInt(feetI.value, 10) || 5, 1, 50);
           m.gridShape = gridShape.value;
           c.saveMaps();
           v.gridSize = m.gridSize;
-          renderer.paint(); fit(); refreshPanel(); m2.close();
+          renderer.paint(); refreshPanel(); emitPlayer(); m2.close();
         } }, 'Сохранить'),
       ],
     });

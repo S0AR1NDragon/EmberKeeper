@@ -1184,3 +1184,62 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .map-ribbon-group summary { cursor:pointer; list-style:none; }
 
 .manual-grid-canvas { display:block; width:100%; height:auto; background:#090807; border:1px solid var(--line); border-radius:8px; touch-action:none; cursor:crosshair; }
+
+/* Map panel: compact control groups and a searchable object library. */
+.map-panel > .map-panel-group { margin: 6px 10px 0; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--panel); overflow: hidden; }
+.map-panel-group > summary, .prop-replace > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; min-height: 40px; padding: 8px 10px; color: var(--ink); font-size: 12px; font-weight: 700; }
+.map-panel-group > summary::-webkit-details-marker, .prop-replace > summary::-webkit-details-marker { display: none; }
+.map-panel-group > summary:hover, .prop-replace > summary:hover { background: color-mix(in srgb, var(--gold) 7%, transparent); }
+.map-panel-group > summary:focus-visible, .prop-replace > summary:focus-visible, .prop-category:focus-visible, .prop-card:has(input:focus-visible) { outline: 2px solid var(--gold); outline-offset: -2px; }
+.map-panel-group-icon, .prop-library-icon { display: grid; place-items: center; flex: none; width: 27px; height: 27px; border-radius: 8px; color: var(--gold-2); background: color-mix(in srgb, var(--gold-2) 12%, transparent); }
+.map-panel-group-icon .i, .prop-library-icon .i { width: 15px; height: 15px; }
+.map-panel-group-title { flex: 1; }
+.map-panel-group-chevron, .prop-replace > summary > .i { width: 14px; height: 14px; color: var(--muted); transition: transform .18s; }
+.map-panel-group[open] > summary .map-panel-group-chevron, .prop-replace[open] > summary > .i { transform: rotate(180deg); }
+.map-panel-group-body { padding: 2px 10px 12px; border-top: 1px solid var(--line-soft); }
+.map-panel-group-body .kicker { margin-top: 10px; }
+.map-panel .prop-library-section { padding: 15px 12px 14px; border-bottom: 1px solid var(--line-soft); }
+.prop-library-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 13px; }
+.prop-library-icon { width: 36px; height: 36px; border-radius: 11px; }
+.prop-library-icon .i { width: 19px; height: 19px; }
+.prop-library-title { color: var(--ink); font-size: 14px; line-height: 1.2; font-weight: 800; }
+.prop-library-subtitle { color: var(--muted); font-size: 11px; line-height: 1.3; margin-top: 3px; }
+.prop-search { display: flex; align-items: center; gap: 8px; padding: 0 10px; height: 36px; background: var(--bg); border: 1px solid var(--line-soft); border-radius: 9px; color: var(--muted); }
+.prop-search:focus-within { border-color: var(--gold-2); box-shadow: 0 0 0 2px color-mix(in srgb, var(--gold) 15%, transparent); }
+.prop-search .i { width: 15px; height: 15px; flex: none; }
+.prop-search-input { min-width: 0; width: 100%; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 12px; }
+.prop-search-input::placeholder { color: var(--muted); }
+.prop-categories { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 5px; margin-top: 11px; }
+.prop-category { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 31px; padding: 5px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--panel); color: var(--ink-2); text-align: left; font: inherit; font-size: 11px; font-weight: 700; cursor: pointer; }
+.prop-category .i { width: 14px; height: 14px; flex: none; color: var(--muted); }
+.prop-category:hover { border-color: var(--gold-2); color: var(--ink); }
+.prop-category.is-active { background: color-mix(in srgb, var(--gold-2) 16%, var(--panel)); border-color: var(--gold-2); color: var(--ink); }
+.prop-category.is-active .i { color: var(--gold-2); }
+.prop-results { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 14px 1px 8px; color: var(--ink-2); font-size: 11px; }
+.prop-results span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.prop-card-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.prop-card { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 4px; min-width: 0; min-height: 76px; padding: 6px 4px 7px; border: 1px solid var(--line-soft); border-radius: 9px; background: var(--panel); color: var(--ink-2); cursor: pointer; transition: border-color .15s, background .15s; }
+.prop-card:hover { border-color: var(--gold-2); background: color-mix(in srgb,var(--gold-2) 8%,var(--panel)); }
+.prop-card.is-selected { border-color: var(--gold-2); background: color-mix(in srgb,var(--gold-2) 13%,var(--panel)); color: var(--ink); }
+.prop-card input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.prop-card-art { display: grid; place-items: center; width: 100%; height: 42px; }
+.prop-card-art img { max-width: 100%; }
+.prop-card-label { font-size: 10px; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.prop-card-check { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 16px; height: 16px; border-radius: 50%; background: var(--gold-2); color: var(--bg); }
+.prop-card-check .i { width: 11px; height: 11px; }
+.prop-empty { grid-column: 1 / -1; padding: 16px 4px; color: var(--muted); text-align: center; font-size: 12px; }
+.prop-replace { border: 1px solid var(--line-soft); border-radius: 10px; overflow: hidden; }
+.prop-replace > summary > .i { margin-left: auto; }
+.prop-replace > .prop-picker { padding: 0 10px 12px; }
+
+/* Searchable campaign creature picker */
+.creature-picker { display: grid; gap: 10px; }
+.creature-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.creature-tab { border: 1px solid var(--line); background: var(--panel-2); color: var(--ink); border-radius: 8px; padding: 8px 4px; cursor: pointer; }
+.creature-tab span { display: block; font-size: 11px; opacity: .7; }
+.creature-tab.is-active, .creature-option.is-selected { border-color: var(--gold); background: color-mix(in srgb, var(--gold) 15%, var(--panel-2)); }
+.creature-list { max-height: 320px; overflow-y: auto; display: grid; gap: 5px; align-content: start; }
+.creature-option { text-align: left; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); padding: 9px 11px; cursor: pointer; }
+.creature-option small { display: block; opacity: .7; margin-top: 2px; }
+.creature-option:disabled { opacity: .5; cursor: not-allowed; }
+.creature-tab:focus-visible, .creature-option:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }

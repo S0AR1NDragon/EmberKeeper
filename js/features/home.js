@@ -154,11 +154,11 @@ export function renderHome(view, header) {
         el('div', {},
           el('div', { class: 'kicker' }, 'Ваша кампания'),
           el('h2', { id: 'party-title' }, 'Партия'),
-          el('p', { class: 'party-caption' }, c.heroes.length ? 'Герои, с которыми начинается приключение' : 'Здесь появятся герои вашей кампании'),
+          el('p', { class: 'party-caption' }, c.heroes.some(h => h.inParty !== false) ? 'Герои, с которыми начинается приключение' : 'Здесь появятся герои вашей кампании'),
         ),
         btn('Все герои', { icon: 'users', size: 'sm', onClick: () => header.navigate('heroes') }),
       ),
-      c.heroes.length ? el('div', { class: 'party-grid' }, ...c.heroes.map(h => {
+      c.heroes.some(h => h.inParty !== false) ? el('div', { class: 'party-grid' }, ...c.heroes.filter(h => h.inParty !== false).map(h => {
         const name = h.name || 'Без имени';
         const fallback = portraitDataURL(name, { cls: h.klass || '' });
         const image = el('img', { class: 'party-portrait', src: h.portrait || fallback, alt: '', onerror: e => { if (e.currentTarget.getAttribute('src') !== fallback) e.currentTarget.src = fallback; } });

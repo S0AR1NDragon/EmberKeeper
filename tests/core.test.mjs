@@ -1105,11 +1105,11 @@ await test('особые рамки: только для нужной формы
   assert.ok(specialFrameOptions({ role: 'enemy' }).some(f => f.value === 'boss-infernal'));
   assert.ok(!specialFrameOptions({ role: 'ally' }).some(f => f.value === 'boss-infernal'));
   assert.equal(specialFrameOptions({ type: 'player' }).length, 1);
-  const { specialFramePortraitRadius, REMAINS_STYLES, remainsStyle, remainsRotation, remainsFlip } = await import('../js/core/token-art.js');
+  const { specialFramePortraitRadius, specialFrameVisualScale, REMAINS_STYLES, remainsStyle, remainsRotation, remainsFlip } = await import('../js/core/token-art.js');
   for (const f of SPECIAL_FRAMES.filter(f => f.shape)) {
     const t = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
     const radius = specialFramePortraitRadius(t, 40);
-    assert.ok(radius >= 28.799 && radius <= 40, `${f.value}: портрет не должен чрезмерно уменьшаться или выходить за фишку`);
+    assert.ok(radius >= 28.799 * specialFrameVisualScale(t) && radius <= 40 * specialFrameVisualScale(t), `${f.value}: портрет должен соответствовать отверстию рамки`);
   }
   assert.equal(specialFramePortraitRadius({ type: 'mob' }, 40), 40);
   assert.equal(specialFramePortraitRadius({ role: 'enemy', specialFrame: 'boss-dragon' }, 40), specialFramePortraitRadius({ role: 'enemy', specialFrame: 'boss-glacier' }, 40));
@@ -1121,7 +1121,8 @@ await test('особые рамки: только для нужной формы
       const ctx = { drawImage(...args) { rectangle = args.slice(1); } };
       const token = { role: f.shape === 'circle' ? 'enemy' : 'ally', specialFrame: f.value };
       assert.equal(drawSpecialFrame(ctx, token, 80, 80, 40), true);
-      assert.deepEqual(rectangle.map(n => Math.round(n * 1000) / 1000), [39, 39, 82, 82], f.value);
+      const size=82*specialFrameVisualScale(token);
+      assert.deepEqual(rectangle.map(n => Math.round(n * 1000) / 1000), [80-size/2,80-size/2,size,size].map(n=>Math.round(n*1000)/1000), f.value);
     }
   } finally { if (beforeImage === undefined) delete globalThis.Image; else globalThis.Image = beforeImage; }
 
@@ -2204,6 +2205,24 @@ await test('ручная калибровка сохраняет индекс о
   assert.equal(v.bgOffsetY+90/v.bgCellPx,3);
   assert.equal(manualGridTransform({x:0,y:0,size:0,col:0,row:0}),null);
   assert.equal(manualGridTransform({x:NaN,y:0,size:50,col:0,row:0}),null);
+});
+
+await test('изменение сетки сохраняет изображение и положение объектов, не обрезая фон', async () => {
+  const {regridPreservingBackground}=await import('../js/features/map.js');
+  for (const cfg of [{bgScale:0,bgCellPx:0},{bgScale:.75,bgCellPx:0},{bgScale:0,bgCellPx:40}]) {
+    const m={cols:20,rows:15,gridSize:64,bgOffsetX:-.4,bgOffsetY:.3,...cfg, fog:{'2,2':true},explored:{},tokens:[{x:3,y:4,cells:1}],props:[{x:8,y:7,cells:2}],walls:[{x1:1,y1:2,x2:4,y2:2}],lights:[{x:7,y:2}],templates:[],pins:[]};
+    const scale=m.bgScale || (m.bgCellPx ? m.gridSize/m.bgCellPx : Math.min(m.cols*m.gridSize/1000,m.rows*m.gridSize/600));
+    const before={bx:m.bgOffsetX*m.gridSize,by:m.bgOffsetY*m.gridSize,px:m.tokens[0].x*m.gridSize, py:m.tokens[0].y*m.gridSize,ps:m.props[0].cells*m.gridSize,wx:m.walls[0].x1*m.gridSize};
+    const r=regridPreservingBackground(m,1000,600,37,100,70);assert.ok(r.ok);
+    const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} != ${b}`);
+    near(m.bgScale,scale); near(r.originX+m.bgOffsetX*m.gridSize,before.bx);near(r.originY+m.bgOffsetY*m.gridSize,before.by);
+    near(r.originX+m.tokens[0].x*m.gridSize,before.px);near(r.originY+m.tokens[0].y*m.gridSize,before.py);near(m.props[0].cells*m.gridSize,before.ps);near(r.originX+m.walls[0].x1*m.gridSize,before.wx);
+    assert.ok(m.bgOffsetX>=0 && m.bgOffsetY>=0);assert.ok(m.bgOffsetX*m.gridSize+1000*scale<=m.cols*m.gridSize+1e-6);assert.ok(m.bgOffsetY*m.gridSize+600*scale<=m.rows*m.gridSize+1e-6);
+  }
+});
+await test('слишком мелкая сетка и модульное подземелье не меняют карту', async () => {
+  const {regridPreservingBackground}=await import('../js/features/map.js');
+  for(const dungeon of [null,{}]) {const m={cols:20,rows:20,gridSize:64,dungeon,tokens:[],props:[],walls:[],fog:{}};const before=JSON.stringify(m);assert.equal(regridPreservingBackground(m,1000,1000,1).ok,false);assert.equal(JSON.stringify(m),before);}
 });
 
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);

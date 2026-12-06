@@ -313,7 +313,7 @@ export function renderTable(view, header) {
   function drawParty() {
     board.append(el('div', { style: { padding: '22px', width: '100%', height: '100%', overflow: 'auto' } },
       el('div', { class: 'typescale', style: { gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', display: 'grid', gap: '14px' } },
-        ...c.heroes.map(h => el('div', { class: 'panel', style: { padding: '16px' } },
+        ...c.heroes.filter(h => h.inParty !== false).map(h => el('div', { class: 'panel', style: { padding: '16px' } },
           el('div', { class: 'row', style: { gap: '12px' } },
             el('div', { class: 'avatar', style: { width: '58px', height: '58px', backgroundImage: `url("${h.portrait || portraitDataURL(h.name)}")`, backgroundSize: 'cover', border: '2px solid var(--line)' } }),
             el('div', { class: 'grow' },

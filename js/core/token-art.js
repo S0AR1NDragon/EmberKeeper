@@ -79,12 +79,17 @@ export const SPECIAL_FRAME_OUTER_DIAMETER = 2.05;
 function selectedSpecialFrame(token) {
   return SPECIAL_FRAMES.find(f => f.value === token.specialFrame && f.shape && f.shape === tokenShape(token));
 }
+// Boss ornament is visual only: it does not increase the creature's occupied cells.
+export function specialFrameVisualScale(token) {
+  const frame = selectedSpecialFrame(token);
+  return !frame ? 1 : frame.value.startsWith('boss-') ? 1.4 : 1.25;
+}
 export function specialFramePortraitRadius(token, radius) {
   const frame = selectedSpecialFrame(token);
   if (!frame) return radius;
   const opening = FRAME_OPENING[frame.value] || .70;
   const shapeInset = frame.shape === 'octagon' ? Math.cos(Math.PI / 8) : 1;
-  return radius * Math.max(.72, (opening * SPECIAL_FRAME_OUTER_DIAMETER / 2 + .025) / shapeInset);
+  return radius * specialFrameVisualScale(token) * Math.max(.72, (opening * SPECIAL_FRAME_OUTER_DIAMETER / 2 + .025) / shapeInset);
 }
 
 export const REMAINS_STYLES = [
@@ -150,7 +155,7 @@ export function drawSpecialFrame(ctx, token, cx, cy, r, onReady = null) {
   }
   if (!entry.ready && !entry.failed && onReady) entry.listeners.add(onReady);
   if (entry.ready) {
-    const size = r * SPECIAL_FRAME_OUTER_DIAMETER;
+    const size = r * SPECIAL_FRAME_OUTER_DIAMETER * specialFrameVisualScale(token);
     ctx.drawImage(entry.image, cx - size / 2, cy - size / 2, size, size);
     return true;
   }

@@ -220,7 +220,7 @@ export function renderInitiative(view, header) {
 
   function addFromParty() {
     let n = 0;
-    for (const h of c.heroes) {
+    for (const h of c.heroes.filter(h => h.inParty !== false)) {
       if (init().some(cb => cb.heroId === h.id)) continue;
       c.initiative.push({
         id: uid('cb_'), name: h.name, init: h.lastInit ?? 0, bonus: h.initiative || 0,
