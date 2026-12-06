@@ -3,6 +3,13 @@ import http from 'node:http';
 import https from 'node:https';
 import dns from 'node:dns/promises';
 import net from 'node:net';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 
 const blocked4 = new net.BlockList(), blocked6 = new net.BlockList();
 for (const [address, prefix] of [['0.0.0.0',8],['10.0.0.0',8],['100.64.0.0',10],['127.0.0.0',8],['169.254.0.0',16],['172.16.0.0',12],['192.0.0.0',24],['192.0.2.0',24],['192.168.0.0',16],['198.18.0.0',15],['198.51.100.0',24],['203.0.113.0',24],['224.0.0.0',4],['240.0.0.0',4]]) blocked4.addSubnet(address,prefix,'ipv4');
@@ -108,4 +115,84 @@ export function pullRecommendedModel(res, options={}) {
   request.on('error',()=>fail('Не удалось подключиться к Ollama. Установите и запустите её, затем повторите попытку.'));
   res.on('close',()=>{if(!res.writableEnded){finish();request.destroy();}});
   request.end(payload);
+}
+
+// Fixed, official Windows installer. Its checksum is pinned at build time, not supplied by the client.
+export const OLLAMA_SETUP = Object.freeze({
+  url:'https://github.com/ollama/ollama/releases/download/v0.40.21/OllamaSetup.exe',
+  sha256:'613c3d713a2b2e40a24782a96a36748260e147c847d7be2d38a1666752db5cd2',
+  size:2027628024,
+});
+
+export function checkOllama(options={}) {
+  return new Promise(resolve=>{
+    const req=http.get(options.url || 'http://127.0.0.1:11434/api/version',{timeout:3000},response=>{
+      let data='';response.on('data',chunk=>{data+=chunk;if(data.length>8192)req.destroy();});
+      response.on('end',()=>{try{const v=JSON.parse(data);resolve(response.statusCode===200 && typeof v.version==='string');}catch{resolve(false);}});
+      response.on('error',()=>resolve(false));
+    });
+    req.on('error',()=>resolve(false));req.on('timeout',()=>req.destroy());
+  });
+}
+
+let runtimeInstallActive=false;
+export function installOllama(res, options={}) {
+  const platform=options.platform || process.platform;
+  if(platform!=='win32'){res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({error:'Автоматическая установка Ollama доступна только в Windows. Установите её с официального сайта.'}));return;}
+  if(runtimeInstallActive){res.writeHead(409,{'content-type':'application/json'});res.end(JSON.stringify({error:'Установка Ollama уже выполняется.'}));return;}
+  runtimeInstallActive=true;
+  const config=options.setup || OLLAMA_SETUP;
+  const ac=new AbortController();let launched=false;
+  res.on('close',()=>{if(!res.writableEnded&&!launched)ac.abort();});
+  res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff'});
+  const emit=msg=>{if(!res.destroyed)res.write(JSON.stringify(msg)+'\n');};
+  (async()=>{
+    let dir='';
+    try {
+      dir=await fs.promises.mkdtemp(path.join(os.tmpdir(),'ember-ollama-'));
+      const target=path.join(dir,'OllamaSetup.exe');
+      const download=options.download || downloadOfficialInstaller;
+      emit({phase:'download',completed:0,total:config.size});
+      await download(config,target,ac.signal,(completed,total)=>emit({phase:'download',completed,total}));
+      if(ac.signal.aborted)throw new Error('Загрузка отменена.');
+      emit({phase:'launch'});
+      const start=options.start || (file=>spawn(file,[],{windowsHide:false,detached:true,stdio:'ignore'}));
+      const child=start(target);
+      await new Promise((resolve,reject)=>{child.once('spawn',resolve);child.once('error',reject);});
+      launched=true;
+      // Keep the verified installer until the native setup process has finished.
+      const installerDir=dir;
+      child.once('exit',()=>fs.promises.rm(installerDir,{recursive:true,force:true}).catch(()=>{}));
+      child.unref();dir='';
+      emit({done:true});
+    } catch(e) { emit({error:ac.signal.aborted?'Загрузка отменена.':String(e.message || 'Не удалось установить Ollama.')}); }
+    finally {runtimeInstallActive=false;if(dir)await fs.promises.rm(dir,{recursive:true,force:true}).catch(()=>{});if(!res.destroyed)res.end();}
+  })();
+}
+
+export async function downloadOfficialInstaller(config,target,signal,progress) {
+  const allowed=new Set(['github.com','release-assets.githubusercontent.com','objects.githubusercontent.com']);
+  const get=(url,redirects=0)=>new Promise((resolve,reject)=>{
+    if(redirects>5 || url.protocol!=='https:' || !allowed.has(url.hostname) || url.username || url.password) { reject(new Error('Недопустимый адрес загрузки установщика.'));return; }
+    const request=https.get(url,{headers:{'user-agent':'EmberKeeper','accept':'application/octet-stream'},signal,timeout:120000},response=>{
+      if([301,302,303,307,308].includes(response.statusCode)){
+        const location=response.headers.location;response.resume();
+        if(!location){reject(new Error('Сайт не указал адрес загрузки.'));return;}
+        let next;try{next=new URL(location,url);}catch{reject(new Error('Некорректный адрес загрузки.'));return;}
+        resolve(get(next,redirects+1));return;
+      }
+      if(response.statusCode!==200){response.resume();reject(new Error(`Не удалось скачать установщик (HTTP ${response.statusCode}).`));return;}
+      resolve(response);
+    });
+    request.on('timeout',()=>request.destroy(new Error('Истекло время ожидания загрузки.')));request.on('error',reject);
+  });
+  const response=await get(new URL(config.url));
+  const hash=createHash('sha256');let bytes=0,last=0;
+  const count=new Transform({transform(chunk,encoding,callback){
+    bytes+=chunk.length;if(bytes>config.size){callback(new Error('Размер установщика не совпадает с ожидаемым.'));return;}
+    hash.update(chunk);const now=Date.now();if(now-last>250){last=now;progress(bytes,config.size);}callback(null,chunk);
+  }});
+  await pipeline(response,count,fs.createWriteStream(target,{flags:'wx'}),{signal});
+  if(bytes!==config.size || hash.digest('hex')!==config.sha256)throw new Error('Проверка целостности установщика не пройдена. Установка отменена.');
+  progress(bytes,config.size);
 }

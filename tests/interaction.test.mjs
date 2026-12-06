@@ -643,7 +643,7 @@ check('демо: у связей есть типы', () => {
   const instance=renderAssistant(view,header);
   check('помощник: по умолчанию выключен и категории не выбраны',()=>view.querySelector('[aria-label="Режим помощника"]').value==='off' && view.querySelector('.assistant-actions button').disabled && [...view.querySelectorAll('.assistant-source input')].every(i=>!i.checked));
   const mode=view.querySelector('[aria-label="Режим помощника"]');mode.value='ollama';mode.dispatchEvent(new window.Event('change',{bubbles:true}));
-  check('помощник: перед локальной установкой показаны требования без названия модели',()=>{const note=view.querySelector('.assistant-requirements');return !!note && /16 ГБ/.test(note.textContent) && /2,5 ГБ/.test(note.textContent) && /6 ГБ/.test(note.textContent) && !/qwen|gemma/i.test(note.textContent);});
+  check('помощник: перед локальной установкой показаны требования без названия модели',()=>{const note=view.querySelector('.assistant-requirements');return !!note && /около 5 ГБ/.test(note.textContent) && /16 ГБ/.test(note.textContent) && /2,5 ГБ/.test(note.textContent) && /2 ГБ/.test(note.textContent) && /6 ГБ/.test(note.textContent) && !/qwen|gemma/i.test(note.textContent);});
   check('помощник: локальный режим не требует API-ключа и ничего не сохраняет',()=>!!view.querySelector('[aria-label="Локальная модель"]') && !view.querySelector('[aria-label="Ключ API"]'));
   mode.value='external';mode.dispatchEvent(new window.Event('change',{bubbles:true}));
   check('помощник: локальные требования не показываются для внешнего сервиса',()=>!view.querySelector('.assistant-requirements'));

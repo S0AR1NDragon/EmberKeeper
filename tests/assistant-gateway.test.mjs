@@ -54,6 +54,7 @@ test('assistant: local server refuses LAN-style and cross-origin requests',async
     const install=`http://127.0.0.1:${port}/api/assistant/install`;
     const attempt=(origin,body)=>fetch(install,{method:'POST',headers:{'content-type':'application/json',origin},body});
     assert.equal((await attempt('http://evil.example','{}')).status,403);
+    for (const suffix of ['status','install']) { const r=await fetch(`http://127.0.0.1:${port}/api/assistant/runtime/${suffix}`,{method:'POST',headers:{'content-type':'application/json',origin:'http://evil.example'},body:'{}'});assert.equal(r.status,403); }
     assert.equal((await attempt(`http://127.0.0.1:${port}`,JSON.stringify({model:'anything'}))).status,400);
     const valid=await send(`http://127.0.0.1:${port}`);assert.equal(valid.status,400);assert.match((await valid.json()).error,/HTTPS/);
   } finally {child.kill();}
@@ -96,4 +97,20 @@ test('assistant: external compatible API sends selected messages and bearer key 
     assert.deepEqual(captured.body,{model:'example-model',messages,stream:false});
     code=401;await assert.rejects(assistantRequest(body,noClose(),opts),/HTTP 401/);
   } finally {https.request=original;}
+});
+
+test('assistant: runtime status verifies Ollama version and handles unavailable service',async()=>{
+  const {checkOllama}=await import('../assistant-gateway.mjs');
+  const s=http.createServer((req,res)=>{res.end(JSON.stringify({version:'0.40.21'}));});await new Promise(r=>s.listen(0,'127.0.0.1',r));
+  try {assert.equal(await checkOllama({url:`http://127.0.0.1:${s.address().port}/api/version`}),true);}finally{await new Promise(r=>s.close(r));}
+  assert.equal(await checkOllama({url:'http://127.0.0.1:1/api/version'}),false);
+});
+test('assistant: runtime installer is fixed, Windows-only, streams status and starts verified file',async()=>{
+  const {installOllama,OLLAMA_SETUP,downloadOfficialInstaller}=await import('../assistant-gateway.mjs');
+  const fs=await import('node:fs/promises');let downloaded,started;
+  const bridge=http.createServer((req,res)=>installOllama(res,{platform:'win32',download:async(config,target,signal,progress)=>{downloaded=config;await fs.writeFile(target,'test');progress(50,100);},start:file=>{started=file;const p=new EventEmitter();p.unref=()=>{};setTimeout(()=>p.emit('spawn'),1);setTimeout(()=>p.emit('exit',0),20);return p;}}));
+  await new Promise(r=>bridge.listen(0,'127.0.0.1',r));
+  try{const r=await fetch(`http://127.0.0.1:${bridge.address().port}`);let events=(await r.text()).trim().split('\n').map(JSON.parse);assert.deepEqual(downloaded,OLLAMA_SETUP);assert.match(started,/OllamaSetup\.exe$/);assert.ok(events.some(e=>e.completed===50));assert.equal(events.at(-1).done,true);}finally{await new Promise(r=>bridge.close(r));}
+  await assert.rejects(downloadOfficialInstaller({url:'http://127.0.0.1/test',size:1,sha256:'bad'},'/tmp/should-not-exist',new AbortController().signal,()=>{}),/Недопустимый/);
+  const other=http.createServer((req,res)=>installOllama(res,{platform:'linux'}));await new Promise(r=>other.listen(0,'127.0.0.1',r));try{const r=await fetch(`http://127.0.0.1:${other.address().port}`);assert.equal(r.status,400);}finally{await new Promise(r=>other.close(r));}
 });

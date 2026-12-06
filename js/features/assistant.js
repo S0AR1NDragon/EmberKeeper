@@ -6,7 +6,7 @@ import { ASSISTANT_SOURCES, assistantDocuments, assistantMessages, parseAssistan
 
 export function renderAssistant(view, header) {
   const campaign=App.c;
-  let destroyed=false, controller=null, installController=null, answerText='', draft=null, applied=false, sources=[];
+  let destroyed=false, controller=null, installController=null, runtimeController=null, answerText='', draft=null, applied=false, sources=[];
   const recommendedModel='qwen3:4b-instruct';
   const mode=select([{value:'off',label:'Выключен'}, {value:'ollama',label:'Локально · Ollama'}, {value:'external',label:'Внешний совместимый API'}], 'off', {'aria-label':'Режим помощника'});
   const model=input('',{placeholder:'Название установленной модели или модели API','aria-label':'Модель'});
@@ -38,29 +38,70 @@ export function renderAssistant(view, header) {
   header.replaceChildren(el('div',{class:'crumb'},el('span',{class:'k'},'Творчество'),icon('chevron-right'),el('span',{class:'v'},'Помощник мастера')));
 
   function drawConfig() {
-    controller?.abort();installController?.abort();
+    controller?.abort();installController?.abort();runtimeController?.abort();
     const local=mode.value==='ollama', external=mode.value==='external';
     const requirements=el('div',{class:'assistant-requirements',role:'note'},
       el('strong',{},'Перед установкой ИИ-помощника'),
-      el('p',{},'Для рекомендуемого локального ИИ-помощника:'),
+      el('p',{},el('strong',{},'Локальный ИИ-помощник: около 5 ГБ загрузки.'),' Для установки и работы может понадобиться больше свободного места на диске.'),
+      el('p',{},'Рекомендации для компьютера:'),
       el('ul',{},
         el('li',{},'Оперативная память: рекомендуется 16 ГБ. При 8 ГБ возможны замедления или нехватка памяти.'),
-        el('li',{},'Место на диске: около 2,5 ГБ для модели; дополнительно потребуется место для программы запуска и установки.'),
+        el('li',{},'Загрузка: около 2 ГБ для установщика Ollama и 2,5 ГБ для модели. На диске потребуется дополнительное место для установки и работы.'),
         el('li',{},'Видеокарта необязательна. Поддерживаемая видеокарта с 6 ГБ видеопамяти или больше может ускорить работу.'),
         el('li',{},'Для загрузки нужен интернет. После установки локальный помощник может работать без него.')),
       el('p',{class:'tiny muted'},'Это ориентиры: скорость и расход памяти зависят от компьютера, размера модели и других программ. ИИ-помощник необязателен.'));
+    const runtimeStatus=el('div',{class:'assistant-install-status','aria-live':'polite'},'Проверяем Ollama…');
+    const runtimeButtons=el('div',{class:'assistant-runtime-buttons'});
+    const runtime=el('div',{class:'assistant-runtime'},el('strong',{},'Шаг 1 · Программа для запуска ИИ'),runtimeStatus,runtimeButtons);
+    if(local)checkRuntime(runtimeStatus,runtimeButtons);
     const installStatus=el('div',{class:'assistant-install-status tiny muted','aria-live':'polite'},'');
     const installButton=btn('Установить ИИ-помощника',{cls:'primary',onClick:()=>confirmInstall(requirements,installStatus,installButton)});
     const advanced=el('details',{},el('summary',{},'Другая установленная модель (необязательно)'),field('Название модели',localModel));
-    config.replaceChildren(...(local ? [requirements,el('div',{class:'assistant-install'},installButton,installStatus),advanced] : []), ...(external ? [field('Название доступной модели',model)] : []),
+    config.replaceChildren(...(local ? [requirements,runtime,el('div',{class:'assistant-install'},el('strong',{},'Шаг 2 · Установка ИИ-помощника'),installButton,installStatus),advanced] : []), ...(external ? [field('Название доступной модели',model)] : []),
       ...(external ? [field('HTTPS-адрес совместимого API',endpoint),field('Ключ API',key),el('p',{class:'tiny muted'},'Укажите адрес API, название модели и ключ, полученные у выбранного провайдера. EmberKeeper не предоставляет ключ или бесплатный доступ; условия и стоимость зависят от сервиса. Ключ хранится только в этом открытом разделе и не записывается на диск.')] : []),
       ...(local ? [el('p',{class:'tiny muted'},'Для локальной работы нужна запущенная Ollama. Если её ещё нет, установите программу с официального сайта: ',el('a',{href:'https://ollama.com/download',target:'_blank',rel:'noopener noreferrer'},'скачать Ollama'),'. После этого нажмите кнопку установки помощника.')] : []));
     send.disabled=mode.value==='off';
     status.textContent=mode.value==='off'?'Помощник выключен. Никаких запросов не отправляется.':local?'Локальный сервер Ollama: 127.0.0.1:11434.':'Выбран внешний сервис: вопрос и выбранные фрагменты будут отправлены через интернет.';
   }
+  async function checkRuntime(runtimeStatus,runtimeButtons) {
+    if(destroyed || mode.value!=='ollama')return;
+    runtimeStatus.textContent='Проверяем Ollama…';runtimeButtons.replaceChildren();
+    try {
+      const res=await fetch('/api/assistant/runtime/status',{method:'POST',headers:{'content-type':'application/json'},body:'{}',cache:'no-store'});
+      const data=await res.json();if(!res.ok)throw new Error(data.error || 'Ошибка проверки.');
+      if(destroyed || mode.value!=='ollama')return;
+      const runtimeReady=!!data.ready;
+      runtimeStatus.textContent=runtimeReady?'Ollama работает. Можно перейти к шагу 2.':'Ollama не обнаружена или не запущена. Установите и запустите её, затем проверьте подключение.';
+      if(!runtimeReady && data.windows)runtimeButtons.append(btn('Установить Ollama',{cls:'primary',onClick:()=>confirmRuntimeInstall(runtimeStatus,runtimeButtons)}));
+      runtimeButtons.append(btn('Проверить подключение',{size:'sm',onClick:()=>checkRuntime(runtimeStatus,runtimeButtons)}));
+    } catch {if(!destroyed && mode.value==='ollama'){runtimeStatus.textContent='Не удалось проверить Ollama. Откройте настольное приложение EmberKeeper и повторите проверку.';runtimeButtons.append(btn('Повторить проверку',{size:'sm',onClick:()=>checkRuntime(runtimeStatus,runtimeButtons)}));}}
+  }
+  function confirmRuntimeInstall(runtimeStatus,runtimeButtons) {
+    const body=el('div',{class:'stack-2'},el('p',{},'Для локального ИИ-помощника потребуется скачать около 5 ГБ в общей сложности. Для установки и работы может понадобиться больше свободного места на диске.'),el('p',{},'EmberKeeper скачает официальный установщик Ollama для Windows (около 2 ГБ), проверит его целостность и откроет окно установки.'),el('p',{},'Следуйте шагам установщика. После установки запустите Ollama и нажмите «Проверить подключение». Затем можно загрузить ИИ-помощника отдельно (около 2,5 ГБ).'),el('p',{class:'tiny muted'},'Потребуется интернет и свободное место на диске. Данные кампании при установке не отправляются.'));
+    const modal=openModal({title:'Установить Ollama?',body,foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Скачать и установить',{cls:'primary',onClick:()=>{modal.close();installRuntime(runtimeStatus,runtimeButtons);}})]});
+  }
+  async function installRuntime(runtimeStatus,runtimeButtons) {
+    if(runtimeController || destroyed)return;
+    const current=new AbortController();runtimeController=current;
+    const message=el('div',{},'Подготовка загрузки…');const cancel=btn('Отменить загрузку',{size:'sm',onClick:()=>current.abort()});
+    runtimeStatus.replaceChildren(message);runtimeButtons.replaceChildren(cancel);
+    try {
+      const res=await fetch('/api/assistant/runtime/install',{method:'POST',headers:{'content-type':'application/json'},body:'{}',signal:current.signal,cache:'no-store'});
+      if(!res.ok){let data;try{data=await res.json();}catch{}throw new Error(data?.error || 'Не удалось начать загрузку.');}
+      if(!res.body)throw new Error('Браузер не поддерживает отслеживание загрузки.');
+      const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',done=false;
+      while(true){const part=await reader.read();buffer+=decoder.decode(part.value || new Uint8Array(),{stream:!part.done});if(buffer.length>262144)throw new Error('Слишком большой ответ сервера.');
+        let pos;while((pos=buffer.indexOf('\n'))!==-1){const line=buffer.slice(0,pos);buffer=buffer.slice(pos+1);if(!line.trim())continue;const event=JSON.parse(line);if(event.error)throw new Error(event.error);if(event.done)done=true;else if(event.phase==='launch')message.textContent='Проверка завершена. Открываем установщик…';else if(event.total>0)message.textContent=`Загрузка Ollama: ${Math.min(100,Math.floor(event.completed/event.total*100))}% · ${(event.completed/1e9).toFixed(2)} из ${(event.total/1e9).toFixed(2)} ГБ.`;}
+        if(part.done)break;
+      }
+      if(!done)throw new Error('Загрузка прервалась. Попробуйте снова.');
+      message.textContent='Открылся установщик Ollama. Завершите установку, запустите Ollama и нажмите «Проверить подключение».';
+    } catch(e) {message.textContent=e.name==='AbortError'?'Загрузка отменена.':`Ошибка: ${String(e.message || 'попробуйте снова')}`;}
+    finally {if(runtimeController===current)runtimeController=null;if(!destroyed && mode.value==='ollama')runtimeButtons.replaceChildren(btn('Проверить подключение',{size:'sm',onClick:()=>checkRuntime(runtimeStatus,runtimeButtons)}),btn('Повторить установку',{size:'sm',onClick:()=>confirmRuntimeInstall(runtimeStatus,runtimeButtons)}));}
+  }
   function confirmInstall(requirements, installStatus, installButton) {
     const body=el('div',{class:'stack-2'},requirements.cloneNode(true),el('p',{},'После подтверждения начнётся загрузка через интернет. Данные кампании при установке не отправляются. Ollama должна быть установлена и запущена на этом компьютере.'),el('p',{class:'tiny muted'},'Можно отменить загрузку. Частично загруженные файлы могут остаться в хранилище Ollama.'));
-    const modal=openModal({title:'Установка ИИ-помощника',sub:'Проверьте требования перед загрузкой',body,foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Начать загрузку',{cls:'primary',onClick:()=>{modal.close();installRecommended(installStatus,installButton);}})]});
+    const modal=openModal({title:'Установка ИИ-помощника',sub:'Проверьте требования перед загрузкой',body,foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Начать загрузку',{cls:'primary',onClick:async()=>{modal.close();try{const r=await fetch('/api/assistant/runtime/status',{method:'POST',headers:{'content-type':'application/json'},body:'{}',cache:'no-store'});const state=await r.json();if(destroyed || mode.value!=='ollama')return;if(!r.ok || !state.ready){installStatus.textContent='Сначала установите и запустите Ollama в шаге 1, затем повторите попытку.';return;}installRecommended(installStatus,installButton);}catch{installStatus.textContent='Не удалось проверить Ollama. Откройте настольное приложение и попробуйте снова.';}}})]});
   }
   async function installRecommended(installStatus,installButton) {
     if(destroyed || installController)return;
@@ -128,6 +169,6 @@ export function renderAssistant(view, header) {
     finally {if(current===controller){controller=null;send.disabled=mode.value==='off';}}
   }
   drawConfig();drawResult();
-  const off=bus.on('campaign:loaded',()=>{controller?.abort();installController?.abort();destroyed=true;status.textContent='Кампания сменилась. Откройте помощника заново.';send.disabled=true;});
-  return {destroy(){destroyed=true;controller?.abort();installController?.abort();key.value='';off();}};
+  const off=bus.on('campaign:loaded',()=>{controller?.abort();installController?.abort();runtimeController?.abort();destroyed=true;status.textContent='Кампания сменилась. Откройте помощника заново.';send.disabled=true;});
+  return {destroy(){destroyed=true;controller?.abort();installController?.abort();runtimeController?.abort();key.value='';off();}};
 }
