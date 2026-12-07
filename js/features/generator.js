@@ -4,10 +4,13 @@
 // ============================================================
 
 import { el, icon, artIcon, clamp, randInt, pick, pickMany, uid } from '../core/util.js';
+import { assistantEnabled } from '../core/assistant-state.js';
+import { openAssistantChat } from './assistant.js';
+import { ENCOUNTER_TERRAINS, ENCOUNTER_FORMATIONS, planEncounterMap, mapFromEncounter } from '../core/encounter-map.js';
 import { portraitDataURL } from '../core/fx.js';
-import { btn, iconBtn, toastOk, toastWarn, input, badge, emptyState } from '../core/ui.js';
-import { App, bus } from '../core/store.js';
-import { xpForCr } from './library.js';
+import { btn, iconBtn, toastOk, toastWarn, input, select, field, openModal, badge, emptyState } from '../core/ui.js';
+import { App, bus, flush } from '../core/store.js';
+import { xpForCr, monsterImage } from './library.js';
 
 // ---------------- словари ----------------
 
@@ -431,6 +434,39 @@ export function renderGenerator(view, header) {
     )));
   }
 
+  function encounterPartyLevel() {
+    const party=(App.c?.heroes || []).filter(h=>h.inParty!==false);
+    return party.length ? Math.max(1,Math.min(20,Math.round(party.reduce((sum,h)=>sum+(Number(h.level)||1),0)/party.length))) : state.partyLevel;
+  }
+  let creatingEncounter=false;
+  async function createEncounterMap(options,modal=null) {
+    if(creatingEncounter)return;
+    const c=App.c;if(!c)return;
+    creatingEncounter=true;
+    try {
+      const plan=planEncounterMap(c,{...options,xpForCr});
+      const map=mapFromEncounter(plan,{monsterImage:m=>monsterImage(m,'',c)});
+      if(App.c!==c)throw new Error('Кампания сменилась. Повторите создание стычки.');
+      c.maps.push(map);c.meta.activeMapId=map.id;c.saveMaps();c.saveMeta();
+      await flush(`campaign:${c.id}:maps`);await flush(`campaign:${c.id}:meta`);
+      modal?.close();toastOk(`Стычка создана: ${plan.template.label}, ${plan.layout.label.toLowerCase()}. Проверьте баланс и позиции.`);
+      header.navigate('map');
+    } catch(e) {toastWarn(String(e.message || 'Не удалось создать карту стычки.'));}
+    finally {creatingEncounter=false;}
+  }
+  function configureEncounterMap() {
+    const terrain=select([{value:'random',label:'Случайная'},...ENCOUNTER_TERRAINS.map(t=>({value:t.id,label:t.label}))],'random',{'aria-label':'Местность стычки'});
+    const formation=select([{value:'random',label:'Случайное'},...ENCOUNTER_FORMATIONS.map(f=>({value:f.id,label:f.label}))],'random',{'aria-label':'Расположение врагов'});
+    const difficulty=select([{value:'random',label:'Случайная'},...DIFFS.map((label,i)=>({value:String(i),label}))],String(state.diff),{'aria-label':'Сложность стычки'});
+    const level=input(String(encounterPartyLevel()),{type:'number',min:'1',max:'20','aria-label':'Уровень партии для стычки'});
+    const modal=openModal({title:'Создать карту стычки',sub:'Партия и враги сразу появятся на новой карте',body:el('div',{class:'stack-2'},
+      el('p',{class:'small'},'Выберите местность, сложность и расположение. Случайный вариант подбирается автоматически.'),
+      el('div',{class:'grid cols-2'},field('Местность',terrain),field('Расположение врагов',formation),field('Сложность',difficulty),field('Средний уровень партии',level)),
+      el('p',{class:'tiny muted'},'На карту попадут все герои активной партии и случайные существа из личного бестиария. Выбор местности определяет фон, но не ограничивает виды врагов. Бюджет учитывает количество врагов по правилам 2014 года, но сложность приблизительна; учитывайте способности существ. Для засады враги изначально скрыты от игроков. Существование препятствий на картинке не создаёт стены автоматически.'),
+      el('p',{class:'tiny muted'},'Создаётся новая карта; существующие карты и записи существ не изменяются. При необходимости позиции можно поправить вручную.')),
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Создать карту',{cls:'primary',onClick:()=>createEncounterMap({terrain:terrain.value,formation:formation.value,difficulty:difficulty.value,partyLevel:Number(level.value)||1},modal)})]});
+  }
+
   function drawToolbar() {
     const gen = GENERATORS.find(g => g.id === state.id);
     const items = [];
@@ -455,11 +491,20 @@ export function renderGenerator(view, header) {
       ...[
         ...items,
         btn('Сгенерировать', { icon: 'sparkles', cls: 'primary', onClick: () => run() }),
+        assistantEnabled() ? btn('Создать с ИИ', {icon:'sparkles',onClick:()=>openAssistantChat({initialQuestion:`Создай оригинальный и подробный результат для генератора «${gen?.title || 'приключение'}». ${gen?.desc || ''} Партия: ${state.partySize} героев, уровень ${state.partyLevel}. Предложи несколько выразительных деталей и игровые зацепки.`,onGenerated:text=>showAiResult(gen,text)})}) : null,
         state.last ? btn('Копировать', { icon: 'copy', onClick: () => copyResult() }) : null,
+        gen?.id==='encounter' ? btn('Случайная стычка на карту', {icon:'map',onClick:()=>createEncounterMap({terrain:'random',formation:'random',difficulty:'random',partyLevel:encounterPartyLevel()})}) : null,
+        gen?.id==='encounter' ? btn('Настроить стычку', {icon:'settings',onClick:configureEncounterMap}) : null,
         el('span', { class: 'spacer' }),
       ].filter(Boolean),
     );
     if (!items.length) toolbar.prepend(el('div', { class: 'tiny muted' }, gen?.desc || ''));
+  }
+
+  function showAiResult(gen,text) {
+    const title=gen?.title || 'Результат';
+    state.last={title,main:text,rows:[]};drawToolbar();
+    out.replaceChildren(el('div',{class:'result-card'},el('div',{class:'row between'},el('div',{class:'kicker'},title+' · ИИ'),iconBtn('copy','Копировать',()=>copyResult(),'ghost')),el('div',{class:'assistant-answer'},text)));
   }
 
   function run() {
@@ -540,7 +585,7 @@ export function renderGenerator(view, header) {
         el('div', { class: 'tiny muted' }, 'Пороги на партию: ' + budgets.map(b => `${b.diff} ${b.xp}`).join(' · ')),
         btn('Заметки', { size: 'xs', onClick: () => saveToNotes('Энкаунтер', state.last.rows.map(r => r.join(': ')).join('; ')) }),
       ),
-      el('div', { class: 'tiny faint' }, 'Правило: избегайте более 2× бюджета сложной сцены в день; множитель за количество врагов учтён приблизительно.'),
+      el('div', { class: 'tiny faint' }, 'Этот список — пример из справочника. При создании карты враги подбираются заново из личного бестиария; подбор учитывает множитель количества; сложность приблизительная.'),
     );
     out.replaceChildren(card);
   }

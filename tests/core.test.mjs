@@ -19,6 +19,299 @@ const test = async (name, fn) => {
   catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
 };
 
+const actionCore = await import(moduleUrl('js/core/map-actions.js'));
+await test('действия: все виды урона доступны для каждой формы', () => {
+  assert.equal(actionCore.AREA_SHAPES.length,6);
+  assert.equal(actionCore.EFFECT_TYPES.length,15);
+  assert.equal(actionCore.TELEPORT_STYLES.length,6);
+  const ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'?()=>({addColorStop(){}}):()=>{},set:()=>true});
+  for(const style of actionCore.TELEPORT_STYLES)for(const t of [.25,.75])actionCore.drawTeleportEffect(ctx,{style:style.id,source:{x:0,y:0},destination:{x:2,y:2},cells:1},t,x=>x*64,y=>y*64,64);
+  assert.ok(actionCore.pointInActionArea({shape:'emanation',x:2,y:2,size:3},{x:4,y:2}));
+  for (const type of ['fire','cold','lightning','thunder','acid','poison','necrotic','radiant','force','psychic','bludgeoning','piercing','slashing']) assert.ok(actionCore.EFFECT_TYPES.some(t=>t.id===type));
+});
+await test('снаряды: единая скорость, отдельное попадание и длительность',()=>{
+  const source={x:0,y:0},near={x:3,y:0},far={x:15,y:0},effect={source,targets:[near,far],type:'fire',projectile:true};
+  assert.equal(actionCore.projectileArrival(source,near),actionCore.PROJECTILE_START+250);
+  assert.equal(actionCore.projectileArrival(source,far),actionCore.PROJECTILE_START+1250);
+  const time=actionCore.PROJECTILE_START+125;
+  assert.equal(actionCore.projectileProgress(source,near,time)*3,actionCore.projectileProgress(source,far,time)*15);
+  assert.ok(actionCore.actionEffectDuration(effect)>=actionCore.projectileArrival(source,far)+actionCore.PROJECTILE_IMPACT_DURATION);
+  assert.equal(actionCore.projectileProgress(source,source,actionCore.PROJECTILE_START),1);
+  const ranged={...effect,attack:{range:'ranged',weapon:'arrow',aura:''}};
+  assert.equal(actionCore.actionEffectDuration(ranged),actionCore.actionEffectDuration(effect));
+  assert.equal(actionCore.actionEffectDuration({...effect,projectile:false}),actionCore.ACTION_DURATION);
+  const calls=[];const ctx=new Proxy({}, {get:(o,k)=>k==='createLinearGradient'?()=>({addColorStop(){}}):k==='createRadialGradient'?(...args)=>{calls.push(['gradient',...args]);return {addColorStop(){}}}:(...args)=>calls.push([k,...args]),set:()=>true});
+  const scale=x=>x*10,now=actionCore.projectileArrival(source,near)+100;
+  actionCore.drawActionEffect(ctx,effect,now/actionCore.actionEffectDuration(effect),scale,scale,10);
+  assert.ok(calls.some(c=>c[0]==='gradient'&&Math.abs(c[1]-30)<1e-9),'ближняя цель уже поражена');
+  assert.ok(!calls.some(c=>c[0]==='gradient'&&Math.abs(c[1]-150)<1e-9),'дальняя цель ещё не поражена');
+  const area=p=>({shape:'cube',x:p.x,y:p.y,size:2,width:1,angle:0});
+  const splash={...effect,areas:[area(near),area(far)]};calls.length=0;
+  actionCore.drawActionEffect(ctx,splash,now/actionCore.actionEffectDuration(splash),scale,scale,10);
+  assert.ok(calls.some(c=>c[0]==='rect'&&Math.abs(c[1]-20)<1e-9));
+  assert.ok(!calls.some(c=>c[0]==='rect'&&Math.abs(c[1]-140)<1e-9),'дальняя область ждёт прилёта');
+});
+
+await test('дальность: граница включена, событие ограничено и очищается',()=>{
+  const s={x:1,y:1};assert.equal(actionCore.isBeyondCastRange(s,{x:4,y:5},5),false);
+  assert.equal(actionCore.isBeyondCastRange(s,{x:4,y:5.01},5),true);
+  assert.equal(actionCore.isBeyondCastRange(s,{x:999,y:999},null),false);
+  const event={mapId:'m',kind:'range',effect:{source:s,range:4,tokenId:'caster',secret:'no'}};
+  assert.deepEqual(actionCore.sanitizeMapEffect(event),{mapId:'m',kind:'range',effect:{source:s,range:4,tokenId:'caster'}});
+  for(const range of [0,-1,Infinity,2001])assert.equal(actionCore.sanitizeMapEffect({...event,effect:{...event.effect,range}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({...event,effect:{...event.effect,tokenId:''}}),null);
+  assert.deepEqual(actionCore.sanitizeMapEffect({mapId:'m',kind:'range-clear'}),{mapId:'m',kind:'range-clear'});
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>(...args)=>calls.push([k,...args]),set:()=>true});
+  actionCore.drawCastRange(ctx,s,5,x=>x*10,y=>y*10,10);
+  assert.ok(calls.some(c=>c[0]==='arc'&&c[1]===10&&c[2]===10&&c[3]===50));
+});
+
+await test('действия: сетевое событие ограничено допустимой геометрией',()=>{
+  const payload={mapId:'m1',kind:'action',effect:{source:{x:1,y:2,secret:'x'},targets:[{x:4,y:5}],type:'fire',privateNotes:'secret'}};
+  const clean=actionCore.sanitizeMapEffect(payload);
+  assert.deepEqual(clean.effect.source,{x:1,y:2});assert.equal(clean.effect.privateNotes,undefined);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,targets:[{x:Infinity,y:1}]}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,type:'unknown'}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,kind:'preview'}).kind,'preview');
+  assert.deepEqual(actionCore.sanitizeMapEffect({mapId:'m1',kind:'preview-clear'}),{mapId:'m1',kind:'preview-clear'});
+  const attack={range:'melee',weapon:'spear',aura:'fire'};
+  assert.deepEqual(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,type:'piercing',attack}}).effect.attack,attack);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,attack:{...attack,range:'ranged'}}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,attack:{...attack,aura:'invalid'}}}),null);
+  const options=actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,projectile:false,boundary:false}});
+  assert.equal(options.effect.projectile,false);assert.equal(options.effect.boundary,false);
+  assert.equal(actionCore.sanitizeMapEffect({...payload,effect:{...payload.effect,projectile:'false'}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({mapId:'m1',kind:'teleport',effect:{source:{x:1,y:1},destination:{x:2,y:2},tokenId:'t',cells:1,style:'flowers'}}).kind,'teleport');
+});
+
+await test('эффекты: иллюстрации доступны офлайн, все типы и формы рисуются',()=>{
+  const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');
+  for(const asset of Object.values(actionCore.EFFECT_ART)){assert.ok(fs.existsSync(path.join(ROOT,asset)));assert.ok(sw.includes(`'./${asset}'`));}
+  const calls=[];const ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true});
+  const gx=x=>x*50,gy=y=>y*50;
+  for(const type of actionCore.EFFECT_TYPES)for(const shape of actionCore.AREA_SHAPES){
+    calls.length=0;actionCore.drawActionEffect(ctx,{source:{x:1,y:1},targets:[{x:3,y:3}],type:type.id,area:{shape:shape.id,x:3,y:3,size:2,width:1,angle:0}},.6,gx,gy,50);
+    assert.ok(calls.some(c=>c[0]==='clip'),`${type.id}/${shape.id}`);
+  }
+  assert.deepEqual(Object.keys(actionCore.ELEMENTAL_PROJECTILE_ART),['fire','cold','lightning','acid','poison','necrotic','radiant','force','psychic','thunder','bludgeoning','piercing','slashing','healing','magic']);
+  assert.deepEqual(new Set(Object.keys(actionCore.ELEMENTAL_PROJECTILE_ART)),new Set(actionCore.EFFECT_TYPES.map(t=>t.id)));
+  assert.deepEqual(new Set(Object.keys(actionCore.CONE_ART)),new Set(actionCore.EFFECT_TYPES.map(t=>t.id)));
+  assert.equal(new Set(Object.values(actionCore.CONE_ART)).size,actionCore.EFFECT_TYPES.length);
+  for(const type of Object.keys(actionCore.ELEMENTAL_PROJECTILE_ART)){
+    calls.length=0;const bolt={source:{x:1,y:1},targets:[{x:8,y:1}],type};
+    actionCore.drawActionEffect(ctx,bolt,.18,gx,gy,50);assert.ok(calls.some(c=>c[0]==='clip'),`${type}: спрайт ограничен точкой запуска`);
+    const first=JSON.stringify(calls);calls.length=0;actionCore.drawActionEffect(ctx,bolt,.28,gx,gy,50);assert.notEqual(JSON.stringify(calls),first,`${type}: отдельные фазы`);
+    calls.length=0;actionCore.drawActionEffect(ctx,{...bolt,projectile:false},.18,gx,gy,50);assert.ok(!calls.some(c=>c[0]==='clip'),`${type}: снаряд выключен`);
+    actionCore.drawActionEffect(ctx,{...bolt,targets:[bolt.source]},.18,gx,gy,50);
+  }
+  for(const [weapon,type] of Object.entries(actionCore.ATTACK_WEAPONS))for(const aura of ['',...actionCore.DAMAGE_TYPES.map(x=>x.id)]) {
+    const attack={weapon,range:weapon==='arrow'?'ranged':'melee',aura};const payload={mapId:'m1',kind:'action',effect:{source:{x:1,y:1},targets:[{x:3,y:3}],type,attack}};
+    assert.ok(actionCore.sanitizeMapEffect(payload));actionCore.drawActionEffect(ctx,payload.effect,.4,gx,gy,50);
+  }
+  calls.length=0;actionCore.drawActionEffect(ctx,{source:{x:1,y:1},targets:[{x:3,y:3}],type:'fire'},.15,gx,gy,50);const first=JSON.stringify(calls);
+  calls.length=0;actionCore.drawActionEffect(ctx,{source:{x:1,y:1},targets:[{x:3,y:3}],type:'fire'},.75,gx,gy,50);assert.notEqual(JSON.stringify(calls),first);
+});
+
+await test('куб: квадратная геометрия, отключаемая граница и длительный эффект',()=>{
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true});
+  const area={shape:'cube',x:4,y:5,size:4,width:1,angle:0},gx=x=>x*50;
+  const effect={source:{x:1,y:1},targets:[{x:4,y:5}],type:'fire',area,projectile:false,boundary:false};
+  actionCore.drawActionEffect(ctx,effect,.6,gx,gx,50);
+  assert.ok(calls.some(c=>c[0]==='rect'&&c.slice(1).join(',')==='100,150,200,200'));
+  assert.ok(calls.some(c=>c[0]==='clip'));assert.ok(!calls.some(c=>c[0]==='arc'||c[0]==='stroke'));
+  calls.length=0;actionCore.drawActionEffect(ctx,{...effect,boundary:true},.6,gx,gx,50);assert.equal(calls.filter(c=>c[0]==='stroke').length,1);
+  calls.length=0;actionCore.drawLingeringEffect(ctx,{area,type:'fire'},1200,gx,gx,50);assert.ok(calls.some(c=>c[0]==='clip'));assert.ok(!calls.some(c=>c[0]==='arc'));
+  assert.ok(actionCore.pointInActionArea(area,{x:2,y:3}));assert.ok(actionCore.pointInActionArea(area,{x:6,y:7}));assert.ok(!actionCore.pointInActionArea(area,{x:6.01,y:7}));
+});
+
+await test('магический знак: независимые кольца, начертание и обратное прибытие',()=>{
+  const a=actionCore.sigilLayerState(.2),b=actionCore.sigilLayerState(.5),reverse=actionCore.sigilLayerState(.5,true);
+  assert.ok(a.reveal>0&&a.reveal<1);assert.equal(b.reveal,1);
+  assert.ok(b.outer>0&&b.inner<0);assert.ok(reverse.outer<0&&reverse.inner>0);
+  assert.notEqual(a.square,b.square);assert.notEqual(a.star,b.star);assert.notEqual(a.breath,b.breath);
+  for(const id of ['sigilOuter','sigilInner','sigilSpark'])assert.ok(actionCore.EFFECT_ART[id]);
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>(...args)=>calls.push([k,...args]),set:()=>true});
+  actionCore.drawMagicSigil(ctx,100,100,50,.4,'#ffd78a',1);
+  assert.ok(calls.some(c=>c[0]==='translate'&&c[1]===100&&c[2]===100));
+  assert.ok(calls.filter(c=>c[0]==='lineTo').length>=20);assert.ok(calls.filter(c=>c[0]==='stroke').length>=6);
+  calls.length=0;actionCore.drawMagicSigil(ctx,100,100,50,0,'#ffd78a',1);assert.equal(calls.length,0);
+  calls.length=0;actionCore.drawMagicSigil(ctx,100,100,50,1,'#ffd78a',1);assert.equal(calls.length,0);
+});
+
+await test('круглая область: частицы распределены внутри и плавно движутся',()=>{
+  const positions=[];
+  for(let i=0;i<16;i++){
+    const a=actionCore.roundFieldParticleState(i,.2),b=actionCore.roundFieldParticleState(i,.35);
+    assert.notDeepEqual(a,b);assert.deepEqual(a,actionCore.roundFieldParticleState(i,.2));
+    assert.ok(Math.hypot(a.x,a.y)<.85&&a.flicker>=.44&&a.flicker<=1);positions.push([a.x,a.y]);
+    const start=actionCore.roundFieldParticleState(i,0),end=actionCore.roundFieldParticleState(i,1);
+    for(const key of ['x','y','rotation','flicker'])assert.ok(Math.abs(start[key]-end[key])<1e-9,`${i}/${key}`);
+  }
+  assert.ok(new Set(positions.map(p=>p.join(','))).size===16);
+  for(const id of ['teleportMistDetail','teleportShadowDetail','teleportStarlightDetail'])assert.ok(actionCore.EFFECT_ART[id]);
+});
+
+await test('частицы: слои движутся независимо, детерминированы и учитывают прибытие',()=>{
+  for(let i=0;i<7;i++){
+    const a=actionCore.orbitDetailState(i,.2),b=actionCore.orbitDetailState(i,.4);
+    assert.notDeepEqual(a,b);assert.deepEqual(a,actionCore.orbitDetailState(i,.2));
+    assert.ok(a.age>=0&&a.age<1&&a.life>=0&&a.life<=1&&a.distance>=.24&&a.distance<=.96);
+    assert.notEqual(a.angle,actionCore.orbitDetailState(i,.2,true).angle);
+    const x=actionCore.orbitDetailState(i,0),y=actionCore.orbitDetailState(i,1);
+    assert.ok(Math.abs(x.age-y.age)<1e-9&&Math.abs(x.life-y.life)<1e-9);
+    assert.ok(Math.abs(Math.sin(x.angle)-Math.sin(y.angle))<1e-9);
+  }
+  assert.notEqual(actionCore.orbitDetailState(0,.2).age,actionCore.orbitDetailState(1,.2).age);
+});
+
+await test('стрела: свечение и траектория привязаны к наконечнику',()=>{
+  for(const [ex,ey] of [[200,0],[0,200],[-100,-100],[0,0]]){
+    const p=actionCore.arrowFlightPosition(0,0,ex,ey,1,50);
+    assert.equal(p.tipX,ex);assert.equal(p.tipY,ey);
+    assert.ok(Math.abs(p.x+p.ux*50.5-p.tipX)<1e-8);
+    assert.ok(Math.abs(p.y+p.uy*50.5-p.tipY)<1e-8);
+    const start=actionCore.arrowFlightPosition(0,0,ex,ey,0,50);assert.equal(start.tipX,0);assert.equal(start.tipY,0);
+  }
+});
+
+await test('линия: молния непрерывно соединяет начало с фронтом и меняется со временем',()=>{
+  assert.deepEqual(new Set(Object.keys(actionCore.LINE_ART)),new Set(actionCore.EFFECT_TYPES.map(t=>t.id)));
+  for(const length of [1,250,3600])for(const width of [1,100]){
+    const a=actionCore.lineLightningPoints(length,width,.2,50),b=actionCore.lineLightningPoints(length,width,.3,50);
+    assert.equal(a[0].x,0);assert.ok(Math.abs(a[0].y)<1e-8);assert.equal(a.at(-1).x,length);assert.ok(Math.abs(a.at(-1).y)<1e-8);
+    assert.ok(a.length>=9&&a.length<=65);assert.notDeepEqual(a,b);
+    for(let i=1;i<a.length;i++){assert.ok(a[i].x>a[i-1].x);assert.ok(Math.abs(a[i].y)<=width*.3+1e-8);}
+    const start=actionCore.lineLightningPoints(length,width,0,50),end=actionCore.lineLightningPoints(length,width,1,50);
+    for(let i=0;i<start.length;i++)assert.ok(Math.abs(start[i].y-end[i].y)<1e-8);
+  }
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true});
+  const area={shape:'line',x:2,y:4,size:5,width:2,angle:Math.PI/3},scale=x=>x*50;
+  const effect={source:{x:2,y:4},targets:[],type:'lightning',area,projectile:false,boundary:false};
+  actionCore.drawActionEffect(ctx,effect,.6,scale,scale,50);
+  assert.ok(calls.filter(c=>c[0]==='lineTo'&&Math.abs(c[1]-250)<1e-8&&Math.abs(c[2])<1e-8).length>=3);
+  calls.length=0;actionCore.drawLingeringEffect(ctx,{type:'lightning',area},1200,scale,scale,50);
+  assert.ok(calls.filter(c=>c[0]==='lineTo'&&Math.abs(c[1]-250)<1e-8&&Math.abs(c[2])<1e-8).length>=3);
+});
+
+await test('линия: прямоугольный фронт растёт от начала и длится без круглых вспышек',()=>{
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true});
+  const area={shape:'line',x:2,y:4,size:5,width:2,angle:Math.PI/3},scale=x=>x*50;
+  const effect={source:{x:2,y:4},targets:[],type:'fire',area,projectile:false,boundary:false};
+  actionCore.drawActionEffect(ctx,effect,.3,scale,scale,50);
+  let rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[1],0);assert.equal(rect[2],-50);assert.equal(rect[4],100);assert.ok(rect[3]>0&&rect[3]<250);
+  assert.ok(calls.some(c=>c[0]==='rotate'&&Math.abs(c[1]-area.angle)<1e-9));assert.ok(!calls.some(c=>c[0]==='arc'));
+  calls.length=0;actionCore.drawActionEffect(ctx,effect,.6,scale,scale,50);rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[3],250);
+  calls.length=0;actionCore.drawLingeringEffect(ctx,{area,type:'fire'},1200,scale,scale,50);rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[3],250);assert.equal(rect[4],100);assert.ok(!calls.some(c=>c[0]==='arc'));
+});
+
+await test('конус: растёт от вершины, учитывает угол и не рисует круглую вспышку',()=>{
+  const calls=[],ctx=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true});
+  const area={shape:'cone',x:3,y:3,size:4,width:1,angle:Math.PI/3},scale=x=>x*50;
+  const effect={source:{x:3,y:3},targets:[{x:5,y:4}],type:'cold',area,projectile:false,boundary:false};
+  actionCore.drawActionEffect(ctx,effect,.3,scale,scale,50);
+  const lines=calls.filter(c=>c[0]==='lineTo'),early=lines.at(-1)[1];
+  assert.ok(early>0&&early<200);assert.ok(calls.some(c=>c[0]==='translate'&&c[1]===150&&c[2]===150));
+  assert.ok(calls.some(c=>c[0]==='rotate'&&Math.abs(c[1]-area.angle)<1e-9));assert.ok(!calls.some(c=>c[0]==='arc'||c[0]==='stroke'));
+  calls.length=0;actionCore.drawActionEffect(ctx,effect,.6,scale,scale,50);const late=calls.filter(c=>c[0]==='lineTo').at(-1)[1];assert.ok(late>early&&Math.abs(late-200)<1e-8);
+  calls.length=0;actionCore.drawLingeringEffect(ctx,{area,type:'cold'},1200,scale,scale,50);assert.ok(calls.some(c=>c[0]==='clip'));assert.ok(!calls.some(c=>c[0]==='arc'));
+});
+
+await test('конус: объёмные клубы движутся независимо и плавно повторяются',()=>{
+  for(let i=0;i<12;i++){
+    const a=actionCore.coneVolumeState(i,.21),b=actionCore.coneVolumeState(i,.32);
+    assert.notDeepEqual(a,b);assert.ok(a.along>=.16&&a.along<=.86&&a.alpha>=0&&a.alpha<=1);
+    const first=actionCore.coneVolumeState(i,0),last=actionCore.coneVolumeState(i,1);
+    for(const key of ['age','along','side','alpha','sway','angle'])assert.ok(Math.abs(first[key]-last[key])<1e-9,`${i}/${key}`);
+  }
+  assert.notEqual(actionCore.coneVolumeState(0,.2).age,actionCore.coneVolumeState(1,.2).age);
+  for(const id of ['coneVolumeFire','coneVolumeIce','coneVolumeMagic'])assert.ok(actionCore.EFFECT_ART[id]);
+});
+
+await test('конус: детали разлетаются независимо и не скачут при повторе',()=>{
+  for(let i=0;i<6;i++){
+    const a=actionCore.coneDetailState(i,.23),b=actionCore.coneDetailState(i,.34);
+    assert.notDeepEqual(a,b);assert.ok(a.p>=.14&&a.p<=.93&&a.alpha>=0&&a.alpha<=1);
+    const start=actionCore.coneDetailState(i,0),end=actionCore.coneDetailState(i,1);
+    for(const key of ['age','p','side','alpha','angle'])assert.ok(Math.abs(start[key]-end[key])<1e-9,`${i}/${key}`);
+  }
+  assert.notEqual(actionCore.coneDetailState(0,.2).age,actionCore.coneDetailState(1,.2).age);
+  for(const id of ['coneDustDetail','coneToxicDetail','coneSparkDetail'])assert.ok(actionCore.EFFECT_ART[id]);
+});
+
+await test('конус: независимые струи воспроизводимы, движутся и цикличны',()=>{
+  for(let i=0;i<7;i++){
+    const first=actionCore.coneStreamState(i,.25),next=actionCore.coneStreamState(i,.4);
+    assert.deepEqual(actionCore.coneStreamState(i,.25),first);assert.notDeepEqual(first,next);
+    assert.ok(first.pos>=.1&&first.pos<=.94&&first.life>=0&&first.life<=1);
+    const start=actionCore.coneStreamState(i,0),end=actionCore.coneStreamState(i,1);
+    for(const key of ['cycle','life','pos','drift','width','angle'])assert.ok(Math.abs(start[key]-end[key])<1e-9,`${i}/${key}`);
+  }
+  assert.notEqual(actionCore.coneStreamState(0,.3).cycle,actionCore.coneStreamState(1,.3).cycle);
+});
+
+await test('конус: основание равно высоте при любом направлении',()=>{
+  const size=6,scale=x=>x*20;
+  for(const angle of [0,Math.PI/2,Math.PI/3,-Math.PI*.75]){
+    const area={shape:'cone',x:5,y:7,size,width:1,angle},coords=[];
+    const ctx=new Proxy({}, {get:(o,k)=>(...args)=>{if(k==='moveTo'||k==='lineTo')coords.push(args);}});
+    actionCore.traceActionArea(ctx,area,scale,scale,20);
+    const [tip,left,right]=coords,base=Math.hypot(left[0]-right[0],left[1]-right[1]);
+    const mid=[(left[0]+right[0])/2,(left[1]+right[1])/2],height=Math.hypot(mid[0]-tip[0],mid[1]-tip[1]);
+    assert.ok(Math.abs(base-size*20)<1e-8&&Math.abs(height-base)<1e-8);
+    const ux=Math.cos(angle),uy=Math.sin(angle),nx=-uy,ny=ux;
+    assert.ok(actionCore.pointInActionArea(area,{x:area.x+ux*size+nx*size*.5,y:area.y+uy*size+ny*size*.5}));
+    assert.ok(!actionCore.pointInActionArea(area,{x:area.x+ux*size*.999+nx*size*.51,y:area.y+uy*size*.999+ny*size*.51}));
+  }
+});
+
+await test('действия: сопротивление, условия и округление урона', () => {
+  const find=actionCore.resistanceForType, damage=actionCore.calculateActionDamage;
+  assert.equal(find('fire','огонь, холод').status,'yes');
+  assert.equal(find('poison','яд').status,'yes');
+  assert.equal(find('lightning','электричество').status,'yes');
+  assert.equal(find('fire',['fire','cold']).status,'yes');
+  assert.equal(find('slashing','огонь; дробящий, колющий, рубящий от немагических атак').status,'conditional');
+  assert.equal(find('fire','огонь; дробящий, колющий, рубящий от немагических атак').status,'yes');
+  assert.equal(find('fire','холод').status,'no');
+  assert.equal(find('','огонь').status,'unknown');
+  assert.equal(damage(11,'full',false),11);
+  assert.equal(damage(11,'none',true),0);
+  assert.equal(damage(11,'half',false),5);
+  assert.equal(damage(11,'half',true),2);
+  assert.equal(damage(11,'full',true),5);
+});
+
+await test('действия: исходящие области не затрагивают исполнителя, но учитывают соседей',()=>{
+  for(const cells of [1,2,4])for(const shape of ['emanation','cone','line'])for(const angle of [0,Math.PI/2,Math.PI*.73]){
+    const actor={id:'caster',x:10,y:10,cells},same={id:'other',x:10,y:10,cells},center=actionCore.tokenCenter(actor);
+    const area={shape,x:center.x,y:center.y,size:8,width:3,angle};
+    const result=actionCore.tokensInActionArea(area,[actor,same],{originatorId:actor.id});
+    assert.deepEqual(result.map(t=>t.id),['other'],`${shape}/${cells}/${angle}`);
+    assert.ok(actionCore.tokensInActionArea(area,[actor]).length===1,'геометрическая функция без источника не исключает токен');
+    const elsewhere={...area,x:center.x-.2,y:center.y};
+    assert.ok(actionCore.tokensInActionArea(elsewhere,[actor],{originatorId:actor.id}).length===1,'область из другой точки может затронуть исполнителя');
+  }
+  const actor={id:'caster',x:1,y:1,cells:1};
+  for(const shape of ['sphere','cube','cylinder']){
+    const area={shape,x:1.5,y:1.5,size:3,width:1,angle:0};
+    assert.deepEqual(actionCore.tokensInActionArea(area,[actor],{originatorId:actor.id}),[actor],shape);
+  }
+});
+
+await test('действия: формы учитывают размер, направление и габарит токена', () => {
+  const hit=actionCore.pointInActionArea;
+  assert.ok(hit({shape:'sphere',x:0,y:0,size:4},{x:3,y:0}));
+  assert.ok(!hit({shape:'cylinder',x:0,y:0,size:4},{x:5,y:0}));
+  assert.ok(hit({shape:'cube',x:0,y:0,size:4},{x:2,y:2}));
+  assert.ok(!hit({shape:'cube',x:0,y:0,size:4},{x:2.1,y:0}));
+  assert.ok(hit({shape:'cone',x:0,y:0,size:6,angle:Math.PI/2},{x:1,y:4}));
+  assert.ok(!hit({shape:'cone',x:0,y:0,size:6,angle:Math.PI/2},{x:4,y:1}));
+  assert.ok(hit({shape:'line',x:0,y:0,size:6,width:2,angle:0},{x:5,y:.9}));
+  assert.ok(!hit({shape:'line',x:0,y:0,size:6,width:2,angle:0},{x:5,y:1.1}));
+  const tokens=[{id:'large',x:3,y:0,cells:2},{id:'far',x:20,y:20,cells:1}];
+  assert.deepEqual(actionCore.tokensInActionArea({shape:'sphere',x:0,y:0,size:3.1},tokens).map(t=>t.id),['large']);
+});
+
 // ------------------------------------------------------------
 // 1. коэффициент модификатора из util
 // ------------------------------------------------------------
@@ -437,6 +730,22 @@ await test('library.json: у монстров есть ключевые поля
 // 5. генератор энкаунтеров
 // ------------------------------------------------------------
 const gen = await import(moduleUrl('js/features/generator.js'));
+
+const encounterMap = await import(moduleUrl('js/core/encounter-map.js'));
+await test('карта стычки: герои и враги только из базы кампании, без пересечений', () => {
+  const c={heroes:[{id:'h1',name:'Герой',hp:10,maxHp:20},{id:'h2',name:'Союзник',inParty:true},{id:'h3',name:'В запасе',inParty:false}],homebrew:[{id:'m1',n:'Волк',cr:'1/4',hp:11,ac:13},{id:'m2',n:'Огр',cr:'2',hp:59,ac:11,size:'Большой'}]};
+  for(const t of encounterMap.ENCOUNTER_TERRAINS) for(const f of encounterMap.ENCOUNTER_FORMATIONS) {
+    const plan=encounterMap.planEncounterMap(c,{terrain:t.id,formation:f.id,difficulty:1,partyLevel:3,xpForCr:cr=>cr==='2'?450:50,random:()=>0.25});
+    const map=encounterMap.mapFromEncounter(plan,{monsterImage:()=>'/wolf.png'}), occupied=new Set();
+    assert.equal(map.background,t.background);assert.equal(map.tokens.filter(x=>x.type==='player').length,2);assert.ok(map.tokens.some(x=>x.type==='mob'));
+    for(const tok of map.tokens){assert.ok((tok.type==='player'?c.heroes:c.homebrew).some(r=>r.id===tok.refId));assert.notEqual(tok.refId,'h3');assert.ok(tok.x>=0 && tok.y>=0 && tok.x+tok.cells<=map.cols && tok.y+tok.cells<=map.rows);for(let dy=0;dy<tok.cells;dy++)for(let dx=0;dx<tok.cells;dx++){const key=`${tok.x+dx},${tok.y+dy}`;assert.ok(!occupied.has(key));occupied.add(key);assert.ok(t.rects.some(([x1,y1,x2,y2])=>tok.x+dx>=x1&&tok.x+dx<x2&&tok.y+dy>=y1&&tok.y+dy<y2));}if(tok.type==='mob')assert.equal(tok.hidden,f.id==='ambush');}
+    assert.equal(map.fogOn,false);assert.equal(c.heroes.length,3);assert.equal(c.homebrew.length,2);
+  }
+});
+await test('карта стычки: отсутствие партии и личного бестиария не создаёт заглушки',()=>{
+  assert.throws(()=>encounterMap.planEncounterMap({heroes:[],homebrew:[]},{xpForCr:()=>50}),/партии нет героев/);
+  assert.throws(()=>encounterMap.planEncounterMap({heroes:[{id:'a',name:'A'}],homebrew:[]},{xpForCr:()=>50}),/личном бестиарии/);
+});
 
 await test('buildEncounter: сложность повышает бюджет (diff 0..3)', () => {
   const easy = gen.buildEncounter({ partySize: 4, partyLevel: 3, diff: 0 });
@@ -1237,6 +1546,30 @@ await test('рамки и иллюстрированные ауры: ресур�
     }
 
   } finally { if (oldImage === undefined) delete globalThis.Image; else globalThis.Image = oldImage; }
+});
+
+await test('анимация игрока ограничена видимой областью и нужной картой',async()=>{
+  const old={window:globalThis.window,document:globalThis.document,ResizeObserver:globalThis.ResizeObserver,Image:globalThis.Image,getComputedStyle:globalThis.getComputedStyle,requestAnimationFrame:globalThis.requestAnimationFrame,cancelAnimationFrame:globalThis.cancelAnimationFrame};
+  try {
+    const ops=[],context=new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>ops.push([k,...args]),set:()=>true});
+    globalThis.window={devicePixelRatio:1};globalThis.document={documentElement:{},createElement:()=>({getContext:()=>context})};globalThis.ResizeObserver=class{observe(){} disconnect(){}};globalThis.Image=class{};globalThis.getComputedStyle=()=>({getPropertyValue:()=>''});globalThis.requestAnimationFrame=()=>1;globalThis.cancelAnimationFrame=()=>{};
+    const canvas={getContext:()=>context,getBoundingClientRect:()=>({width:800,height:600})};
+    const doc={id:'m1',cols:20,rows:20,gridSize:64,feetPerCell:5,fogOn:true,visionMode:false,fog:{'1,1':true},tokens:[],walls:[],props:[],templates:[],lights:[]};
+    const {createMapRenderer}=await import('../js/features/map.js');const renderer=createMapRenderer(canvas,{doc,view:{zoom:1,ox:0,oy:0},asPlayer:true});
+    const effect={mapId:'m1',kind:'action',effect:{source:{x:1,y:1},targets:[{x:1.5,y:1.5}],type:'fire'}};
+    ops.length=0;assert.equal(renderer.playSharedEffect(effect),true);assert.ok(ops.some(op=>op[0]==='clip'&&op[1]==='nonzero'));
+    assert.equal(renderer.playSharedEffect({...effect,mapId:'other'}),false);
+    doc.tokens=[{id:'caster',x:1,y:1,cells:1}];doc.layers={tokens:false};
+    const range={mapId:'m1',kind:'range',effect:{source:{x:1.5,y:1.5},range:5,tokenId:'caster'}};
+    ops.length=0;assert.equal(renderer.playSharedEffect(range),true);
+    assert.ok(ops.some(op=>op[0]==='clip'&&op[1]==='nonzero'));
+    assert.ok(ops.some(op=>op[0]==='arc'&&op[3]===320),'дальность видна у открытого источника');
+    doc.fog={};ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'скрытый туманом источник не раскрывается');
+    doc.fog={'1,1':true};doc.tokens[0].hidden=true;ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'скрытый токен не раскрывается');
+    doc.tokens[0].hidden=false;doc.tokens[0].x=2;ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'старый центр не остаётся виден после движения');
+    doc.tokens[0].x=1;ops.length=0;assert.equal(renderer.playSharedEffect({mapId:'m1',kind:'range-clear'}),true);assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320));
+    renderer.destroy();
+  } finally {Object.assign(globalThis,old);}
 });
 
 await test('иллюстрации предметов: встроенные арты, замена и офлайн', async () => {

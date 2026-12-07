@@ -308,6 +308,8 @@ const tintedAuras = new Map();
 function auraImage(id, onReady) {
   if (typeof Image === 'undefined') return null;
   let entry = auraImages.get(id);
+  // В сменившемся окружении (второе окно или тестовый Image) старые объекты не переиспользуются.
+  if (entry && !(entry.image instanceof Image)) { auraImages.delete(id); entry = null; }
   if (!entry) {
     const image = new Image();
     entry = { image, ready: false, failed: false, listeners: new Set() };
@@ -318,6 +320,13 @@ function auraImage(id, onReady) {
   }
   if (!entry.ready && !entry.failed && onReady) entry.listeners.add(onReady);
   return entry.ready ? entry.image : null;
+}
+// Прогрев общих слоёв, чтобы первое заклинание не начиналось с заглушки.
+export function primeAuraStyles(styles) {
+  for (const kind of styles) {
+    if (AURA_GROUNDS[kind]) auraImage(AURA_GROUNDS[kind]);
+    for (const layer of AURA_LAYERS[kind] || []) auraImage(layer.id);
+  }
 }
 function coloredAura(image, id, kind, color) {
   if (!color || color.toLowerCase() === AURA_COLORS[kind] || typeof document === 'undefined') return image;

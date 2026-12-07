@@ -424,6 +424,7 @@ export function newMap(name = 'Новая локация', opts = {}) {
     walls: [],
     props: [],
     templates: [],
+    lingeringEffects: [],
     lights: [],
     pins: [],
     notes: '',

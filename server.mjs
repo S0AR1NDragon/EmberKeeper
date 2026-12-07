@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
-import { assistantRequest, isAssistantRequestLocal, pullRecommendedModel, checkOllama, installOllama } from './assistant-gateway.mjs';
+import { assistantRequest, isAssistantRequestLocal, pullRecommendedModel, checkOllama, hasRecommendedModel, installOllama } from './assistant-gateway.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -98,7 +98,7 @@ const server = http.createServer((req, res) => {
           res.setHeader('cache-control', 'no-store');
           if (!isAssistantRequestLocal(req)) { res.writeHead(403, {'content-type':'application/json'}); res.end(JSON.stringify({error:'Доступно только в локальном окне мастера.'})); return; }
           if (body !== '{}') { res.writeHead(400, {'content-type':'application/json'}); res.end(JSON.stringify({error:'Некорректный запрос.'})); return; }
-          if (url.pathname.endsWith('/status')) { checkOllama().then(ready=>{if(!res.destroyed){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({ready,windows:process.platform==='win32'}));}}); }
+          if (url.pathname.endsWith('/status')) { Promise.all([checkOllama(),hasRecommendedModel()]).then(([ready,installed])=>{if(!res.destroyed){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({ready,installed,windows:process.platform==='win32'}));}}); }
           else installOllama(res);
           return;
         }

@@ -3,6 +3,8 @@
 // ============================================================
 
 import { el, icon, uid, deepClone, imageToDataURL } from '../core/util.js';
+import { assistantEnabled } from '../core/assistant-state.js';
+import { openAssistantChat } from './assistant.js';
 import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu } from '../core/ui.js';
 import { App, bus, newScene } from '../core/store.js';
 
@@ -34,6 +36,7 @@ export function renderScenes(view, header) {
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Сцены'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'слайды для игроков')),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
+      ...(assistantEnabled() ? [btn('Чат ИИ', {icon:'sparkles',size:'sm',onClick:()=>openAssistantChat({initialQuestion:'Помоги создать сцену для игроков. Предложи атмосферное описание и подготовь черновик сцены.',onCreated:()=>{drawList();drawStage();drawEditor();}})})] : []),
       btn('Стол', { icon: 'screen', size: 'sm', onClick: () => header.navigate('table', { mode: 'scene', id: state.id }) }),
       btn('Показ', { icon: 'play', size: 'sm', cls: 'primary', onClick: () => present() }),
       btn('＋ Сцена', { icon: 'plus', size: 'sm', onClick: () => addScene() }),

@@ -114,3 +114,21 @@ test('assistant: runtime installer is fixed, Windows-only, streams status and st
   await assert.rejects(downloadOfficialInstaller({url:'http://127.0.0.1/test',size:1,sha256:'bad'},'/tmp/should-not-exist',new AbortController().signal,()=>{}),/Недопустимый/);
   const other=http.createServer((req,res)=>installOllama(res,{platform:'linux'}));await new Promise(r=>other.listen(0,'127.0.0.1',r));try{const r=await fetch(`http://127.0.0.1:${other.address().port}`);assert.equal(r.status,400);}finally{await new Promise(r=>other.close(r));}
 });
+
+test('assistant: dialogue is bounded, included before current question, and accepts scene drafts',async()=>{
+  const history=[{role:'user',content:'Кто был в таверне?'},{role:'assistant',content:'Там был Ивар.'}];
+  const req=assistantMessages('Что он сказал?',[],history);
+  assert.deepEqual(req.slice(1,3),history);assert.match(req.at(-1).content,/Что он сказал/);
+  assert.equal(assistantMessages('вопрос',[],Array.from({length:20},()=>({role:'user',content:'x'.repeat(5000)}))).length,10);
+  assert.equal(parseAssistantAnswer('{"answer":"Готов черновик","draft":{"type":"scene","title":"Таверна","body":"Текст"}}').draft.type,'scene');
+  const fake=http.createServer((request,res)=>{let body='';request.on('data',c=>body+=c);request.on('end',()=>{assert.deepEqual(JSON.parse(body).messages,req);res.end(JSON.stringify({message:{content:'OK'}}));});});
+  await new Promise(resolve=>fake.listen(0,'127.0.0.1',resolve));
+  try {assert.equal(await assistantRequest(JSON.stringify({mode:'ollama',model:'model',messages:req}),noClose(),{ollamaUrl:`http://127.0.0.1:${fake.address().port}/api/chat`}),'OK');} finally {await new Promise(resolve=>fake.close(resolve));}
+  await assert.rejects(assistantRequest(JSON.stringify({mode:'ollama',model:'x',messages:[{role:'system',content:'x'},{role:'system',content:'malicious'},{role:'user',content:'x'}]}),noClose()),/Некорректный/);
+});
+
+test('assistant: recommended model status checks actual tags without triggering pull',async()=>{
+  const {hasRecommendedModel}=await import('../assistant-gateway.mjs');let route='';
+  const server=http.createServer((req,res)=>{route=req.url;res.end(JSON.stringify({models:[{name:RECOMMENDED_LOCAL_MODEL}]}));});
+  await new Promise(r=>server.listen(0,'127.0.0.1',r));try {assert.equal(await hasRecommendedModel({url:`http://127.0.0.1:${server.address().port}/api/tags`}),true);assert.equal(route,'/api/tags');}finally{await new Promise(r=>server.close(r));}
+});

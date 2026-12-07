@@ -11,6 +11,7 @@
 import crypto from 'node:crypto';
 import { normalizeDiceAppearance } from './js/core/dice-styles.js';
 import { validVisualDice } from './js/core/dice-data.js';
+import { sanitizeMapEffect } from './js/core/map-actions.js';
 
 export const LIMITS = {
   players: 12,
@@ -217,6 +218,7 @@ export function buildExposure(campaign) {
         image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', rotation: Number.isFinite(p.rotation) ? p.rotation : 0, alwaysVisible: !!p.alwaysVisible,
       })),
       templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
+      lingeringEffects: Array.isArray(m.lingeringEffects) ? m.lingeringEffects.filter(e=>!e.hidden).map(({id,label,type,area,enabled})=>({id,label,type,area,enabled})) : [],
     })),
     activeMapId: c.activeMapId || null,
   };
@@ -490,6 +492,16 @@ export class Room {
     if (client.role !== 'dm') return;   // дальше — только мастеские команды
 
     switch (type) {
+      case 'map:effect': {
+        const payload=sanitizeMapEffect(msg.payload);
+        if(!payload)return;
+        const map=this.campaign?.maps?.find(m=>m.id===payload.mapId);
+        if(!map || this.campaign.activeMapId!==payload.mapId)return;
+        if(payload.kind==='teleport' && !(map.tokens||[]).some(t=>t.id===payload.effect.tokenId&&!t.hidden))return;
+        if(payload.kind==='range' && !(map.tokens||[]).some(t=>t.id===payload.effect.tokenId&&!t.hidden && Math.abs((Number(t.x)+(Number(t.cells)||1)/2)-payload.effect.source.x)<1e-8 && Math.abs((Number(t.y)+(Number(t.cells)||1)/2)-payload.effect.source.y)<1e-8))return;
+        for(const p of this.playerSockets)send(p.socket,{type:'map:effect',payload});
+        return;
+      }
       case 'stage':
         this.stage = msg.payload || null;
         for (const p of this.playerSockets) send(p.socket, { type: 'stage', payload: this.stage });

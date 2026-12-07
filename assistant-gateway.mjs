@@ -60,7 +60,7 @@ function postJson(url, payload, headers, lookup, res) {
 }
 export async function assistantRequest(body,res,options={}) {
   const obj=JSON.parse(body);
-  if(!['ollama','external'].includes(obj.mode) || typeof obj.model!=='string' || !obj.model.trim() || obj.model.length>200 || !Array.isArray(obj.messages) || obj.messages.length!==2 || obj.messages[0]?.role!=='system' || obj.messages[1]?.role!=='user' || obj.messages.some(m=>typeof m.content!=='string' || m.content.length>30000)) throw new Error('Некорректный запрос к помощнику.');
+  if(!['ollama','external'].includes(obj.mode) || typeof obj.model!=='string' || !obj.model.trim() || obj.model.length>200 || !Array.isArray(obj.messages) || obj.messages.length<2 || obj.messages.length>10 || obj.messages[0]?.role!=='system' || obj.messages.at(-1)?.role!=='user' || obj.messages.slice(1).some(m=>!['user','assistant'].includes(m.role)) || obj.messages.some(m=>typeof m.content!=='string' || m.content.length>30000) || obj.messages.reduce((n,m)=>n+m.content.length,0)>60000) throw new Error('Некорректный запрос к помощнику.');
   let response;
   if(obj.mode==='ollama') {
     response=await postJson(new URL(options.ollamaUrl || 'http://127.0.0.1:11434/api/chat'),{model:obj.model.trim(),messages:obj.messages,stream:false}, {}, undefined,res);
@@ -129,6 +129,18 @@ export function checkOllama(options={}) {
     const req=http.get(options.url || 'http://127.0.0.1:11434/api/version',{timeout:3000},response=>{
       let data='';response.on('data',chunk=>{data+=chunk;if(data.length>8192)req.destroy();});
       response.on('end',()=>{try{const v=JSON.parse(data);resolve(response.statusCode===200 && typeof v.version==='string');}catch{resolve(false);}});
+      response.on('error',()=>resolve(false));
+    });
+    req.on('error',()=>resolve(false));req.on('timeout',()=>req.destroy());
+  });
+}
+
+// Only report the recommended model already present in Ollama; no download is started.
+export function hasRecommendedModel(options={}) {
+  return new Promise(resolve=>{
+    const req=http.get(options.url || 'http://127.0.0.1:11434/api/tags',{timeout:3000},response=>{
+      let data='';response.on('data',chunk=>{data+=chunk;if(data.length>1024*1024)req.destroy();});
+      response.on('end',()=>{try{const value=JSON.parse(data);resolve(response.statusCode===200 && Array.isArray(value.models) && value.models.some(m=>m.name===RECOMMENDED_LOCAL_MODEL || m.model===RECOMMENDED_LOCAL_MODEL));}catch{resolve(false);}});
       response.on('error',()=>resolve(false));
     });
     req.on('error',()=>resolve(false));req.on('timeout',()=>req.destroy());

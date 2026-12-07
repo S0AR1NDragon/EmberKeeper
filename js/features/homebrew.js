@@ -229,6 +229,7 @@ export function openHomebrewEditor(entry, draft) {
   const hpI = input(String(base.hp ?? 10), { type: 'number' });
   const acI = input(String(base.ac ?? 12), { type: 'number' });
   const spdI = input(base.speed || '30 футов');
+  const resistI = input(base.resist || '', {placeholder:'Например: огонь, холод', 'aria-label':'Сопротивления существа'});
   const initI = input(String(base.init ?? 0), { type: 'number' });
   const abil = {};
   const abilRow = el('div', { class: 'grid cols-6' }, ...['str', 'dex', 'con', 'int', 'wis', 'cha'].map(k => {
@@ -273,6 +274,7 @@ export function openHomebrewEditor(entry, draft) {
     ),
     el('div', { class: 'grid cols-2' }, field('КД', acI), field('Хиты', hpI)),
     abilRow,
+    field('Сопротивления урону', resistI, {hint:'Перечислите типы урона. Условные сопротивления мастер подтверждает вручную.'}),
     el('div', { class: 'divider' }),
     el('div', { class: 'row between' },
       el('div', { class: 'kicker' }, 'Секции статблока'),
@@ -314,7 +316,7 @@ export function openHomebrewEditor(entry, draft) {
           hp: clamp(parseInt(hpI.value, 10) || 1, 1, 9999),
           ac: clamp(parseInt(acI.value, 10) || 10, 1, 40),
           init: parseInt(initI.value, 10) || 0,
-          speed: spdI.value,
+          speed: spdI.value, resist: resistI.value.trim(),
           abilities: Object.fromEntries(Object.entries(abil).map(([k, v]) => [k, clamp(parseInt(v.value, 10) || 10, 1, 30)])),
           sections: sectionState.map(s => ({ title: s.title, items: (s.items || []).filter(it => it.n || it.h) })),
           from: base.from || null,

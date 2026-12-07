@@ -447,6 +447,7 @@ export function renderTable(view, header) {
   }
 
   draw();
+  const offEffect=liveBus().on(msg=>{if(msg?.type==='map:effect' && state.mode==='map' && (!projectionPause().paused||['range-clear','preview-clear'].includes(msg.payload?.kind)))renderer?.playSharedEffect?.(msg.payload);});
   const off = bus.on('map:changed', () => { if (state.mode === 'map') renderer?.paint?.(); });
   // листы героев и мета меняются в других разделах — экран игроков должен ожить
   const offHero = bus.on('hero:changed', () => { draw(); syncToPlayers(); });
@@ -456,7 +457,7 @@ export function renderTable(view, header) {
 
   return {
     destroy() {
-      offPause(); offInit?.(); off?.(); off2?.(); off3?.(); offHero?.(); offMeta?.();
+      offEffect(); offPause(); offInit?.(); off?.(); off2?.(); off3?.(); offHero?.(); offMeta?.();
       renderer?.destroy?.();
     },
   };

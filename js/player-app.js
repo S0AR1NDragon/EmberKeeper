@@ -268,6 +268,10 @@ function onMessage(msg) {
       else renderActive();
       break;
 
+    case 'map:effect':
+      if(S.tab==='table' && (!S.stage?.pause?.paused||['range-clear','preview-clear'].includes(msg.payload?.kind)))S.mapPlay?.(msg.payload);
+      break;
+
     case 'party:update':
       if (msg.payload?.id) {
         S.party = S.party.map((h) => (h.id === msg.payload.id ? { ...h, ...msg.payload } : h));
@@ -829,6 +833,7 @@ function renderMap(main) {
   requestAnimationFrame(() => { rend.resize(); fit(); });
   const ro = new ResizeObserver(() => { rend.resize(); fit(); });
   ro.observe(board);
+  S.mapPlay = payload => rend.playSharedEffect(payload);
   S.mapRedraw = () => {
     const fresh = pickMap();
     if (!fresh) return;
@@ -836,7 +841,7 @@ function renderMap(main) {
     caption.textContent = fresh.name || 'Карта';
     fit();
   };
-  S.mapView = () => { rend.destroy(); ro.disconnect(); S.mapRedraw = null; };
+  S.mapView = () => { rend.destroy(); ro.disconnect(); S.mapRedraw = null; S.mapPlay = null; };
 }
 
 function renderTable(main) {

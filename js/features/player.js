@@ -71,6 +71,7 @@ export function renderPlayer(view, header) {
     if (msg?.type === 'state') { onMessage({ type: 'stage', payload: msg.payload }); }
     if (msg?.type === 'flash' && !state.pause?.paused) flash(msg.payload);
     if (msg?.type === 'dice' && !state.pause?.paused) showDiceRoll(msg);
+    if(msg?.type==='map:effect' && state.mode==='map' && (!state.pause?.paused||['range-clear','preview-clear'].includes(msg.payload?.kind)))playMapEffect?.(msg.payload);
   }
   const onBroadcast = e => { if (e.data?.type !== 'projection:request') onMessage(e.data); };
   bc?.addEventListener('message', onBroadcast);
@@ -118,10 +119,10 @@ export function renderPlayer(view, header) {
   }
 
   // ---------- отрисовка ----------
-  let destroyMap = null, updateMap = null;
+  let destroyMap = null, updateMap = null, playMapEffect = null;
   function draw() {
     destroyMap?.();
-    destroyMap = null; updateMap = null;
+    destroyMap = null; updateMap = null; playMapEffect = null;
     stage.replaceChildren();
     overlay.replaceChildren();
     if (state.pause?.paused) {
@@ -157,6 +158,7 @@ export function renderPlayer(view, header) {
     stage.append(board);
     const v = { ox: 0, oy: 0, zoom: 1 };
     const rend = createMapRenderer(canvas, { doc: map, view: v, asPlayer: true });
+    playMapEffect=payload=>rend.playSharedEffect(payload);
     // видимость: открытые мастерителем клетки + свет героев
     const compute = () => {
       // базовый слой: то, что мастер уже открыл (map.fog)

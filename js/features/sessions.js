@@ -3,6 +3,8 @@
 // ============================================================
 
 import { el, icon, clamp, uid, fmtDate, todayISO } from '../core/util.js';
+import { assistantEnabled } from '../core/assistant-state.js';
+import { openAssistantChat } from './assistant.js';
 import { btn, iconBtn, toastOk, openModal, confirmDialog, promptDialog, field, input, textarea, badge, emptyState, contextMenu } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { publishClockUpdate } from './table.js';
@@ -33,6 +35,7 @@ export function renderSessions(view, header) {
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Сессии'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'журнал и опыт')),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
+      ...(assistantEnabled() ? [btn('Чат ИИ', {icon:'sparkles',size:'sm',onClick:()=>openAssistantChat({initialQuestion:'Помоги подготовить запись сессии. Спроси меня о событиях, если данных недостаточно.',onCreated:()=>{drawLog();drawSide();}})})] : []),
       btn('Дать опыт', { icon: 'star', size: 'sm', onClick: giveXp }),
       btn('＋ Сессия', { icon: 'plus', size: 'sm', cls: 'primary', onClick: () => addSession() }),
     ),

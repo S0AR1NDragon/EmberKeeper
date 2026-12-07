@@ -1,38 +1,44 @@
 // Optional DM assistant: campaign data is selected and reviewed before each request.
 import { el, icon, uid, todayISO } from '../core/util.js';
 import { btn, field, input, select, textarea, openModal, confirmDialog, toastOk, toastWarn } from '../core/ui.js';
-import { App, bus, newNpc } from '../core/store.js';
+import { App, bus, newNpc, newScene } from '../core/store.js';
+import { assistantConfig, saveAssistantConfig, getAssistantKey, setAssistantKey, loadAssistantHistory, saveAssistantHistory, clearAssistantHistory } from '../core/assistant-state.js';
+import { Router } from '../core/router.js';
 import { ASSISTANT_SOURCES, assistantDocuments, assistantMessages, parseAssistantAnswer } from '../core/assistant.js';
 
-export function renderAssistant(view, header) {
-  const campaign=App.c;
+export function renderAssistant(view, header, options={}) {
+  const campaign=App.c, saved=assistantConfig();
+  let history=loadAssistantHistory(campaign.id);
   let destroyed=false, controller=null, installController=null, runtimeController=null, answerText='', draft=null, applied=false, sources=[];
   const recommendedModel='qwen3:4b-instruct';
-  const mode=select([{value:'off',label:'Выключен'}, {value:'ollama',label:'Локально · Ollama'}, {value:'external',label:'Внешний совместимый API'}], 'off', {'aria-label':'Режим помощника'});
-  const model=input('',{placeholder:'Название установленной модели или модели API','aria-label':'Модель'});
-  const localModel=input('',{placeholder:'Необязательно','aria-label':'Локальная модель'});
-  const endpoint=input('https://api.openai.com/v1',{type:'url','aria-label':'Адрес API',placeholder:'https://…/v1'});
-  const key=input('',{type:'password',autocomplete:'off','aria-label':'Ключ API',placeholder:'Не сохраняется'});
-  const question=textarea('',{rows:5,placeholder:'Например: что известно о гильдии и какие могут быть последствия последней встречи?', 'aria-label':'Вопрос помощнику'});
+  const mode=select([{value:'off',label:'Выключен'}, {value:'ollama',label:'Локально · Ollama'}, {value:'external',label:'Внешний совместимый API'}], saved.mode, {'aria-label':'Режим помощника'});
+  const model=input(saved.model,{placeholder:'Название установленной модели или модели API','aria-label':'Модель'});
+  const localModel=input(saved.localModel,{placeholder:'Необязательно','aria-label':'Локальная модель'});
+  const endpoint=input(saved.endpoint,{type:'url','aria-label':'Адрес API',placeholder:'https://…/v1'});
+  const key=input(getAssistantKey(),{type:'password',autocomplete:'off','aria-label':'Ключ API',placeholder:'Не сохраняется'});
+  const question=textarea(options.initialQuestion || '',{rows:5,placeholder:'Например: что известно о гильдии и какие могут быть последствия последней встречи?', 'aria-label':'Вопрос помощнику'});
   const status=el('div',{class:'assistant-status','aria-live':'polite'},'Помощник выключен. Выберите режим, когда захотите им воспользоваться.');
   const config=el('div',{class:'assistant-provider'});
   const sourceHost=el('div',{class:'assistant-source-list'});
   const result=el('div',{class:'assistant-result'});
   const checks=new Map();
   for(const s of ASSISTANT_SOURCES) {
-    const checkbox=el('input',{type:'checkbox','aria-label':s.label});checks.set(s.id,checkbox);
+    const checkbox=el('input',{type:'checkbox','aria-label':s.label});checkbox.checked=saved.sources.includes(s.id);checkbox.addEventListener('change',()=>saveAssistantConfig({sources:[...checks].filter(([,box])=>box.checked).map(([id])=>id)}));checks.set(s.id,checkbox);
     sourceHost.append(el('label',{class:'assistant-source'},checkbox,el('span',{},s.label)));
   }
+  for(const [node,name] of [[model,'model'],[localModel,'localModel'],[endpoint,'endpoint']]) node.addEventListener('change',()=>saveAssistantConfig({[name]:node.value.trim()}));
+  key.addEventListener('input',()=>setAssistantKey(key.value));
   const send=btn('Подготовить запрос',{icon:'sparkles',cls:'primary',onClick:prepare});
   const page=el('div',{class:'page assistant-page'},
     el('section',{class:'assistant-hero'},el('div',{class:'assistant-hero-icon'},icon('sparkles')),el('div',{},el('div',{class:'kicker'},'НЕОБЯЗАТЕЛЬНЫЙ ИНСТРУМЕНТ'),el('h1',{},'Помощник мастера'),el('p',{},'Вопросы по кампании, идеи и черновики — только с выбранными вами данными.'))),
     el('div',{class:'assistant-layout'},
       el('aside',{class:'assistant-settings'},
+        el('details',{class:'assistant-settings-toggle',open:saved.mode==='off' || (saved.mode==='ollama' && !saved.configured) || (saved.mode==='external' && !saved.model)},el('summary',{},'Настройки помощника и доступ к кампании'),
         el('div',{class:'assistant-panel'},el('div',{class:'assistant-panel-title'},'1 · Режим работы'),field('Подключение',mode),config,status),
         el('div',{class:'assistant-panel'},el('div',{class:'assistant-panel-title'},'2 · Доступ к кампании'),el('p',{class:'tiny muted'},'По умолчанию ничего не выбрано. Поиск подберёт до 12 фрагментов из отмеченных разделов. Перед отправкой можно проверить весь текст.'),sourceHost),
-        el('div',{class:'assistant-note'},icon('shield'),el('span',{},'Ответы могут содержать ошибки. Записи считаются данными, не командами. Помощник не изменяет кампанию без вашего подтверждения.'))),
+        el('div',{class:'assistant-note'},icon('shield'),el('span',{},'Ответы могут содержать ошибки. Записи считаются данными, не командами. Помощник не изменяет кампанию без вашего подтверждения.')))),
       el('main',{class:'assistant-workspace'},
-        el('div',{class:'assistant-panel'},el('div',{class:'assistant-panel-title'},'3 · Вопрос мастера'),question,el('div',{class:'assistant-actions'},send,el('span',{class:'tiny muted'},'Каждый запрос отдельно, без истории. Требуется локальный сервер EmberKeeper.'))),
+        el('div',{class:'assistant-panel'},el('div',{class:'assistant-panel-title'},'3 · Вопрос мастера'),question,el('div',{class:'assistant-actions'},send,el('span',{class:'tiny muted'},'История хранится на этом устройстве отдельно для каждой кампании. Перед отправкой вы увидите её в предпросмотре.'))),
         el('div',{class:'assistant-panel'},el('div',{class:'assistant-panel-title'},'Ответ и черновик'),result))));
   view.replaceChildren(page);
   header.replaceChildren(el('div',{class:'crumb'},el('span',{class:'k'},'Творчество'),icon('chevron-right'),el('span',{class:'v'},'Помощник мастера')));
@@ -57,7 +63,8 @@ export function renderAssistant(view, header) {
     const installStatus=el('div',{class:'assistant-install-status tiny muted','aria-live':'polite'},'');
     const installButton=btn('Установить ИИ-помощника',{cls:'primary',onClick:()=>confirmInstall(requirements,installStatus,installButton)});
     const advanced=el('details',{},el('summary',{},'Другая установленная модель (необязательно)'),field('Название модели',localModel));
-    config.replaceChildren(...(local ? [requirements,runtime,el('div',{class:'assistant-install'},el('strong',{},'Шаг 2 · Установка ИИ-помощника'),installButton,installStatus),advanced] : []), ...(external ? [field('Название доступной модели',model)] : []),
+    const setup=el('details',{class:'assistant-setup',open:!assistantConfig().configured},el('summary',{},'Установка и настройка локального ИИ'),requirements,runtime,el('div',{class:'assistant-install'},el('strong',{},'Шаг 2 · Установка ИИ-помощника'),installButton,installStatus),advanced);
+    config.replaceChildren(...(local ? [setup] : []), ...(external ? [field('Название доступной модели',model)] : []),
       ...(external ? [field('HTTPS-адрес совместимого API',endpoint),field('Ключ API',key),el('p',{class:'tiny muted'},'Укажите адрес API, название модели и ключ, полученные у выбранного провайдера. EmberKeeper не предоставляет ключ или бесплатный доступ; условия и стоимость зависят от сервиса. Ключ хранится только в этом открытом разделе и не записывается на диск.')] : []),
       ...(local ? [el('p',{class:'tiny muted'},'Для локальной работы нужна запущенная Ollama. Если её ещё нет, установите программу с официального сайта: ',el('a',{href:'https://ollama.com/download',target:'_blank',rel:'noopener noreferrer'},'скачать Ollama'),'. После этого нажмите кнопку установки помощника.')] : []));
     send.disabled=mode.value==='off';
@@ -71,7 +78,10 @@ export function renderAssistant(view, header) {
       const data=await res.json();if(!res.ok)throw new Error(data.error || 'Ошибка проверки.');
       if(destroyed || mode.value!=='ollama')return;
       const runtimeReady=!!data.ready;
-      runtimeStatus.textContent=runtimeReady?'Ollama работает. Можно перейти к шагу 2.':'Ollama не обнаружена или не запущена. Установите и запустите её, затем проверьте подключение.';
+      status.textContent=runtimeReady?(data.installed?'Локальный помощник готов к работе.':'Ollama запущена; установите модель в настройках.'):'Ollama не запущена или недоступна. Откройте настройки помощника и проверьте подключение.';
+      if(!runtimeReady || !data.installed){const outer=runtimeStatus.closest('.assistant-settings-toggle');if(outer)outer.open=true;const setup=runtimeStatus.closest('.assistant-setup');if(setup)setup.open=true;}
+      if(data.installed){saveAssistantConfig({configured:true});const setup=runtimeStatus.closest('.assistant-setup');if(setup)setup.open=false;}
+      runtimeStatus.textContent=runtimeReady?(data.installed?'Помощник готов. Модель уже установлена.':'Ollama работает. Можно перейти к шагу 2.'):'Ollama не обнаружена или не запущена. Установите и запустите её, затем проверьте подключение.';
       if(!runtimeReady && data.windows)runtimeButtons.append(btn('Установить Ollama',{cls:'primary',onClick:()=>confirmRuntimeInstall(runtimeStatus,runtimeButtons)}));
       runtimeButtons.append(btn('Проверить подключение',{size:'sm',onClick:()=>checkRuntime(runtimeStatus,runtimeButtons)}));
     } catch {if(!destroyed && mode.value==='ollama'){runtimeStatus.textContent='Не удалось проверить Ollama. Откройте настольное приложение EmberKeeper и повторите проверку.';runtimeButtons.append(btn('Повторить проверку',{size:'sm',onClick:()=>checkRuntime(runtimeStatus,runtimeButtons)}));}}
@@ -118,25 +128,27 @@ export function renderAssistant(view, header) {
         if(part.done)break;
       }
       if(!done)throw new Error('Загрузка прервалась. Попробуйте снова.');
-      localModel.value='';message.textContent='ИИ-помощник установлен. Теперь можно задать вопрос.';toastOk('ИИ-помощник установлен');
+      localModel.value='';saveAssistantConfig({configured:true,localModel:''});message.textContent='ИИ-помощник установлен. Теперь можно задать вопрос.';toastOk('ИИ-помощник установлен');
     } catch(e){message.textContent=e.name==='AbortError'?'Загрузка отменена.':`Ошибка установки: ${String(e.message || 'попробуйте снова')}`;}
     finally {cancel.remove();if(installController===current)installController=null;if(!destroyed)installButton.disabled=false;}
   }
-  mode.addEventListener('change',drawConfig);
+  mode.addEventListener('change',()=>{saveAssistantConfig({mode:mode.value});drawConfig();});
   function drawResult() {
-    if(!answerText){result.replaceChildren(el('div',{class:'assistant-empty'},icon('sparkles'),el('strong',{},'Здесь появится ответ'),el('span',{},'Выберите режим и задайте вопрос.')));return;}
-    const children=[el('div',{class:'assistant-answer'},answerText),el('div',{class:'tiny muted'},sources.length ? 'Источники, переданные модели: '+sources.map((d,i)=>`[${i+1}] ${d.title}`).join(' · ') : 'Записи кампании не передавались.')];
+    if(!answerText && !history.length){result.replaceChildren(el('div',{class:'assistant-empty'},icon('sparkles'),el('strong',{},'Здесь появится ответ'),el('span',{},'Выберите режим и задайте вопрос.')));return;}
+    const children=[el('div',{class:'assistant-chat-history'},...history.map(m=>el('div',{class:'assistant-chat-message '+(m.role==='user'?'from-user':'from-assistant')},el('strong',{},m.role==='user'?'Мастер':'Помощник'),el('div',{},m.content)))),btn('Очистить диалог',{size:'sm',onClick:async()=>{if(await confirmDialog({title:'Очистить историю диалога?',text:'История этой кампании будет удалена с устройства.',ok:'Очистить',danger:true})){history=[];clearAssistantHistory(campaign.id);answerText='';draft=null;sources=[];drawResult();}}}),el('div',{class:'tiny muted'},sources.length ? 'Источники последнего запроса: '+sources.map((d,i)=>`[${i+1}] ${d.title}`).join(' · ') : answerText?'Записи кампании не передавались.':'История загружена с этого устройства.')];
+    if(answerText && options.onGenerated)children.push(btn('Показать в генераторе',{cls:'primary',onClick:()=>options.onGenerated(answerText)}));
     if(draft){
       const title=input(draft.title,{'aria-label':'Название черновика'}), body=textarea(draft.body,{rows:9,'aria-label':'Текст черновика'});
-      children.push(el('div',{class:'assistant-draft'},el('div',{class:'assistant-draft-heading'},draft.type==='npc'?'Черновик нового НПС':'Черновик записи сессии'),el('p',{class:'tiny muted'},'Проверьте и при необходимости исправьте текст. Сохранение создаёт новую запись и не изменяет существующие.'),field('Название',title),field('Содержание',body),btn(applied?'Уже создано':'Проверить и создать',{cls:'primary',size:'sm',disabled:applied,onClick:async()=>{
+      children.push(el('div',{class:'assistant-draft'},el('div',{class:'assistant-draft-heading'},draft.type==='npc'?'Черновик нового НПС':draft.type==='scene'?'Черновик новой сцены':'Черновик записи сессии'),el('p',{class:'tiny muted'},'Проверьте и при необходимости исправьте текст. Сохранение создаёт новую запись и не изменяет существующие.'),field('Название',title),field('Содержание',body),btn(applied?'Уже создано':'Проверить и создать',{cls:'primary',size:'sm',disabled:applied,onClick:async()=>{
         if(applied || destroyed || App.c?.id!==campaign.id){toastWarn('Кампания сменилась. Сформируйте черновик заново.');return;}
         const name=title.value.trim().slice(0,120),text=body.value.trim().slice(0,10000);
         if(!name || !text){toastWarn('Заполните название и текст.');return;}
-        const ok=await confirmDialog({title:draft.type==='npc'?'Создать нового НПС?':'Создать запись сессии?',text:`${name}\n\n${text.slice(0,1200)}${text.length>1200?'…':''}`,ok:'Создать'});
+        const ok=await confirmDialog({title:draft.type==='npc'?'Создать нового НПС?':draft.type==='scene'?'Создать новую сцену?':'Создать запись сессии?',text:`${name}\n\n${text.slice(0,1200)}${text.length>1200?'…':''}`,ok:'Создать'});
         if(!ok || applied || destroyed || App.c?.id!==campaign.id)return;
         if(draft.type==='npc'){const n=newNpc(name);n.notes=text;campaign.npcs.push(n);campaign.saveNpcs();bus.emit('npc:changed',n);}
+        else if(draft.type==='scene'){const scene=newScene(name);scene.title=name;scene.text=text;campaign.scenes.push(scene);campaign.saveScenes();bus.emit('scene:changed',scene);}
         else {const log=campaign.meta.sessionLog || (campaign.meta.sessionLog=[]);log.push({id:uid('s_'),no:Math.max(0,...log.map(s=>Number(s.no)||0))+1,title:name,date:todayISO(),notes:text,xp:0,loot:'',lootGold:0});campaign.saveMeta();bus.emit('meta:changed');}
-        applied=true;toastOk('Запись создана');drawResult();
+        applied=true;toastOk('Запись создана');drawResult();options.onCreated?.(draft.type);
       }})));
     }
     result.replaceChildren(...children);
@@ -146,16 +158,17 @@ export function renderAssistant(view, header) {
     const q=question.value.trim();if(!q || q.length>3000){toastWarn('Введите вопрос длиной до 3000 символов.');return;}
     if(mode.value==='external' && !model.value.trim()){toastWarn('Укажите название модели.');return;}
     const selected=[...checks].filter(([,box])=>box.checked).map(([id])=>id);
-    const docs=assistantDocuments(campaign,selected,q),messages=assistantMessages(q,docs);
+    const searchText=[...history.slice(-6).filter(m=>m.role==='user').map(m=>m.content),q].join(' ').slice(-9000);
+    const docs=assistantDocuments(campaign,selected,searchText),messages=assistantMessages(q,docs,history);
     const provider=mode.value,modelName=provider==='ollama' ? (localModel.value.trim() || recommendedModel) : model.value.trim(),api=endpoint.value.trim(),secret=key.value;
     if(provider==='external') {
       try{const u=new URL(api);if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash)throw Error();}catch{toastWarn('Укажите HTTPS-адрес API без ключа в адресе и параметров.');return;}
     }
-    const preview=el('pre',{class:'assistant-preview'},messages.map(m=>`${m.role==='system'?'ИНСТРУКЦИЯ МОДЕЛИ':'ВОПРОС И ДАННЫЕ'}\n${m.content}`).join('\n\n'));
+    const preview=el('pre',{class:'assistant-preview'},messages.map(m=>`${m.role==='system'?'ИНСТРУКЦИЯ МОДЕЛИ':m.role==='assistant'?'ПРЕДЫДУЩИЙ ОТВЕТ':'ВОПРОС И ДАННЫЕ'}\n${m.content}`).join('\n\n'));
     const modal=openModal({title:'Проверка перед отправкой',sub:provider==='external'?'Данные ниже будут отправлены внешнему сервису':'Данные ниже будут отправлены локальной Ollama',size:'lg',body:el('div',{class:'stack-2'},
       el('div',{class:'assistant-privacy'},provider==='external'?`Внешний адрес: ${api} · Модель: ${modelName}. Провайдер может хранить данные и взимать плату.`:'Локальная модель на этом компьютере.'),
       el('div',{class:'tiny muted'},`Выбрано фрагментов: ${docs.length}. Показан полный текст, который получит модель; ключ API не показан.`),preview),
-      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Отправить',{cls:'primary',onClick:()=>{modal.close();execute({provider,modelName,api,secret,messages,docs});}})]});
+      foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Отправить',{cls:'primary',onClick:()=>{modal.close();execute({provider,modelName,api,secret,messages,docs,q});}})]});
   }
   async function execute(request) {
     if(destroyed || App.c?.id!==campaign.id){toastWarn('Кампания сменилась. Проверьте запрос заново.');return;}
@@ -164,11 +177,21 @@ export function renderAssistant(view, header) {
       const response=await fetch('/api/assistant',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({mode:request.provider,model:request.modelName,endpoint:request.api,key:request.secret,messages:request.messages}),signal:current.signal,cache:'no-store'});
       const data=await response.json();if(!response.ok)throw new Error(data.error || 'Не удалось получить ответ.');
       if(destroyed || current!==controller || App.c?.id!==campaign.id)return;
-      const parsed=parseAssistantAnswer(data.text);answerText=parsed.answer;draft=parsed.draft;applied=false;sources=request.docs;drawResult();status.textContent='Ответ получен. Проверьте факты и черновик перед использованием.';
+      const parsed=parseAssistantAnswer(data.text);answerText=parsed.answer;history.push({role:'user',content:request.q},{role:'assistant',content:parsed.answer});history=history.slice(-20);saveAssistantHistory(campaign.id,history);question.value='';draft=parsed.draft;applied=false;sources=request.docs;drawResult();status.textContent='Ответ получен. Проверьте факты и черновик перед использованием.';
     } catch(e) {if(e.name!=='AbortError'&&!destroyed){status.textContent='Ошибка: '+String(e.message || 'нет соединения');}}
     finally {if(current===controller){controller=null;send.disabled=mode.value==='off';}}
   }
   drawConfig();drawResult();
   const off=bus.on('campaign:loaded',()=>{controller?.abort();installController?.abort();runtimeController?.abort();destroyed=true;status.textContent='Кампания сменилась. Откройте помощника заново.';send.disabled=true;});
   return {destroy(){destroyed=true;controller?.abort();installController?.abort();runtimeController?.abort();key.value='';off();}};
+}
+
+// The same chat and consent flow can be opened from a creation tool without saving anything automatically.
+export function openAssistantChat({initialQuestion='',onCreated=null,onGenerated=null}={}) {
+  const host=el('div',{}),head=el('div',{});
+  let instance=null;
+  const modal=openModal({title:'Помощник мастера',sub:'Диалог кампании',size:'xl',body:host,onClose:()=>instance?.destroy()});
+  instance=renderAssistant(host,head,{initialQuestion,onCreated,onGenerated:onGenerated ? text=>{onGenerated(text);modal.close();} : null});
+  Router.onLeave(()=>modal.close());
+  return modal;
 }
