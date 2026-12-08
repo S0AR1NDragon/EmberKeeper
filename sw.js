@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.31-composite-77';
+const VERSION = 'emberkeeper-v1.11.32-cutout-80';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -29,6 +29,8 @@ const SHELL_FILES = [
   './js/core/map-objects.js',
   './js/core/object-loot.js',
   './js/core/token-groups.js',
+  './js/core/music-links.js',
+  './js/core/scene-cutout.js',
   './js/core/composite-npc.js',
   './js/features/composite-editor.js',
   './js/core/spellbook.js',
@@ -260,6 +262,12 @@ const SHELL_FILES = [
   './js/features/glossary.js',
   './js/features/generator.js',
   './js/features/scenes.js',
+  './js/features/scene-cutout.js',
+  './js/features/scene-cutout-worker.js',
+  './assets/vendor/scene-cutout/ort.min.js',
+  './assets/vendor/scene-cutout/ort-wasm-simd-threaded.mjs',
+  './assets/vendor/scene-cutout/ort-wasm-simd-threaded.wasm',
+  './assets/vendor/scene-cutout/isnet-q8.onnx',
   './js/features/sessions.js',
   './js/features/dice.js',
   './js/features/tokens.js',
@@ -473,6 +481,19 @@ self.addEventListener('fetch', (event) => {
         if (hit) return hit;
         return new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'content-type': 'application/json' } });
       }
+    })());
+    return;
+  }
+
+  // Модель удаления фона и runtime крупные и версионируются вместе с оболочкой.
+  // Не скачиваем десятки мегабайт заново при каждом открытии редактора.
+  if (url.pathname.includes('/assets/vendor/scene-cutout/')) {
+    event.respondWith((async () => {
+      const shell = await caches.open(SHELL);
+      const hit = await shell.match(req);
+      if (hit) return hit;
+      try { const res=await fetch(req); if(res.ok) await shell.put(req,res.clone()); return res; }
+      catch { return new Response('', {status:504}); }
     })());
     return;
   }

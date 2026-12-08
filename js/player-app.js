@@ -35,6 +35,7 @@ const S = {
   roster: [],               // герои кампании для выбора при входе
   party: [],                // визитки остальных героев
   handouts: [],
+  scenes: [],
   meta: {},
   stage: null,              // что показывает мастер на «Столе»
   maps: [],                 // карты, присланные мастером (для вкладки «Стол»)
@@ -258,6 +259,7 @@ function onMessage(msg) {
     case 'campaign':
       S.party = msg.payload?.party || [];
       S.handouts = msg.payload?.handouts || [];
+      S.scenes = Array.isArray(msg.payload?.scenes) ? msg.payload.scenes : [];
       S.meta = msg.payload?.meta || {};
       S.roster = msg.payload?.roster || [];
       // карты и активная карта: телефон не хранит их сам — только то, что прислал мастер
@@ -266,7 +268,7 @@ function onMessage(msg) {
       if (!S.me) claimHero();
       // на «Столе» карту не пересобираем с нуля: иначе она мигала бы на каждом
       // шаге токена у мастера. Достаточно перерисовать полотно.
-      if (S.tab === 'table' && S.mapRedraw) S.mapRedraw();
+      if (S.tab === 'table' && S.mapRedraw && S.stage?.mode !== 'scene') S.mapRedraw();
       else renderActive();
       break;
 
@@ -904,11 +906,7 @@ function renderTable(main) {
   nodes.push(section('Экран мастера',
     el('div', { class: 'pa-stage-card' },
       el('div', { class: 'pa-stage-k' }, `сейчас: ${modeName}`),
-      mode === 'scene' && sceneById(st.sceneId) ? el('div', { class: 'pa-stage-scene' },
-        sceneById(st.sceneId).image ? el('div', { class: 'pa-stage-img', style: { backgroundImage: `url("${sceneById(st.sceneId).image}")` } }) : null,
-        el('div', { class: 'pa-stage-title' }, sceneById(st.sceneId).title || sceneById(st.sceneId).name || ''),
-        sceneById(st.sceneId).text ? el('div', { class: 'pa-stage-text' }, sceneById(st.sceneId).text) : null,
-      ) : null,
+      mode === 'scene' && sceneById(st.sceneId) ? renderPlayerScene(sceneById(st.sceneId)) : null,
       mode === 'clock' ? el('div', { class: 'pa-clocks' },
         ...(Array.isArray(st.clocks) && st.clocks.length ? st.clocks.map(cl => {
           const max = Math.max(1, Math.min(40, Math.trunc(Number(cl.max) || 8)));
@@ -947,6 +945,21 @@ function renderTable(main) {
     ));
   }
   main.replaceChildren(...nodes);
+}
+
+function renderPlayerScene(s) {
+  const stage=el('div',{class:'pa-stage-scene',style:{background:s.backgroundColor || (s.theme==='dark'?'#141010':'#050403')}});
+  if(s.image)stage.append(el('div',{class:'pa-scene-bg',style:{backgroundImage:`url("${s.image}")`}}));
+  if(s.title)stage.append(el('div',{class:'pa-scene-title'},s.title));
+  if(s.subtitle)stage.append(el('div',{class:'pa-scene-subtitle'},s.subtitle));
+  if(s.text)stage.append(el('div',{class:'pa-scene-text'},s.text));
+  for(const item of s.elements||[]){
+    const wrap=el('div',{class:'pa-scene-el',style:{left:item.x+'%',top:item.y+'%',width:item.w+'%',height:item.h+'%',opacity:item.opacity??1,transform:`rotate(${item.rotate||0}deg)`}});
+    if(item.kind==='image'&&item.src)wrap.append(el('img',{src:item.src,style:{filter:item.blur?`blur(${item.blur}px)`:''}}));
+    else if(item.kind==='text')wrap.append(el('div',{style:{fontFamily:item.font==='display'?'var(--font-display)':'var(--font-body)',fontSize:(item.size||4)+'cqw',color:item.color||'#f3e8d6',fontWeight:'600',whiteSpace:'pre-wrap'}},item.text||''));
+    stage.append(wrap);
+  }
+  return stage;
 }
 
 function sceneById(id) {

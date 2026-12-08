@@ -16,6 +16,13 @@
 
 Для подключения нужен работающий локальный сервер EmberKeeper на компьютере мастера: установленное приложение или `node server.mjs`, открытый через `localhost`/`127.0.0.1`. Мост помощника недоступен по LAN, в приложении игрока и при открытии файлов напрямую. Используются только HTTPS-адреса внешних сервисов без перенаправлений и без доступа к локальной сети; локальная Ollama подключается к `127.0.0.1:11434`.
 
+## Что нового в 1.11.32
+
+- Визуальный редактор сцен: фон, картинки и текст с перемещением, размером, поворотом, прозрачностью и порядком слоёв.
+- Автоматическое удаление фона на устройстве с ручными кистями, отменой действий и сохранением оригинала. Результат на сложных изображениях может потребовать ручной доработки; модель увеличивает размер приложения примерно на 56 МБ.
+- YouTube-ссылки сохраняются у НПС и открываются в видимом плеере мастера; звук не транслируется по LAN.
+- Перед обновлением сохраните резервную копию кампаний. Android debug APK может не установиться поверх сборки с другой подписью. Android APK предназначен для игроков, а редактор сцен — для мастера.
+
 ## Что нового в 1.11.31
 
 - Книга быстрых заклинаний с настраиваемыми записями и анимированной «Волшебной стрелой»; исполнитель выбирается непосредственно на карте.
@@ -193,14 +200,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.31](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.31).
+Готовые сборки — в [релизе EmberKeeper 1.11.32](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.32).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.31-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.31/EmberKeeper-1.11.31-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.31-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.31/EmberKeeper-1.11.31-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.31-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.31/EmberKeeper-1.11.31-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.31-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.31/EmberKeeper-1.11.31-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.32-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.32/EmberKeeper-1.11.32-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.32-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.32/EmberKeeper-1.11.32-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.32-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.32/EmberKeeper-1.11.32-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.32-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.32/EmberKeeper-1.11.32-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».

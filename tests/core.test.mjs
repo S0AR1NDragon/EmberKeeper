@@ -19,6 +19,14 @@ const test = async (name, fn) => {
   catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
 };
 
+const cutout = await import(moduleUrl('js/core/scene-cutout.js'));
+await test('сцены: палочка удаляет только связанный цвет, сохраняет прозрачность и границы',()=>{
+ const pixels=new Uint8ClampedArray([255,255,255,255, 250,250,250,255, 0,0,0,255, 255,255,255,255, 0,0,0,255, 255,255,255,255]);
+ assert.equal(cutout.removeConnectedColor(pixels,3,2,0,0,10),3);assert.deepEqual([pixels[3],pixels[7],pixels[11],pixels[15],pixels[19],pixels[23]],[0,0,255,0,255,255]);
+ assert.equal(cutout.removeConnectedColor(pixels,3,2,-1,0,20),0);assert.equal(cutout.removeConnectedColor(pixels,3,2,0,0,20),0);
+ assert.ok(fs.readFileSync(path.join(ROOT,'sw.js'),'utf8').includes('./js/features/scene-cutout.js'));
+});
+
 const lootCore = await import(moduleUrl('js/core/object-loot.js'));
 await test('добыча объекта: точный бюджет, ограничения и формат', () => {
   for (const budget of [1, 2, 10, 100, 5000, 1000000]) for(let i=0;i<100;i++) {
@@ -53,6 +61,15 @@ await test('составной НПС: пять голов, тело, режим
  const separate=composites.defaultComposite();separate.hpMode='separate';const x=composites.instantiateComposite(separate,npc,map,{x:4,y:4},make,uid),xm={tokens:x.tokens,tokenGroups:[x.group]};x.tokens[1].hp=40;groups.applyCompositeDelta(xm,x.tokens[1],50,-10);assert.equal(x.tokens[0].hp,100);
  const shared=composites.defaultComposite();shared.hpMode='shared';const v=composites.instantiateComposite(shared,npc,map,{x:4,y:4},make,uid),vm={tokens:v.tokens,tokenGroups:[v.group]};v.tokens[1].hp=90;groups.applyCompositeDelta(vm,v.tokens[1],100,-10);assert.equal(v.tokens[0].hp,90);assert.equal(v.tokens[1].hp,90);
  assert.throws(()=>composites.instantiateComposite(spec,npc,map,{x:0,y:0},make,uid));
+});
+
+const musicLinks=await import(moduleUrl('js/core/music-links.js'));
+await test('музыка НПС: распознавание только безопасных ссылок YouTube',()=>{
+ const id='dQw4w9WgXcQ';
+ for(const u of [`https://www.youtube.com/watch?v=${id}&t=30`,`https://youtu.be/${id}?si=x`,`https://music.youtube.com/watch?v=${id}`,`https://www.youtube.com/shorts/${id}`,`https://www.youtube.com/live/${id}`,`https://www.youtube-nocookie.com/embed/${id}`])assert.equal(musicLinks.youtubeEmbedUrl(u),`https://www.youtube-nocookie.com/embed/${id}`);
+ for(const u of [`https://youtube.com.evil.test/watch?v=${id}`,`https://youtube.com@evil.test/watch?v=${id}`,`http://youtube.com/watch?v=${id}`,`https://youtube.com/playlist?list=123`,`https://youtu.be/${id}/extra`,'https://youtube.com/watch?v=<script>','javascript:alert(1)'])assert.equal(musicLinks.youtubeEmbedUrl(u),null);
+ assert.ok(musicLinks.isYoutubeLink('https://youtube.com/playlist?list=123'));assert.equal(musicLinks.isYoutubeLink('https://evil.test/'),false);
+ assert.ok(fs.readFileSync(path.join(ROOT,'sw.js'),'utf8').includes('./js/core/music-links.js'));
 });
 
 const actionCore = await import(moduleUrl('js/core/map-actions.js'));

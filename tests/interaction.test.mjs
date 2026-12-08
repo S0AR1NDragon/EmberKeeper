@@ -1499,6 +1499,46 @@ check('демо: у связей есть типы', () => {
   localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
 }
 
+/* ---------- визуальный редактор сцен ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c;
+ const old=campaign.scenes,scene=st.newScene('Тест холста');campaign.scenes=[scene];
+ const view=document.getElementById('view'),instance=feature.renderScenes(view,{replaceChildren(){},navigate(){},params:{id:scene.id}});
+ const button=(label)=>[...view.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
+ button('＋ Текст').click();check('сцены: текст добавляется прямо на холст',()=>scene.elements.length===1&&view.querySelector('.scene-edit-element.selected'));
+ let stage=view.querySelector('.scene-stage'),item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
+ item.dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:100,clientY:100}));item.dispatchEvent(new window.MouseEvent('pointermove',{bubbles:true,clientX:200,clientY:150}));item.dispatchEvent(new window.MouseEvent('pointerup',{bubbles:true}));
+ check('сцены: перетаскивание сохраняет позицию в процентах',()=>scene.elements[0].x===20&&scene.elements[0].y===45);
+ stage=view.querySelector('.scene-stage');item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
+ item.querySelector('.scene-resize').dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:0,clientY:0}));item.dispatchEvent(new window.MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:50}));item.dispatchEvent(new window.MouseEvent('pointerup',{bubbles:true}));
+ check('сцены: изменение размера на холсте',()=>scene.elements[0].w===55&&scene.elements[0].h===30);
+ button('Дублировать').click();button('Ниже').click();check('сцены: копирование и порядок слоёв',()=>scene.elements.length===2&&scene.elements[0].x===23);
+ const color=view.querySelector('.scene-toolbar input[type=color]');color.value='#123456';color.dispatchEvent(new window.Event('input',{bubbles:true}));
+ scene.elements[0].originalSrc='private source';const live=await import(url('js/features/live.js'));const sent=live.campaignSnapshot().scenes[0];
+ check('сцены: цвет фона передаётся, исходник вырезки не рассылается',()=>sent.backgroundColor==='#123456'&&!JSON.stringify(sent).includes('private source'));
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('сцены: правки сохраняются после перезагрузки',()=>restored.scenes[0].backgroundColor==='#123456'&&restored.scenes[0].elements.length===2);
+ instance.destroy();campaign.scenes=old;
+}
+
+/* ---------- YouTube в карточке НПС ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/npcs.js'));
+ const campaign=st.App.c,npc=st.newNpc('Музыкант для проверки'),previous=campaign.npcs;campaign.npcs=[...previous,npc];
+ const view=document.getElementById('view'),instance=feature.renderNpcs(view,{replaceChildren(){},navigate(){},params:{id:npc.id}});
+ const previousPrompt=globalThis.prompt;globalThis.prompt=()=> 'https://youtu.be/dQw4w9WgXcQ?t=7';
+ const drawer=[...document.querySelectorAll('.drawer')].at(-1);
+ [...drawer.querySelectorAll('button')].find(b=>b.textContent.trim()==='Ссылка').click();
+ const iframe=drawer.querySelector('iframe.npc-youtube-frame');
+ check('музыка НПС: ссылка YouTube сохраняется и отображается безопасным плеером мастера',()=>npc.music==='https://youtu.be/dQw4w9WgXcQ?t=7'&&iframe?.src==='https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ'&&iframe.getAttribute('referrerpolicy')==='strict-origin-when-cross-origin');
+ check('музыка НПС: воспроизведение предназначено мастеру',()=>drawer.textContent.includes('YouTube воспроизводится у мастера.'));
+ const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));check('музыка НПС: ссылка не отправляется игрокам без отдельной функции трансляции',()=>!JSON.stringify(projectionSnapshot(campaignSnapshot())).includes('dQw4w9WgXcQ'));
+ globalThis.prompt=()=> 'https://example.org/music.mp3';[...drawer.querySelectorAll('button')].find(b=>b.textContent.trim()==='Ссылка').click();
+ check('музыка НПС: обычные ссылки на аудиофайл продолжают работать',()=>drawer.querySelector('audio')?.getAttribute('src')==='https://example.org/music.mp3'&&!drawer.querySelector('iframe'));
+ globalThis.prompt=()=> 'https://youtu.be/dQw4w9WgXcQ?t=7';[...drawer.querySelectorAll('button')].find(b=>b.textContent.trim()==='Ссылка').click();
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('музыка НПС: ссылка сохраняется после перезагрузки',()=>restored.npcs.find(n=>n.id===npc.id)?.music===npc.music);
+ globalThis.prompt=previousPrompt;drawer.querySelector('[aria-label="Закрыть"]')?.click();instance.destroy();campaign.npcs=previous;
+}
+
 /* ---------- восстановление демонстрационной кампании ---------- */
 {
   const store=await import(url('js/core/store.js')), {db}=await import(url('js/core/db.js')),{seedDemo}=await import(url('js/features/demo.js'));

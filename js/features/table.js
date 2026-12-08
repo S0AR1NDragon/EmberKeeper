@@ -339,9 +339,9 @@ export function renderTable(view, header) {
   }
 
   function renderSlideFull(s) {
-    const r = el('div', { class: 'scene-stage', style: { position: 'absolute', inset: '0', borderRadius: '0', aspectRatio: 'auto' } });
+    const r = el('div', { class: 'scene-stage', style: { position: 'absolute', inset: '0', borderRadius: '0', aspectRatio: 'auto', background: s.backgroundColor || (s.theme === 'dark' ? '#141010' : '#050403') } });
     if (s.image) r.append(el('div', { class: 'bg', style: { backgroundImage: `url("${s.image}")` } }));
-    r.append(el('div', { class: 'title' }, s.title || s.name));
+    if (s.title === undefined ? s.name : s.title) r.append(el('div', { class: 'title' }, s.title === undefined ? s.name : s.title));
     if (s.subtitle) r.append(el('div', { class: 'subtitle' }, s.subtitle));
     if (s.text) r.append(el('div', { class: 'text' }, s.text));
     for (const e2 of s.elements || []) {

@@ -191,6 +191,14 @@ await test('сервер видит, что за столом именно Ар�
     'сервер не привязал игрока к герою: ' + JSON.stringify(live.online));
 });
 
+await test('сцена с цветом и слоями доходит до телефона игрока', async () => {
+ const updated={...CAMPAIGN,scenes:[{id:'s1',name:'Таверна',title:'',subtitle:'Ночь',backgroundColor:'#123456',elements:[{kind:'text',x:10,y:20,w:40,h:20,text:'Странник',size:5,color:'#ffffff'},{kind:'image',x:40,y:30,w:20,h:20,src:'data:image/png;base64,aGVsbG8=',originalSrc:'secret-original'}]}]};
+ master.send(JSON.stringify({type:'campaign',payload:updated}));master.send(JSON.stringify({type:'stage',payload:{mode:'scene',sceneId:'s1'}}));await wait(400);
+ w.document.querySelector('.pa-tab[data-tab="table"]').click();await wait(100);
+ const slide=w.document.querySelector('.pa-stage-scene');assert(slide,'нет слайда: '+JSON.stringify({stage:S.stage,scenes:S.scenes,tab:S.tab,html:w.document.getElementById('pa-main').textContent.slice(0,200)}));assert(slide.style.background==='rgb(18, 52, 86)','фон: '+slide.style.background);assert(slide.querySelector('.pa-scene-subtitle')?.textContent==='Ночь','нет подзаголовка');assert(slide.querySelectorAll('.pa-scene-el').length===2,'нет элементов');assert(slide.textContent.includes('Странник'),'нет текста');assert(!slide.querySelector('.pa-scene-title'),'лишний заголовок');assert(!JSON.stringify(S.scenes).includes('secret-original'),'исходник передан');
+ master.send(JSON.stringify({type:'campaign',payload:CAMPAIGN}));await wait(200);
+});
+
 await test('экран героя показывает лист и поле хитов', () => {
   w.__pa.S.tab = 'sheet';
   w.document.querySelector('.pa-tab[data-tab="sheet"]').click();

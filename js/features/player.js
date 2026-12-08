@@ -248,15 +248,15 @@ export function renderPlayer(view, header) {
     const c = state.data;
     const s = (c.scenes || []).find(s => s.id === state.sceneId) || (c.scenes || [])[0];
     if (!s) return stage.append(el('div', { class: 'muted', style: { padding: '30px' } }, 'Сцена не выбрана'));
-    const r = el('div', { class: 'pv-scene' });
+    const r = el('div', { class: 'pv-scene', style: {background:s.backgroundColor || (s.theme === 'dark' ? '#141010' : '#050403')} });
     if (s.image) r.append(el('div', { class: 'bg', style: { backgroundImage: `url("${s.image}")` } }));
-    r.append(el('div', { class: 'title' }, s.title || s.name));
+    if (s.title === undefined ? s.name : s.title) r.append(el('div', { class: 'title' }, s.title === undefined ? s.name : s.title));
     if (s.subtitle) r.append(el('div', { class: 'subtitle' }, s.subtitle));
     if (s.text) r.append(el('div', { class: 'text' }, s.text));
     for (const e2 of s.elements || []) {
       const wrap = el('div', { class: 'el', style: { left: e2.x + '%', top: e2.y + '%', width: e2.w + '%', height: e2.h + '%', opacity: e2.opacity ?? 1, transform: `rotate(${e2.rotate || 0}deg)` } });
-      if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src }));
-      if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', whiteSpace: 'pre-wrap' } }, e2.text || ''));
+      if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src, style: {filter:e2.blur ? `blur(${e2.blur}px)` : ''} }));
+      if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', fontWeight: '600', whiteSpace: 'pre-wrap' } }, e2.text || ''));
       r.append(wrap);
     }
     stage.append(r);

@@ -186,8 +186,8 @@ export function buildExposure(campaign) {
       type: cb.type || 'mob', hidden: !!cb.hidden,
     })).filter((cb) => !cb.hidden),
     scenes: (Array.isArray(c.scenes) ? c.scenes : []).map((s) => ({
-      id: s.id, name: s.name, title: s.title || s.name, subtitle: s.subtitle || '',
-      text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements : [],
+      id: s.id, name: s.name, title: s.title === undefined ? s.name : s.title, subtitle: s.subtitle || '',
+      text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements.map(({originalSrc, ...item}) => item) : [], backgroundColor: s.backgroundColor || '', theme: s.theme || '',
     })),
     // Явно скрытые мастером токены не отправляем; остальные клиент обрезает
     // по полю зрения, включая частично видимые у края.

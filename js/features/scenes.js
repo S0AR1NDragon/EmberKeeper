@@ -3,6 +3,7 @@
 // ============================================================
 
 import { el, icon, uid, deepClone, imageToDataURL } from '../core/util.js';
+import { openSceneCutout } from './scene-cutout.js';
 import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
 import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu } from '../core/ui.js';
@@ -10,14 +11,14 @@ import { App, bus, newScene } from '../core/store.js';
 
 export function renderScenes(view, header) {
   const c = App.c;
-  const state = { id: header.params?.id || c.scenes[0]?.id || null };
+  const state = { id: header.params?.id || c.scenes[0]?.id || null, selected: null };
 
   const listHost = el('div', { class: 'scene-list' });
   const stageHost = el('div', { style: { marginBottom: '12px' } });
   const editorHost = el('div', { class: 'stack-2' });
 
   const page = el('div', { class: 'page' },
-    el('div', { class: 'grid', style: { gridTemplateColumns: '260px minmax(0,1fr)', gap: '16px', alignItems: 'start' } },
+    el('div', { class: 'grid scene-workspace' },
       el('div', {},
         el('div', { class: 'row between', style: { marginBottom: '8px' } },
           el('div', { class: 'kicker' }, 'Сцены'),
@@ -48,7 +49,7 @@ export function renderScenes(view, header) {
   function drawList() {
     listHost.replaceChildren(...(c.scenes || []).map(s => el('div', {
       class: 'scene-item' + (cur()?.id === s.id ? ' on' : ''),
-      onclick: () => { state.id = s.id; drawList(); drawStage(); drawEditor(); },
+      onclick: () => { state.id = s.id; state.selected = null; drawList(); drawStage(); drawEditor(); },
       oncontextmenu: (e) => { e.preventDefault(); sceneMenu(e, s); },
     },
       el('div', { style: { width: '34px', height: '22px', borderRadius: '4px', overflow: 'hidden', background: 'var(--panel-3)', flex: 'none', backgroundImage: s.image ? `url("${s.image}")` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } }),
@@ -67,9 +68,9 @@ export function renderScenes(view, header) {
   }
 
   function renderSlide(s, { large = false } = {}) {
-    const stage = el('div', { class: 'scene-stage', style: { background: s.theme === 'dark' ? '#141010' : '#050403' } });
+    const stage = el('div', { class: 'scene-stage', style: { background: s.backgroundColor || (s.theme === 'dark' ? '#141010' : '#050403') } });
     if (s.image) stage.append(el('div', { class: 'bg', style: { backgroundImage: `url("${s.image}")` } }));
-    if (s.title) stage.append(el('div', { class: 'title' }, s.title));
+    if (s.title === undefined ? s.name : s.title) stage.append(el('div', { class: 'title' }, s.title === undefined ? s.name : s.title));
     if (s.subtitle) stage.append(el('div', { class: 'subtitle' }, s.subtitle));
     if (s.text) stage.append(el('div', { class: 'text' }, s.text));
     for (const e2 of s.elements || []) {
@@ -82,8 +83,30 @@ export function renderScenes(view, header) {
       });
       if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src, style: { filter: e2.blur ? `blur(${e2.blur}px)` : '' } }));
       else if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', fontWeight: '600', whiteSpace: 'pre-wrap' } }, e2.text || ''));
+      wrap.classList.add('scene-edit-element');
+      wrap.classList.toggle('selected', state.selected === e2);
+      wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',e2.kind==='image'?'Картинка сцены':'Текст сцены');
+      wrap.addEventListener('pointerdown', event => {
+        if (event.button !== 0) return; event.preventDefault(); event.stopPropagation();
+        const resizing=event.target.classList.contains('scene-resize');
+        state.selected=e2;drawEditor();
+        stage.querySelectorAll('.scene-edit-element').forEach(node=>node.classList.remove('selected'));
+        wrap.classList.add('selected');
+        const r=stage.getBoundingClientRect(),startX=event.clientX,startY=event.clientY,initial={x:e2.x,y:e2.y,w:e2.w,h:e2.h};
+        if(!r.width||!r.height)return;
+        wrap.setPointerCapture?.(event.pointerId);
+        const move=ev=>{const dx=(ev.clientX-startX)*100/r.width,dy=(ev.clientY-startY)*100/r.height;
+          if(resizing){e2.w=Math.max(2,Math.min(100-initial.x,initial.w+dx));e2.h=Math.max(2,Math.min(100-initial.y,initial.h+dy));}
+          else{e2.x=Math.max(0,Math.min(100-initial.w,initial.x+dx));e2.y=Math.max(0,Math.min(100-initial.h,initial.y+dy));}
+          Object.assign(wrap.style,{left:e2.x+'%',top:e2.y+'%',width:e2.w+'%',height:e2.h+'%'});
+        };
+        const end=()=>{wrap.removeEventListener('pointermove',move);wrap.removeEventListener('pointerup',end);wrap.removeEventListener('pointercancel',end);c.saveScenes();drawStage();};
+        wrap.addEventListener('pointermove',move);wrap.addEventListener('pointerup',end);wrap.addEventListener('pointercancel',end);
+      });
+      wrap.append(el('span',{class:'scene-resize',title:'Изменить размер'}));
       stage.append(wrap);
     }
+    stage.addEventListener('pointerdown',()=>{state.selected=null;drawStage();drawEditor();});
     return stage;
   }
 
@@ -102,7 +125,31 @@ export function renderScenes(view, header) {
       c.saveScenes(); drawStage(); drawList();
     });
 
+    const selected=state.selected && (s.elements||[]).includes(state.selected) ? state.selected : null;
+    const addImage=el('input',{type:'file',accept:'image/*',style:{display:'none'},onchange:async ev=>{const f=ev.target.files?.[0];if(!f)return;const src=await imageToDataURL(f,1400,0.85);const item={kind:'image',x:30,y:25,w:40,h:50,src};(s.elements ||= []).push(item);state.selected=item;c.saveScenes();drawStage();drawEditor();}});
+    const update=()=>{c.saveScenes();drawStage();};
+    const moveLayer=delta=>{const arr=s.elements,i=arr.indexOf(selected),j=i+delta;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];update();drawEditor();};
     editorHost.replaceChildren(
+      el('div',{class:'panel scene-toolbar'},
+        el('div',{class:'row tight scene-wrap'},btn('＋ Картинка',{size:'sm',onClick:()=>addImage.click()}),addImage,
+          btn('＋ Текст',{size:'sm',onClick:()=>{const item={kind:'text',x:10,y:35,w:45,h:20,text:'Новый текст',size:4,color:'#f3e8d6'};(s.elements ||= []).push(item);state.selected=item;update();drawEditor();}}),
+          el('label',{class:'tiny'},'Цвет фона ',el('input',{type:'color',value:s.backgroundColor||'#050403',oninput:e=>{s.backgroundColor=e.target.value;update();}})),
+          s.image?btn('Убрать фон',{size:'sm',onClick:()=>{s.image='';update();drawList();drawEditor();}}):null),
+        el('p',{class:'tiny muted'},'Выберите элемент на сцене и перетащите его. Потяните за угол, чтобы изменить размер.'),
+        selected ? el('div',{class:'stack-2 scene-selected'},
+          el('div',{class:'row tight scene-wrap'},el('b',{},selected.kind==='image'?'Картинка':'Текст'),
+            btn('Ниже',{size:'sm',onClick:()=>moveLayer(-1)}),btn('Выше',{size:'sm',onClick:()=>moveLayer(1)}),
+            btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(100-copy.w,copy.x+3);copy.y=Math.min(100-copy.h,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
+            btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{s.elements.splice(s.elements.indexOf(selected),1);state.selected=null;update();drawEditor();}}),
+            selected.kind==='image'&&selected.originalSrc?btn('Вернуть оригинал',{size:'sm',onClick:()=>{selected.src=selected.originalSrc;delete selected.originalSrc;update();drawEditor();}}):null,
+            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();})}):null),
+          selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
+          el('div',{class:'row tight scene-wrap'},
+            selected.kind==='text'?el('label',{class:'tiny'},'Цвет ',el('input',{type:'color',value:selected.color||'#f3e8d6',oninput:e=>{selected.color=e.target.value;update();}})):null,
+            selected.kind==='text'?field('Размер текста',input(String(selected.size||4),{type:'number',min:'1',max:'20',step:'0.5',onchange:e=>{selected.size=Math.max(1,Math.min(20,Number(e.target.value)||4));update();}})):null,
+            field('Поворот °',input(String(selected.rotate||0),{type:'number',onchange:e=>{selected.rotate=Number(e.target.value)||0;update();}})),
+            field('Прозрачность %',input(String(Math.round((selected.opacity??1)*100)),{type:'number',min:'0',max:'100',onchange:e=>{selected.opacity=Math.max(0,Math.min(100,Number(e.target.value)||0))/100;update();}})))
+        ):null),
       el('div', { class: 'panel', style: { padding: '14px' } },
         el('div', { class: 'stack-2' },
           el('div', { class: 'grid cols-2' }, field('Название сцены (для мастера)', nameI), field('Подзаголовок на экране', subI)),
@@ -137,7 +184,7 @@ export function renderScenes(view, header) {
           ),
           e2.kind === 'text'
             ? el('div', { class: 'stack-2' }, field('Текст', textarea(e2.text || '', { rows: 2, oninput: (ev) => { e2.text = ev.target.value; c.saveScenes(); drawStage(); } })))
-            : el('div', { class: 'field' }, el('label', {}, 'Картинка'), el('input', { type: 'file', accept: 'image/*', class: 'input', onchange: async (ev) => { const f = ev.target.files?.[0]; if (f) { e2.src = await imageToDataURL(f, 1400, 0.85); c.saveScenes(); drawStage(); draw(); } } })),
+            : el('div', { class: 'field' }, el('label', {}, 'Картинка'), el('input', { type: 'file', accept: 'image/*', class: 'input', onchange: async (ev) => { const f = ev.target.files?.[0]; if (f) { e2.src = await imageToDataURL(f, 1400, 0.85); delete e2.originalSrc; c.saveScenes(); drawStage(); draw(); } } })),
         )),
       );
     };
@@ -166,7 +213,7 @@ export function renderScenes(view, header) {
   function sceneMenu(e, s) {
     const r = e.target.getBoundingClientRect();
     contextMenu(r.left, r.bottom + 2, [
-      { icon: 'play', label: 'Показ', onClick: () => { state.id = s.id; drawList(); drawStage(); drawEditor(); present(); } },
+      { icon: 'play', label: 'Показ', onClick: () => { state.id = s.id; state.selected = null; drawList(); drawStage(); drawEditor(); present(); } },
       { icon: 'copy', label: 'Дублировать', onClick: () => { const cp = deepClone(s); cp.id = uid('s_'); cp.name += ' (копия)'; c.scenes.push(cp); c.saveScenes(); drawList(); } },
       { icon: 'trash', label: 'Удалить', danger: true, onClick: async () => {
         if (await confirmDialog({ title: 'Удалить сцену?', text: s.name, danger: true })) {

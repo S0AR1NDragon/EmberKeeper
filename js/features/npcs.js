@@ -3,6 +3,7 @@
 // ============================================================
 
 import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone, imageToDataURL } from '../core/util.js';
+import { youtubeEmbedUrl, isYoutubeLink } from '../core/music-links.js';
 import { instantiateComposite } from '../core/composite-npc.js';
 import { openCompositeEditor } from './composite-editor.js';
 import { portraitDataURL } from '../core/fx.js';
@@ -205,7 +206,11 @@ export function renderNpcs(view, header) {
             el('div', { class: 'kicker' }, 'Музыкальная тема'),
             n2.music ? el('span', { class: 'badge teal' }, 'задана') : null,
           ),
-          n2.music ? el('audio', { src: n2.music, controls: true, style: { width: '100%', marginTop: '6px' } }) : el('div', { class: 'tiny muted' }, 'Прикрепите трек — он заиграет при показе карточки на экране игроков.'),
+          n2.music && youtubeEmbedUrl(n2.music) ? el('div', {class:'npc-youtube'},
+            el('iframe', {class:'npc-youtube-frame',src:youtubeEmbedUrl(n2.music),title:`YouTube · ${n2.name}`,allow:'encrypted-media; picture-in-picture; fullscreen',allowfullscreen:true,referrerpolicy:'strict-origin-when-cross-origin'}),
+            el('p',{class:'tiny muted'},'YouTube воспроизводится у мастера. Для ролика нужен интернет; некоторые видео запрещают встраивание.'))
+            : n2.music && isYoutubeLink(n2.music) ? el('p',{class:'tiny muted'},'Не удалось распознать ролик YouTube. Укажите ссылку на конкретное видео.')
+            : n2.music ? el('audio', { src: n2.music, controls: true, style: { width: '100%', marginTop: '6px' } }) : el('div', { class: 'tiny muted' }, 'Загрузите аудиофайл или добавьте ссылку на аудио либо видео YouTube.'),
           el('div', { class: 'row tight', style: { marginTop: '8px' } },
             btn(n2.music ? 'Заменить' : 'Загрузить', { icon: 'music', size: 'sm', onClick: async () => {
               const file = await chooseFile('audio/*');
@@ -215,8 +220,8 @@ export function renderNpcs(view, header) {
               c.saveNpcs(); paint();
             } }),
             btn('Ссылка', { icon: 'link', size: 'sm', onClick: async () => {
-              const url = prompt('URL аудиофайла (mp3/ogg):', n2.music || '');
-              if (url != null) { n2.music = url.trim(); c.saveNpcs(); paint(); }
+              const url = prompt('Ссылка на видео YouTube или прямой URL аудиофайла (mp3/ogg):', n2.music || '');
+              if (url != null) { const value=url.trim();if(isYoutubeLink(value)&&!youtubeEmbedUrl(value)){toastWarn('Укажите HTTPS-ссылку на конкретное видео YouTube.');return;}n2.music = value; c.saveNpcs(); paint(); }
             } }),
             n2.music ? btn('Убрать', { size: 'sm', cls: 'danger', onClick: () => { n2.music = ''; c.saveNpcs(); paint(); } }) : null,
           ),

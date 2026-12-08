@@ -40,8 +40,8 @@ export function campaignSnapshot() {
     heroes: c.heroes.filter(h => h.inParty !== false),
     initiative: c.initiative,
     scenes: c.scenes.map((s) => ({
-      id: s.id, name: s.name, title: s.title, subtitle: s.subtitle, text: s.text,
-      image: s.image, elements: s.elements,
+      id: s.id, name: s.name, title: s.title === undefined ? s.name : s.title, subtitle: s.subtitle, text: s.text,
+      image: s.image, elements: (s.elements || []).map(({originalSrc, ...item}) => item), backgroundColor: s.backgroundColor, theme: s.theme,
     })),
     // карты — для экрана игроков: без этого телефон видел только сцену
     activeMapId: c.meta.activeMapId || null,
