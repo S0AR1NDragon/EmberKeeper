@@ -11,7 +11,9 @@
 import crypto from 'node:crypto';
 import { normalizeDiceAppearance } from './js/core/dice-styles.js';
 import { validVisualDice } from './js/core/dice-data.js';
+import { applyHeroConditions } from './js/core/token-conditions.js';
 import { sanitizeMapEffect } from './js/core/map-actions.js';
+import { heroFrameSettings, sanitizeHeroFramePatch, applyHeroFrameToTokens } from './js/core/token-art.js';
 
 export const LIMITS = {
   players: 12,
@@ -88,6 +90,7 @@ export function buildExposure(campaign) {
   const c = campaign || {};
   const meta = c.meta || {};
   const heroes = Array.isArray(c.heroes) ? c.heroes : [];
+  const maps = Array.isArray(c.maps) ? c.maps : [];
 
   // полный лист — только самому игроку (по его heroId), остальным — визитка
   const sheetOf = (h) => ({
@@ -130,6 +133,7 @@ export function buildExposure(campaign) {
     traits: h.traits || '',
     portrait: h.portrait || '',
     color: h.color || '#d99b4a',
+    ...heroFrameSettings(h,maps),
     conditions: Array.isArray(h.conditions) ? [...h.conditions] : [],
     tags: Array.isArray(h.tags) ? [...h.tags] : [],
   });
@@ -142,7 +146,6 @@ export function buildExposure(campaign) {
     // чужие листы не раскрываем — только визитка для партии
   });
 
-  const maps = Array.isArray(c.maps) ? c.maps : [];
   const activeMap = maps.find(m => m.id === c.activeMapId);
   const exposedMaps = activeMap && maps.indexOf(activeMap) >= 8 ? [...maps.slice(0, 7), activeMap] : maps.slice(0, 8);
 
@@ -190,7 +193,7 @@ export function buildExposure(campaign) {
     // по полю зрения, включая частично видимые у края.
     maps: exposedMaps.map((m) => ({
       id: m.id, name: m.name || 'Карта', cols: m.cols, rows: m.rows,
-      dungeon: m.dungeon && Array.isArray(m.dungeon.cells) ? { cells: m.dungeon.cells, rooms: (Array.isArray(m.dungeon.rooms) ? m.dungeon.rooms : []).map(({ module, cells, art, variant }) => ({ module, cells, art, ...(Number.isInteger(variant) ? {variant} : {}) })), collapses: Array.isArray(m.dungeon.collapses) ? m.dungeon.collapses : [] } : null,
+      dungeon: m.dungeon && Array.isArray(m.dungeon.cells) ? { cells: m.dungeon.cells, rooms: (Array.isArray(m.dungeon.rooms) ? m.dungeon.rooms : []).map(({ module, cells, art, variant, removedDecor }) => ({ module, cells, art, ...(Number.isInteger(variant) ? {variant} : {}), ...(Array.isArray(removedDecor) ? {removedDecor: removedDecor.filter(Number.isInteger)} : {}) })), collapses: Array.isArray(m.dungeon.collapses) ? m.dungeon.collapses : [] } : null,
       gridSize: m.gridSize, feetPerCell: m.feetPerCell || 5,
       // подложка и её подгонка: без этого у игроков фон «плыл» относительно сетки
       background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
@@ -198,6 +201,7 @@ export function buildExposure(campaign) {
       gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: !!m.fogOn, visionMode: !!m.visionMode, playerLight: m.playerLight || 0,
       walls: Array.isArray(m.walls) ? m.walls : [],
+      visionWalls: Array.isArray(m.visionWalls) ? m.visionWalls.filter(w => [w.x1,w.y1,w.x2,w.y2].every(Number.isFinite)).map(({x1,y1,x2,y2})=>({x1,y1,x2,y2,kind:'wall'})) : [],
       // открытое мастерителем: без этого игроки не увидят уже исследованное
       fog: m.fog || {},
       explored: m.explored || {},
@@ -208,14 +212,14 @@ export function buildExposure(campaign) {
           x: t.x, y: t.y, cells: t.cells || 1, color: t.color || '#d99b4a',
           role: t.role || '', frameColor: t.frameColor || '', frameStyle: t.frameStyle || 'metal', specialFrame: t.specialFrame || 'none', remainsStyle: t.remainsStyle || '', remainsFlip: ['none', 'horizontal', 'vertical', 'both'].includes(t.remainsFlip) ? t.remainsFlip : '', remainsRotation: typeof t.remainsRotation === 'number' && Number.isFinite(t.remainsRotation) ? t.remainsRotation : null,
           auraOn: !!t.auraOn, auraAnimated: t.auraAnimated !== false, auraDashed: !!t.auraDashed, auraDashOpacity: typeof t.auraDashOpacity === 'number' && Number.isFinite(t.auraDashOpacity) ? Math.max(0, Math.min(1, t.auraDashOpacity)) : 1, auraOpacity: typeof t.auraOpacity === 'number' && Number.isFinite(t.auraOpacity) ? Math.max(0, Math.min(1, t.auraOpacity)) : 1, auraFt: t.auraFt || 10, auraColor: t.auraColor || '#70a3a2', auraStyle: t.auraStyle || 'magic',
-          hp: t.hp, maxHp: t.maxHp, dead: !!t.dead, hidden: !!t.hidden,
+          hp: t.hp, maxHp: t.maxHp, dead: !!t.dead, hidden: !!t.hidden, conditions: Array.isArray(t.conditions) ? t.conditions.filter(c=>typeof c==='string').slice(0,32).map(c=>c.slice(0,80)) : [],
           visionFt: t.visionFt || 0, lightOn: !!t.lightOn, lightFt: t.lightFt || 0,
           rotation: t.rotation || 0, imgScale: t.imgScale || 1, flipX: !!t.flipX, flipY: !!t.flipY,
           image: t.image || '',
         })),
       props: (Array.isArray(m.props) ? m.props : []).filter(p => !p.hidden && p.alwaysVisible).map(p => ({
         id: p.id, x: p.x, y: p.y, cells: p.cells || 1, icon: p.icon || 'chest',
-        image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', rotation: Number.isFinite(p.rotation) ? p.rotation : 0, alwaysVisible: !!p.alwaysVisible,
+        image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', rotation: Number.isFinite(p.rotation) ? p.rotation : 0, alwaysVisible: !!p.alwaysVisible, objectKind: p.objectKind, hp: p.hp, maxHp: p.maxHp, blocksVision: p.blocksVision, open: !!p.open,
       })),
       templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
       lingeringEffects: Array.isArray(m.lingeringEffects) ? m.lingeringEffects.filter(e=>!e.hidden).map(({id,label,type,area,enabled})=>({id,label,type,area,enabled})) : [],
@@ -235,7 +239,7 @@ const PLAYER_FIELDS = new Set([
   'hitDice', 'hitDiceCurrent', 'hitDiceMax', 'abilities', 'saves', 'skills',
   'spellDc', 'spellAtk', 'slots', 'attacks', 'spells', 'equipment', 'currency',
   'features', 'feats', 'allies', 'goals', 'notes', 'traits', 'portrait', 'color',
-  'conditions', 'tags',
+  'conditions', 'tags', 'frameColor', 'frameStyle',
 ]);
 
 export function sanitizeHeroPatch(patch) {
@@ -243,6 +247,8 @@ export function sanitizeHeroPatch(patch) {
   if (!patch || typeof patch !== 'object') return out;
   for (const [k, v] of Object.entries(patch)) {
     if (!PLAYER_FIELDS.has(k)) continue;
+    if (k === 'conditions') { if(Array.isArray(v)) out.conditions = v.filter(x=>typeof x==='string').map(x=>x.slice(0,80)).slice(0,32); continue; }
+    if (k === 'frameColor' || k === 'frameStyle') { Object.assign(out,sanitizeHeroFramePatch({[k]:v})); continue; }
     // защита от гигантских строк и вложенных объектов-бомб
     if (typeof v === 'string') out[k] = v.slice(0, 20000);
     else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
@@ -386,7 +392,7 @@ export class Room {
 
   ownHeroMessage(heroId) {
     const hero = (this.campaign?.heroes || []).find((h) => h.id === heroId);
-    return { type: 'me', payload: hero ? buildExposure({ heroes: [hero] }).heroes[0] : null };
+    return { type: 'me', payload: hero ? buildExposure({ heroes: [hero], maps:this.campaign?.maps || [] }).heroes[0] : null };
   }
 
   /* ---------- протокол ---------- */
@@ -548,6 +554,8 @@ export class Room {
     const hero = (this.campaign.heroes || []).find((h) => h.id === heroId);
     if (!hero) return false;
     Object.assign(hero, patch);
+    applyHeroFrameToTokens(this.campaign.maps,heroId,patch);
+    if(Array.isArray(patch.conditions))applyHeroConditions(this.campaign,heroId,patch.conditions);
     return true;
   }
 
@@ -556,13 +564,14 @@ export class Room {
     if (!this.campaign) return;
     const hero = (this.campaign.heroes || []).find((h) => h.id === heroId);
     if (!hero) return;
-    const me = buildExposure({ heroes: [hero] }).heroes[0];
+    const me = buildExposure({ heroes: [hero], maps:this.campaign?.maps || [] }).heroes[0];
     const card = buildExposure({ heroes: [hero] }).party[0];
     for (const p of this.playerSockets) {
       if (p.heroId === heroId) send(p.socket, { type: 'me', payload: me });
       else send(p.socket, { type: 'party:update', payload: card });
     }
     if (this.host) send(this.host.socket, { type: 'hero:changed', heroId, patch });
+    if (Object.keys(sanitizeHeroFramePatch(patch)).length || Array.isArray(patch.conditions)) for (const p of this.playerSockets) send(p.socket,{type:'campaign',payload:buildExposure(this.campaign)});
   }
 
   /* ---------- HTTP-резерв для правок листа ---------- */

@@ -172,6 +172,10 @@ check('инициатива: после круга раунд увеличилс
   hp = view.querySelector('#init-bone-test-initiative .hp-inline input');
   if (hp) { hp.value = '4'; hp.dispatchEvent(new window.Event('change')); }
   check('инициатива: лечение возвращает облик', () => actual.hp === 4 && actual.dead === false);
+  view.querySelector('#init-bone-test-initiative button[title="Условия"]').click();
+  [...document.querySelectorAll('.ctxmenu button')].find(b=>b.textContent.trim()==='Отравлен')?.click();
+  check('состояния: выбор в инициативе отражается только на связанном токене',()=>actual.conditions?.includes('Отравлен')&&!decoy.conditions?.includes('Отравлен'));
+
   c.initiative = c.initiative.filter(cb => cb !== combatant);
   c.maps[0].tokens = tokens.filter(t => t !== decoy && t !== actual);
 }
@@ -487,7 +491,32 @@ if (xp1 > xp0) {
   view.querySelector('[title="По размеру (0)"]').click();
   mode('Редактирование');fire('pointerdown',px,py);fire('pointermove',qx,qy);fire('pointerup',qx,qy);
   check('карта: предмет перемещается в редактировании',()=>prop.x!==oldProp.x);
-  mode('Игра');m.props=m.props.filter(x=>x!==prop);
+  mode('Игра');
+  const [pcx,pcy]=scr(prop.x+.5,prop.y+.5);fire('dblclick',pcx,pcy);
+  check('объекты: тип и хиты доступны в игре',()=>document.querySelector('[aria-label="Тип объекта"]')?.value==='interactive' && document.querySelector('[aria-label="Хиты объекта"]')?.value==='1');
+  const inv=document.querySelector('[aria-label="Инвентарь объекта"]'); inv.value='Зелье и 10 монет';inv.dispatchEvent(new window.Event('input'));
+  const maxHp=document.querySelector('[aria-label="Максимум хитов объекта"]');maxHp.value='5';maxHp.dispatchEvent(new window.Event('change'));
+  const hp=document.querySelector('[aria-label="Хиты объекта"]');hp.value='4';hp.dispatchEvent(new window.Event('change'));
+  check('объекты: инвентарь и хиты сохраняются',()=>prop.inventory==='Зелье и 10 монет'&&prop.hp===4&&prop.maxHp===5);
+  const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));
+  const published=projectionSnapshot(campaignSnapshot()).maps.find(x=>x.id===m.id).props.find(p=>p.id===prop.id);
+  check('объекты: экран игроков получает вид и хиты без содержимого сундука',()=>published?.hp===4&&!('inventory' in published)&&!('notes' in published));
+  await wait(500); const {flushAll:flushObjects,Campaign:ObjectCampaign}=await import(url('js/core/store.js'));await flushObjects();const restored=new ObjectCampaign(c.id);await restored.load();
+  const persistedProp=restored.maps.find(x=>x.id===m.id)?.props.find(p=>p.id===prop.id);
+  check('объекты: хиты и инвентарь переживают перезагрузку кампании',()=>persistedProp?.hp===4&&persistedProp.inventory==='Зелье и 10 монет');
+  const kind=document.querySelector('[aria-label="Тип объекта"]');kind.value='decoration';kind.dispatchEvent(new window.Event('change'));
+  check('объекты: декорация отключает хиты и рамку',()=>kind.value==='decoration'&&document.querySelector('[aria-label="Хиты объекта"]').closest('.stack-2').hidden&&document.querySelector('[aria-label="Цвет рамки объекта"]').closest('.stack-2').hidden);
+  kind.value='interactive';kind.dispatchEvent(new window.Event('change'));
+  document.querySelector('[aria-label="Закрыть"]')?.click();
+  const destination=st.newMap('Локация лестницы');c.maps.push(destination);prop.icon='stairs';
+  fire('dblclick',pcx,pcy);
+  const destSelect=document.querySelector('[aria-label="Локация перехода"]'); destSelect.value=destination.id;destSelect.dispatchEvent(new window.Event('change'));
+  check('объекты: лестница запоминает локацию перехода',()=>prop.destinationMapId===destination.id);
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Перейти в локацию').click();
+  check('объекты: переход открывает выбранную локацию',()=>c.meta.activeMapId===destination.id);
+  const returnButton=[...view.querySelectorAll('.token-card')].find(b=>b.querySelector('.n')?.textContent===m.name);returnButton?.click();
+  c.maps=c.maps.filter(x=>x!==destination);c.meta.activeMapId=m.id;
+  m.props=m.props.filter(x=>x!==prop);
   const [tx,ty]=scr(tok.x+.5,tok.y+.5);fire('pointerdown',tx,ty);fire('pointerup',tx,ty);
 
   tok.type = 'mob'; tok.role = 'enemy';
@@ -540,6 +569,28 @@ if (xp1 > xp0) {
   designer?.querySelector('button[aria-label="Закрыть"]')?.click();
   m.tokens = m.tokens.filter((t) => t !== tok);
   mapInst?.destroy?.();
+}
+
+/* ---------- преобразование декора подземелья в редактируемые объекты ---------- */
+{
+  const {createDungeonMap,dungeonBounds}=await import(url('js/core/dungeon.js'));
+  const {dungeonRoomDecor}=await import(url('js/core/map-objects.js'));
+  const dungeon=createDungeonMap('boss'), room=dungeon.dungeon.rooms[0], items=dungeonRoomDecor(room);
+  const index=items.findIndex(item=>item.name==='column-whole');const item=items[index];
+  const previous=c.meta.activeMapId;c.maps.push(dungeon);c.meta.activeMapId=dungeon.id;
+  const view=window.document.getElementById('view'), header={replaceChildren(){},navigate(){},set(){},params:{},_mapId:dungeon.id};
+  const instance=mapMod.renderMap(view,header);await wait(150);
+  [...view.querySelectorAll('.map-mode-button')].find(b=>b.textContent==='Редактирование').click();
+  const canvas=view.querySelector('canvas');canvas.setPointerCapture=()=>{};
+  const bounds=dungeonBounds(dungeon.dungeon), width=bounds.right-bounds.x+4,height=bounds.bottom-bounds.y+4;
+  const zoom=Math.max(.15,Math.min(4,Math.min((1200-48)/(width*dungeon.gridSize),(800-48)/(height*dungeon.gridSize))));
+  const ox=(1200-width*dungeon.gridSize*zoom)/2-(bounds.x-2)*dungeon.gridSize*zoom, oy=(800-height*dungeon.gridSize*zoom)/2-(bounds.y-2)*dungeon.gridSize*zoom;
+  const fire=(type,x,y)=>{const e=new window.Event(type,{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+x*dungeon.gridSize*zoom,clientY:oy+y*dungeon.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(e,k,{value:v});canvas.dispatchEvent(e);};
+  const x=item.x+item.size/2,y=item.y+item.size/2;
+  fire('pointerdown',x,y);fire('pointermove',x+1,y);fire('pointerup',x+1,y);
+  check('подземелье: колонну из декора можно выбрать и передвинуть',()=>room.removedDecor?.includes(index)&&dungeon.props.some(p=>p.icon==='column_whole'&&p.x!==item.x));
+  [...view.querySelectorAll('.map-mode-button')].find(b=>b.textContent==='Игра').click();
+  instance.destroy();c.maps=c.maps.filter(x=>x!==dungeon);c.meta.activeMapId=previous;
 }
 
 /* ---------- действия карты: выбор нескольких целей и подтверждение последствий ---------- */
@@ -601,6 +652,11 @@ if (xp1 > xp0) {
   check('действия: общую проверку можно изменить для отдельной цели',()=>checkTwo.value==='save'&&document.querySelector('[aria-label="Проверка: Цель один"]').value==='attack');
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   check('действия: отмена последствий не меняет хиты',()=>one.hp===19&&two.hp===15);
+  const lingering = m.lingeringEffects.find(e => e.type === 'necrotic');
+  const pointer = (type,x,y) => { const event=new window.Event(type,{bubbles:true,cancelable:true}); for(const [k,v] of Object.entries({clientX:ox+x*m.gridSize*zoom,clientY:oy+y*m.gridSize*zoom,button:0,pointerId:1})) Object.defineProperty(event,k,{value:v}); canvas.dispatchEvent(event); };
+  pointer('pointerdown',lingering.area.x,lingering.area.y); pointer('pointermove',10.5,8.5); pointer('pointerup',10.5,8.5);
+  check('длительный эффект: точка перемещает область мышкой',()=>Math.abs(lingering.area.x-10.5)<.08&&Math.abs(lingering.area.y-8.5)<.08);
+
   const overlap=st.newToken({name:'Союзник рядом',x:2,y:2,hp:20,maxHp:20}),near=st.newToken({name:'Союзник впереди',x:4,y:2,hp:20,maxHp:20});
   m.tokens.push(overlap,near);
   for(const shape of ['emanation','cone','line']){
@@ -687,6 +743,25 @@ if (xp1 > xp0) {
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(2500);
   check('атака: копьё с огненной аурой передаёт колющий урон, а не магический',()=>sentEffects.some(e=>e.payload?.kind==='action'&&e.payload.effect.attack?.weapon==='spear'&&e.payload.effect.attack.aura==='fire'&&e.payload.effect.type==='piercing')&&document.querySelector('[aria-label="Тип урона: Цель один"]').value==='piercing');
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
+  const object=st.newProp({name:'Сундук для магии',x:15,y:6,icon:'chest',objectKind:'interactive'}), decor=st.newProp({name:'Пятно',x:16,y:6,icon:'blood',objectKind:'decoration'});
+  m.props.push(object,decor);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  document.querySelector('[aria-label="Общая проверка действия"]').value='automatic';document.querySelector('[aria-label="Общий полный урон"]').value='1';
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(object);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(2500);
+  check('объекты: интерактивный сундук выбирается целью заклинания',()=>!!document.querySelector('[aria-label="Хиты: Сундук для магии"]'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Применить последствия')).click();
+  check('объекты: подтверждённый урон изменяет хиты объекта',()=>object.hp===0&&object.maxHp===1);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  const objectMode=document.querySelector('[aria-label="Выбор действия по цели или области"]');objectMode.value='area';objectMode.dispatchEvent(new window.Event('change'));
+  document.querySelector('[aria-label="Размер области в футах"]').value='10';
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
+  clickToken(object);[...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(3500);
+  check('объекты: область затрагивает интерактивный объект, но не декорацию',()=>!!document.querySelector('[aria-label="Хиты: Сундук для магии"]')&&!document.querySelector('[aria-label="Хиты: Пятно"]'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
+  m.props=m.props.filter(p=>p!==object&&p!==decor);
   const count=sentEffects.length;actor.hidden=true;
   [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(one);
@@ -704,6 +779,16 @@ if (xp1 > xp0) {
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Отменить действие').click();
   check('дальность: отмена неопубликованного круга не посылает лишних событий',()=>sentEffects.length===hiddenRangeCount);
   actor.hidden=false;
+  m.fogOn=true; m.visionMode=true;
+  const outsideCount=sentEffects.length;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(one);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(2500);
+  check('действия: обычный туман не отменяет анимацию невидимого исполнителя',()=>sentEffects.slice(outsideCount).some(e=>e.payload?.kind==='action'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
+  m.visionMode=false;
 
   inst.destroy();m.tokens=saved;c.initiative=savedInit;c.homebrew=savedHomebrew;m.fogOn=savedFog;window.__emberLive=savedLive;
 }
@@ -954,6 +1039,64 @@ check('демо: у связей есть типы', () => {
   c.meta.clock = originalClock; c.meta.extraClocks = originalExtra; c.meta.clockGroups = originalGroups; c.meta.stageMode = oldStage;
 }
 
+/* ---------- настройка рамки в листе героя ---------- */
+{
+  const {renderHeroes}=await import(url('js/features/heroes.js'));
+  const {newHero,newMap,flushAll,Campaign:SavedCampaign}=await import(url('js/core/store.js'));
+  const {applyHeroPatch}=await import(url('js/features/live.js'));
+  const h=newHero('Рамка тест');h.id='frame-hero-test';
+  const other=newHero('Другой');other.id='frame-other-test';
+  const oldHeroes=c.heroes,oldMaps=c.maps;
+  const map1=newMap('Первая'),map2=newMap('Вторая');
+  map1.tokens=[{id:'a',type:'player',refId:h.id,frameColor:'#112233',frameStyle:'wood'}, {id:'b',type:'player',refId:other.id,frameColor:'#654321',frameStyle:'stone'}];
+  map2.tokens=[{id:'c',type:'player',refId:h.id,frameStyle:'metal'},{id:'d',type:'npc',refId:h.id,frameStyle:'stone'}];
+  c.heroes=[...oldHeroes,h,other];c.maps=[...oldMaps,map1,map2];
+  const screen=renderHeroes(view,{replaceChildren(){},navigate(){},params:{id:h.id}});
+  let color=view.querySelector('[aria-label="Цвет рамки фишки"]'),material=view.querySelector('[aria-label="Материал рамки фишки"]');
+  check('лист героя: настройки показывают существующую рамку',()=>color?.value==='#112233'&&material?.value==='wood');
+  color.value='#aabbcc';color.dispatchEvent(new window.Event('change'));
+  material.value='crystal';material.dispatchEvent(new window.Event('change'));
+  check('лист героя: рамка применяется на всех картах только герою',()=>h.frameColor==='#aabbcc'&&h.frameStyle==='crystal'&&map1.tokens[0].frameStyle==='crystal'&&map2.tokens[0].frameColor==='#aabbcc'&&map1.tokens[1].frameStyle==='stone'&&map2.tokens[1].frameStyle==='stone');
+  const poisonButton=[...view.querySelectorAll('.chip')].find(b=>b.textContent==='Отравлен');poisonButton.click();
+  check('состояния: лист героя обновляет все связанные фишки и не затрагивает чужие',()=>map1.tokens[0].conditions?.includes('Отравлен')&&map2.tokens[0].conditions?.includes('Отравлен')&&!map1.tokens[1].conditions?.includes('Отравлен')&&!map2.tokens[1].conditions?.includes('Отравлен'));
+  applyHeroPatch(h.id,{conditions:['Сбит с ног','Отравлен']});
+  check('состояния: изменение игрока по LAN применяется ко всем фишкам',()=>map1.tokens[0].conditions.includes('Сбит с ног')&&map2.tokens[0].conditions.includes('Сбит с ног'));
+  const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));const publicToken=projectionSnapshot(campaignSnapshot()).maps.find(m=>m.id===map1.id).tokens.find(t=>t.id==='a');
+  check('состояния: экран игроков получает состояния токена',()=>publicToken.conditions.includes('Сбит с ног')&&publicToken.conditions.includes('Отравлен'));
+  applyHeroPatch(h.id,{frameStyle:'stone'});
+  check('лист героя: правка игрока по LAN обновляет фишки и форму',()=>map1.tokens[0].frameStyle==='stone'&&view.querySelector('[aria-label="Материал рамки фишки"]').value==='stone');
+  await flushAll();const saved=new SavedCampaign(c.id);await saved.load();
+  check('состояния: переживают перезагрузку',()=>saved.heroes.find(x=>x.id===h.id)?.conditions.includes('Сбит с ног')&&saved.maps.find(x=>x.id===map2.id)?.tokens[0]?.conditions.includes('Отравлен'));
+  check('рамка героя: настройки и фишки сохранены в кампании',()=>saved.heroes.find(x=>x.id===h.id)?.frameColor==='#aabbcc'&&saved.maps.find(x=>x.id===map2.id)?.tokens[0]?.frameStyle==='stone');
+  screen.destroy();c.heroes=oldHeroes;c.maps=oldMaps;c.saveHeroes();c.saveMaps();
+}
+
+/* ---------- раскладка своих существ ---------- */
+{
+  const { renderBestiary } = await import(url('js/features/homebrew.js'));
+  const before = c.homebrew;
+  c.homebrew = [
+    { id:'layout-a', n:'Баллиста', mt:'Конструкт', size:'Большой', hp:50, ac:15, sections:[{title:'Особенности',items:[{n:'Зарядка',h:'Подготовка к выстрелу.'}]}] },
+    { id:'layout-b', n:'Волк', mt:'Зверь', size:'Средний', hp:11, ac:13, sections:[] },
+  ];
+  const header = document.createElement('div'); header.params = {}; header.navigate = ()=>{};
+  const screen = renderBestiary(view, header);
+  check('свои существа: список и карточка в адаптивной библиотечной раскладке', () => {
+    const layout=view.querySelector('.lib-layout');
+    return view.classList.contains('no-scroll') && !layout.style.gridTemplateColumns && !!layout.querySelector('.lib-reading .lib-detail .detail') && !!layout.querySelector('.lib-mid .lib-list');
+  });
+  check('свои существа: первое существо отмечено в списке', () => view.querySelector('.lib-item.on')?.textContent.includes('Баллиста') && view.querySelector('.detail-title')?.textContent === 'Баллиста');
+  [...view.querySelectorAll('.lib-item')].find(b => b.textContent.includes('Волк')).click();
+  check('свои существа: открытие и возврат к списку', () => view.querySelector('.lib-page').classList.contains('is-reading') && view.querySelector('.detail-title').textContent === 'Волк');
+  view.querySelector('.lib-back').click();
+  check('свои существа: кнопка возвращает к списку', () => !view.querySelector('.lib-page').classList.contains('is-reading'));
+  const search = view.querySelector('[aria-label="Поиск своих существ"]'); search.value='ничего'; search.dispatchEvent(new window.Event('input'));
+  check('свои существа: пустой поиск не оставляет старую карточку', () => !view.querySelector('.detail-title') && !view.querySelector('.lib-item.on'));
+  search.value='Баллиста'; search.dispatchEvent(new window.Event('input'));
+  check('свои существа: после поиска выбранная карточка и список согласованы', () => view.querySelector('.detail-title')?.textContent === 'Баллиста' && view.querySelector('.lib-item.on')?.textContent.includes('Баллиста'));
+  screen.destroy(); c.homebrew = before;
+}
+
 /* ---------- портреты бестиария ---------- */
 {
   const { monsterDefaultImage, monsterImage, monsterImageKey, monsterPortraitEditor, addMonsterToMap } = await import(url('js/features/library.js'));
@@ -1007,6 +1150,13 @@ check('демо: у связей есть типы', () => {
   const { renderSettings, applySettings } = await import(url('js/features/settings.js'));
   const { settings } = await import(url('js/core/db.js'));
   renderSettings(view, { replaceChildren() {}, navigate() {}, set() {}, params: {} });
+  check('настройки: внешний вид разбит на группы', () => view.querySelectorAll('.settings-group').length === 7 && view.querySelectorAll('.settings-group:not([open])').length >= 4);
+  check('настройки: показывается только выбранный раздел', () => !view.querySelector('#sec-look').hidden && view.querySelector('#sec-updates').hidden && view.querySelector('#sec-data').hidden);
+  view.querySelector('#setNav [data-nav="updates"]').click();
+  check('настройки: раздел обновлений открывается отдельно и содержит автоматическую проверку', () => !view.querySelector('#sec-updates').hidden && view.querySelector('#sec-look').hidden && !!view.querySelector('[aria-label="Автоматически проверять обновления"]'));
+  view.querySelector('#setNav [data-nav="data"]').click();
+  check('настройки: в данных нет второй кнопки обновления', () => !view.querySelector('#sec-data').hidden && !view.querySelector('#sec-data').nextElementSibling.textContent.includes('Обновить приложение'));
+  view.querySelector('#setNav [data-nav="look"]').click();
   check('оформление: четыре варианта с превью', () => view.querySelectorAll('[data-appearance-choice]').length === 4);
   check('оформление: превью показывает окна всех вариантов', () => view.querySelectorAll('[data-appearance-choice] .appearance-example').length === 4);
   for (const id of ['classic', 'arcane', 'forest', 'manuscript']) {
@@ -1046,6 +1196,31 @@ check('демо: у связей есть типы', () => {
   check('темы: исходная тема и её отметка доступны', () => document.documentElement.dataset.theme === 'parchment' && view.querySelector('[data-theme-choice="parchment"]').getAttribute('aria-pressed') === 'true' && lightBlue.getAttribute('aria-pressed') === 'false');
   applySettings({ theme: 'parchment', navLayout: 'mini', bodyFont: 'system', fontScale: 1.2 });
   check('настройки: тема, шрифт, масштаб и мини-меню применяются', () => document.documentElement.dataset.theme === 'parchment' && document.documentElement.dataset.navLayout === 'mini' && document.documentElement.style.getPropertyValue('--font-body').includes('Segoe UI') && document.documentElement.style.getPropertyValue('--ui-scale') === '1.2' && !document.documentElement.style.getPropertyValue('--accent'));
+}
+
+/* ---------- уведомления об обновлениях ---------- */
+{
+  const { settings } = await import(url('js/core/db.js'));
+  const ui = await import(url('js/features/updater-ui.js'));
+  await ui.autoCheck(); // Дожидаемся стартовой проверки приложения.
+  const oldFetch = globalThis.fetch, oldVersion = window.__emberVersion;
+  let requests = 0;
+  localStorage.removeItem('emberkeeper.update.lastCheck');
+  window.__emberVersion = '1.0.0';
+  globalThis.fetch = async () => { requests++; return { ok: true, json: async () => ({tag_name:'emberkeeper-v9.0.0', html_url:'https://github.com/S0AR1NDragon/EmberKeeper/releases', assets:[]}) }; };
+  settings.set('autoUpdateCheck', false);
+  await ui.autoCheck();
+  check('обновления: отключённая проверка не обращается к сети', () => requests === 0 && !document.getElementById('update-notice'));
+  settings.set('autoUpdateCheck', true); await wait(60);
+  check('обновления: новая версия показана ненавязчиво', () => requests === 1 && document.getElementById('update-notice')?.textContent.includes('9.0.0') && !document.querySelector('.modal-overlay'));
+  document.querySelector('#update-notice [aria-label="Закрыть уведомление об обновлении"]').click();
+  await ui.autoCheck();
+  check('обновления: закрытое уведомление не появляется снова в этой сессии', () => requests === 1 && !document.getElementById('update-notice'));
+  settings.set('autoUpdateCheck', false); localStorage.removeItem('emberkeeper.update.lastCheck'); await ui.autoCheck();
+  check('обновления: выключение отменяет периодические запросы', () => requests === 1);
+  globalThis.fetch = oldFetch; window.__emberVersion = oldVersion;
+  settings.load().autoUpdateCheck = true;
+  localStorage.removeItem('emberkeeper.update.lastCheck');
 }
 
 /* ---------- кампании: создание, переключение и восстановление ---------- */

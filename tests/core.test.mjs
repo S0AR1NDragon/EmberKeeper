@@ -201,7 +201,7 @@ await test('линия: прямоугольный фронт растёт от 
   let rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[1],0);assert.equal(rect[2],-50);assert.equal(rect[4],100);assert.ok(rect[3]>0&&rect[3]<250);
   assert.ok(calls.some(c=>c[0]==='rotate'&&Math.abs(c[1]-area.angle)<1e-9));assert.ok(!calls.some(c=>c[0]==='arc'));
   calls.length=0;actionCore.drawActionEffect(ctx,effect,.6,scale,scale,50);rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[3],250);
-  calls.length=0;actionCore.drawLingeringEffect(ctx,{area,type:'fire'},1200,scale,scale,50);rect=calls.filter(c=>c[0]==='rect').at(-1);assert.equal(rect[3],250);assert.equal(rect[4],100);assert.ok(!calls.some(c=>c[0]==='arc'));
+  calls.length=0;actionCore.drawLingeringEffect(ctx,{area,type:'fire'},1200,scale,scale,50);assert.ok(calls.some(c=>c[0]==='clip'));assert.ok(calls.some(c=>c[0]==='fillRect'));assert.ok(!calls.some(c=>c[0]==='arc'));
 });
 
 await test('конус: растёт от вершины, учитывает угол и не рисует круглую вспышку',()=>{
@@ -1273,7 +1273,8 @@ await test('обновление: путь от клика до перезапу
   // 1. в интерфейсе есть и тихая проверка при старте, и ручная кнопка
   const updUi = fs.readFileSync(path.join(ROOT, 'js/features/updater-ui.js'), 'utf8');
   assert.match(main, /updater-ui\.js/, 'main.js не подключает окно обновления');
-  assert.match(main, /autoCheck\(\)/, 'нет проверки обновлений при запуске');
+  assert.match(main, /startAutoUpdates\(\)/, 'нет запуска автоматической проверки');
+  assert.match(updUi, /autoCheck\(\)/, 'нет проверки обновлений при запуске');
   assert.match(updUi, /checkForUpdate\(\)/, 'окно не проверяет релиз');
   assert.match(updUi, /installUpdate\(/, 'окно не запускает установку');
   // 2. сервер запускает именно лаунчер с флагом, который тот понимает
@@ -1564,7 +1565,7 @@ await test('анимация игрока ограничена видимой о
     ops.length=0;assert.equal(renderer.playSharedEffect(range),true);
     assert.ok(ops.some(op=>op[0]==='clip'&&op[1]==='nonzero'));
     assert.ok(ops.some(op=>op[0]==='arc'&&op[3]===320),'дальность видна у открытого источника');
-    doc.fog={};ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'скрытый туманом источник не раскрывается');
+    doc.fog={};ops.length=0;renderer.paint();assert.ok(ops.some(op=>op[0]==='arc'&&op[3]===320) && ops.some(op=>op[0]==='clip'&&op[1]==='nonzero'),'окружность обрезана по видимой области даже при источнике в тумане');
     doc.fog={'1,1':true};doc.tokens[0].hidden=true;ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'скрытый токен не раскрывается');
     doc.tokens[0].hidden=false;doc.tokens[0].x=2;ops.length=0;renderer.paint();assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320),'старый центр не остаётся виден после движения');
     doc.tokens[0].x=1;ops.length=0;assert.equal(renderer.playSharedEffect({mapId:'m1',kind:'range-clear'}),true);assert.ok(!ops.some(op=>op[0]==='arc'&&op[3]===320));
@@ -2589,6 +2590,137 @@ await test('иерархия связей: вложенность, незави�
   assert.ok(tree.roots.some(n=>n.id==='shared') && tree.roots.some(n=>n.id==='free'));
   assert.deepEqual(relationParents(nodes[3],nodes).map(n=>n.id),['s1','s2']);
   assert.deepEqual(relationParents(nodes[7],nodes),[]);
+});
+
+await test('горящая земля: независимое мерцание с бесшовным циклом во всех формах',()=>{
+  for(let i=0;i<12;i++){
+    const a=actionCore.groundFireState(i,0),b=actionCore.groundFireState(i,.25),c=actionCore.groundFireState(i,1);
+    assert.notDeepEqual(a,b);assert.ok(Math.abs(a.flicker-c.flicker)<1e-9);assert.ok(Math.abs(a.sway-c.sway)<1e-9);
+  }
+  const calls=[],ctx=new Proxy({}, {get:()=> (...args)=>calls.push(args),set:()=>true}),scale=x=>x*50;
+  for(const {id} of actionCore.AREA_SHAPES){calls.length=0;actionCore.drawLingeringEffect(ctx,{type:'fire',area:{shape:id,x:2,y:3,size:4,width:2,angle:.5}},1000,scale,scale,50);assert.ok(calls.length>5,id);}
+});
+
+await test('длительные стихии: отдельные слои и бесшовное движение',()=>{
+  assert.deepEqual(Object.keys(actionCore.LINGERING_GROUND_ART),['cold','lightning','healing','acid','poison','necrotic','thunder','force','psychic','magic','bludgeoning','piercing','slashing']);
+  for(let i=0;i<18;i++){
+    const a=actionCore.lingeringGroundParticleState(i,0),b=actionCore.lingeringGroundParticleState(i,.25),c=actionCore.lingeringGroundParticleState(i,1);
+    assert.notDeepEqual(a,b);
+    for(const key of ['x','y','rotation','alpha'])assert.ok(Math.abs(a[key]-c[key])<1e-9);
+  }
+  const calls=[],ctx=new Proxy({}, {get:(_,k)=>(...args)=>calls.push([k,...args]),set:()=>true}),scale=x=>x*50;
+  for(const type of Object.keys(actionCore.LINGERING_GROUND_ART))for(const shape of ['sphere','cube','cylinder','emanation']){
+    calls.length=0;actionCore.drawLingeringEffect(ctx,{type,area:{shape,x:4,y:4,size:4,width:2,angle:0}},1300,scale,scale,50);
+    assert.ok(calls.some(c=>c[0]==='clip'),type+'/'+shape);
+  }
+});
+
+await test('огненный взрыв: единый фронт расходится из центра и затухает',()=>{
+  let core=0,front=0;
+  for(let i=0;i<=100;i++){
+    const p=i/100,v=actionCore.fireExplosionState(p);
+    assert.ok(v.radius>=core-1e-9&&v.frontRadius>=front-1e-9);
+    assert.ok(v.radius<=1&&v.frontRadius<=1);
+    for(const alpha of [v.coreAlpha,v.frontAlpha,v.smokeAlpha])assert.ok(alpha>=0&&alpha<=1);
+    core=v.radius;front=v.frontRadius;
+  }
+  assert.equal(actionCore.fireExplosionState(0).coreAlpha,0);
+  assert.equal(actionCore.fireExplosionState(1).frontAlpha,0);
+  for(let i=0;i<20;i++){
+    const layer=actionCore.fireExplosionFrontState(i%8,.2),later=actionCore.fireExplosionFrontState(i%8,.6);
+    assert.equal(layer.angle,later.angle);assert.notEqual(layer.flicker,later.flicker);
+    const early=actionCore.fireExplosionEmberState(i,.2),late=actionCore.fireExplosionEmberState(i,.6);
+    assert.ok(Math.abs(early.x*late.y-early.y*late.x)<1e-9,'искры движутся по прямым лучам');
+    assert.ok(Math.hypot(late.x,late.y)>=Math.hypot(early.x,early.y));
+  }
+});
+
+await test('длительные эффекты: свои ресурсы для каждого типа и формы с обрезкой',async()=>{
+  const prior=globalThis.Image;
+  globalThis.Image=class {constructor(){this.width=this.naturalWidth=768;this.height=this.naturalHeight=768;} set src(value){this.url=value;this.onload?.();}};
+  try {
+    const isolated=await import(moduleUrl('js/core/map-actions.js')+'?ground-assets-test');
+    isolated.primeEffectArt();
+    const calls=[],ctx=new Proxy({}, {get:(_,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>calls.push([k,...args]),set:()=>true}),scale=x=>x*40;
+    for(const [type,asset] of Object.entries(isolated.LINGERING_GROUND_ART))for(const shape of ['sphere','cube','cylinder','emanation']) {
+      calls.length=0;isolated.drawLingeringEffect(ctx,{type,area:{shape,x:5,y:5,size:3,width:2,angle:0}},1200,scale,scale,40);
+      assert.ok(calls.some(c=>c[0]==='clip'),`${type}/${shape}: область ограничена`);
+      assert.ok(calls.some(c=>c[0]==='drawImage'&&c[1]?.url===isolated.EFFECT_ART[asset]),`${type}/${shape}: своя основа`);
+      assert.ok(calls.filter(c=>c[0]==='drawImage').length>2,`${type}/${shape}: есть отдельные слои`);
+    }
+    // Отдельное попадание и область рисуют один взрыв, после достижения цели.
+    const source={x:1,y:1},target={x:5,y:5},area={shape:'sphere',x:5,y:5,size:3,width:1,angle:0};
+    const payload={source,targets:[target],areas:[area],type:'fire',projectile:true,boundary:false};
+    const duration=isolated.actionEffectDuration(payload),arrival=isolated.projectileArrival(source,target);
+    calls.length=0;isolated.drawActionEffect(ctx,payload,(arrival+250)/duration,scale,scale,40);
+    assert.equal(calls.filter(c=>c[0]==='drawImage'&&c[1]?.url===isolated.EFFECT_ART.fireExplosionFront).length,9,'один основной фронт и восемь независимых секторов, без повторного попадания');
+    calls.length=0;isolated.drawActionEffect(ctx,payload,(arrival-20)/duration,scale,scale,40);
+    assert.ok(!calls.some(c=>c[0]==='drawImage'&&c[1]?.url===isolated.EFFECT_ART.fireExplosionFront),'взрыв ждёт снаряд');
+    calls.length=0;isolated.drawActionEffect(ctx,{...payload,areas:[]},(arrival+250)/duration,scale,scale,40);
+    assert.equal(calls.filter(c=>c[0]==='drawImage'&&c[1]?.url===isolated.EFFECT_ART.fireExplosionFront).length,9,'один фронт и восемь секторов при прямом попадании');
+  } finally {if(prior===undefined)delete globalThis.Image;else globalThis.Image=prior;}
+});
+
+await test('рамка героя: проверка значений и применение только к связанным фишкам',async()=>{
+  const {heroFrameSettings,applyHeroFrameToTokens,sanitizeHeroFramePatch,FRAME_STYLES}=await import('../js/core/token-art.js');
+  const {sanitizeHeroPatch,buildExposure,Room}=await import('../server-room.mjs');
+  const hero={id:'heroA',color:'#aabbcc'},maps=[{id:'one',tokens:[{type:'player',refId:'heroA',frameColor:'#123456',frameStyle:'wood'}, {type:'player',refId:'heroB',frameStyle:'stone'}, {type:'npc',refId:'heroA',frameStyle:'stone'}]},{id:'two',tokens:[{type:'player',refId:'heroA',frameStyle:'metal'}]}];
+  assert.deepEqual(heroFrameSettings(hero,maps),{frameColor:'#123456',frameStyle:'wood'});
+  assert.deepEqual(sanitizeHeroFramePatch({frameColor:'red',frameStyle:'invalid'}),{});
+  assert.deepEqual(sanitizeHeroPatch({frameColor:'#abcdef',frameStyle:'crystal',id:'other'}),{frameColor:'#abcdef',frameStyle:'crystal'});
+  assert.deepEqual(sanitizeHeroPatch({frameColor:'url(evil)',frameStyle:'url(evil)'}),{});
+  assert.equal(FRAME_STYLES.length,5);
+  assert.equal(applyHeroFrameToTokens(maps,'heroA',{frameStyle:'crystal'}),true);
+  assert.equal(maps[0].tokens[0].frameColor,'#123456');assert.equal(maps[1].tokens[0].frameStyle,'crystal');
+  assert.equal(maps[0].tokens[1].frameStyle,'stone');assert.equal(maps[0].tokens[2].frameStyle,'stone');
+  assert.equal(applyHeroFrameToTokens(maps,'heroA',{frameStyle:'crystal'}),false);
+  const exposure=buildExposure({heroes:[hero],maps});assert.equal(exposure.heroes[0].frameColor,'#123456');assert.equal(exposure.heroes[0].frameStyle,'crystal');
+  const room=new Room(()=>{});room.campaign={heroes:[hero],maps};
+  assert.ok(room.applyHeroPatch('heroA',{frameColor:'#abcdef'}));assert.equal(maps[1].tokens[0].frameColor,'#abcdef');
+  assert.equal(room.applyHeroPatch('missing',{frameColor:'#000000'}),false);
+});
+
+await test('объекты: типы, хиты, препятствия зрения и безопасная передача', async () => {
+  const {objectKind,objectVisionWalls,objectBlocksVision} = await import('../js/core/map-objects.js');
+  const {newProp} = await import('../js/core/store.js');
+  const {visionField,seesPoint} = await import('../js/features/map.js');
+  const {buildExposure} = await import('../server-room.mjs');
+  const chest=newProp({icon:'chest',inventory:'секрет',notes:'сокровища'}), column=newProp({icon:'pillar_round',x:4,y:2}), door=newProp({icon:'door',x:6,y:2});
+  assert.equal(chest.hp,1);assert.equal(chest.maxHp,1);assert.equal(objectKind(chest),'interactive');assert.equal(objectKind(column),'decoration');
+  assert.equal(objectKind({...column,objectKind:'interactive'}),'interactive');
+  assert.equal(objectBlocksVision(column),true);assert.equal(objectBlocksVision(door),true);assert.equal(objectBlocksVision({...door,open:true}),false);
+  const wall=objectVisionWalls([column]), f=visionField({ox:2.5,oy:2.5,radius:10,walls:wall});
+  assert.equal(wall.length,4);assert.equal(seesPoint({x:2.5,y:2.5,radius:10,segs:wall.map(w=>({a:{x:w.x1,y:w.y1},b:{x:w.x2,y:w.y2}}))},7,2.5),false);
+  assert.ok(f.pts.length>0);assert.notDeepEqual(objectVisionWalls([{...door,rotation:45}]),objectVisionWalls([door]));
+  const area={id:'fx',label:'пламя',type:'fire',area:{shape:'sphere',x:2,y:2,size:1},enabled:true};
+  const exposed=buildExposure({activeMapId:'m',maps:[{id:'m',props:[chest,{...column,hidden:true}],visionWalls:wall,lingeringEffects:[area,{...area,id:'secret',hidden:true}]}]}).maps[0];
+  assert.equal(exposed.props.length,1);assert.equal(exposed.props[0].hp,1);assert.equal(exposed.props[0].inventory,undefined);assert.equal(exposed.props[0].notes,undefined);
+  assert.equal(exposed.visionWalls.length,4);assert.deepEqual(exposed.lingeringEffects.map(x=>x.id),['fx']);
+  const {createDungeonMap}=await import('../js/core/dungeon.js');
+  const {dungeonRoomDecor,dungeonObjectVisionWalls}=await import('../js/core/map-objects.js');
+  const dungeon=createDungeonMap('boss').dungeon, room=dungeon.rooms[0], decorations=dungeonRoomDecor(room);
+  const index=decorations.findIndex(item=>item.name==='column-whole');assert.ok(index>=0);
+  const before=dungeonObjectVisionWalls(dungeon).length;room.removedDecor=[index];assert.equal(dungeonObjectVisionWalls(dungeon).length,before-4);
+  const snap=buildExposure({maps:[{id:'d',dungeon,props:[],tokens:[]}]}).maps[0];assert.deepEqual(snap.dungeon.rooms[0].removedDecor,[index]);
+});
+
+await test('состояния: все эффекты, движение, положение и синхронизация', async () => {
+  const {ACTION_CONDITIONS}=await import('../js/core/map-actions.js');
+  const {CONDITION_VISUALS,drawTokenConditions,tokenIsProne,tokenIsInvisible,applyHeroConditions,applyTokenConditions}=await import('../js/core/token-conditions.js');
+  assert.deepEqual([...ACTION_CONDITIONS].sort(),Object.keys(CONDITION_VISUALS).sort());
+  const draw=(time,reduced=false)=>{const ops=[];const ctx=new Proxy({}, {get:(_,k)=>k==='measureText'?()=>({width:20}):(...args)=>ops.push([k,...args]),set:()=>true});drawTokenConditions(ctx,{conditions:['Отравлен','Ошеломлён']},50,50,40,time,null,reduced);return ops;};
+  assert.notDeepEqual(draw(100),draw(1100),'частицы движутся независимо');
+  assert.deepEqual(draw(100,true),draw(1100,true),'уменьшение движения фиксирует кадр');
+  assert.equal(tokenIsProne({conditions:['Сбит с ног']}),true);assert.equal(tokenIsInvisible({conditions:['Невидим']}),true);
+  const a={id:'a',type:'player',refId:'h',conditions:[]}, b={id:'b',type:'player',refId:'h',conditions:[]}, other={id:'x',type:'npc',refId:'h',conditions:[]};
+  const c={heroes:[{id:'h',conditions:[]}],maps:[{tokens:[a,other]},{tokens:[b]}],initiative:[{heroId:'h',conditions:[]},{tokenId:'x',conditions:[]}]};
+  const changed=applyHeroConditions(c,'h',['Отравлен','Сбит с ног']);assert.equal(changed.maps,true);assert.deepEqual(a.conditions,b.conditions);assert.deepEqual(c.initiative[0].conditions,a.conditions);assert.deepEqual(other.conditions,[]);
+  applyTokenConditions(c,other,['Испуган']);assert.deepEqual(other.conditions,['Испуган']);assert.deepEqual(c.initiative[1].conditions,['Испуган']);assert.deepEqual(a.conditions,['Отравлен','Сбит с ног']);
+  const {Room,buildExposure,sanitizeHeroPatch}=await import('../server-room.mjs');const room=new Room(()=>{});room.campaign=c;room.applyHeroPatch('h',sanitizeHeroPatch({conditions:['Невидим',{},3]}));
+  assert.deepEqual(a.conditions,['Невидим']);assert.deepEqual(b.conditions,['Невидим']);
+  const exposed=buildExposure({maps:[{tokens:[a,{id:'hidden',hidden:true,conditions:['Отравлен']}]}]}).maps[0];
+  assert.deepEqual(exposed.tokens[0].conditions,['Невидим']);assert.equal(exposed.tokens.length,1);
+  const sw=fs.readFileSync(path.join(ROOT,'sw.js'),'utf8');assert.ok(sw.includes('./js/core/token-conditions.js')&&sw.includes('./assets/img/effects/condition-poison-bubbles.webp'));
 });
 
 console.log(`\n${failed ? '✗' : '✓'} ${passed} прошло, ${failed} провалилось`);

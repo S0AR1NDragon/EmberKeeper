@@ -1002,6 +1002,17 @@ textarea.autosize { resize: none; overflow: hidden; min-height: 64px; }
   .lib-detail .detail { padding: 18px 18px 48px; }
   .class-table-hint { flex-basis: 100%; }
 }
+/* Свои существа используют ту же двухколоночную раскладку и мобильный
+   переход к статье, что и остальная библиотека. */
+.homebrew-cats-label { flex: none; padding: 0 7px; color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; white-space: nowrap; }
+.homebrew-filters { display: block; padding: 14px 12px 12px; border-bottom: 1px solid var(--line-soft); }
+.homebrew-filters .searchbox { width: 100%; }
+.homebrew-filters .row { flex-wrap: wrap; gap: 8px; }
+.homebrew-page .monster-title-row > div:not(.monster-cr) { min-width: 0; overflow-wrap: anywhere; }
+.homebrew-page .monster-portrait-controls { min-width: min(180px, 100%); }
+@media (max-width: 760px) {
+  .homebrew-cats-label { display: none; }
+}
 .class-table-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 .class-table-hint { margin-right: 5px; }
 .class-table-arrow { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: var(--panel); cursor: pointer; }
@@ -1380,3 +1391,34 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .map-action-result { padding:10px; border:1px solid var(--line-soft); border-radius:9px; background:var(--bg-2); }
 .map-action-result .grid { gap:8px; margin-top:8px; }
 .map-action-modal [hidden] { display: none !important; }
+
+/* Рамка фишки в листе героя и в приложении игрока. */
+.hero-frame-control { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.hero-frame-heading { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.hero-frame-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 8px; }
+.hero-frame-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
+.hero-frame-fields input, .hero-frame-fields select { box-sizing: border-box; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); font: inherit; }
+.hero-frame-fields input { width: 58px; padding: 3px; cursor: pointer; }
+.hero-frame-fields select { min-width: 180px; max-width: 100%; padding: 0 10px; }
+.hero-frame-hint { margin-top: 7px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+
+/* Настройки: компактные самостоятельные разделы и группы. */
+.settings-grid > div:first-child { align-self: start; position: sticky; top: 12px; }
+.settings-look { display: grid; gap: 10px; background: transparent; border: 0; padding: 0 !important; box-shadow: none; }
+.settings-group { min-width: 0; padding: 0 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.settings-group > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 0; }
+.settings-group > summary::-webkit-details-marker { display: none; }
+.settings-group > summary::after { content: '+'; color: var(--accent); font-size: 22px; line-height: 1; }
+.settings-group[open] > summary::after { content: '−'; }
+.settings-group > summary strong, .settings-group > summary small { display: block; }
+.settings-group > summary small { margin-top: 3px; color: var(--ink-2); font-size: 12px; }
+.settings-group[open] { padding-bottom: 16px; }
+.settings-group > .kicker:first-of-type { margin-top: 4px; }
+.update-auto-setting { display: flex; align-items: flex-start; gap: 10px; margin-top: 16px; cursor: pointer; }
+.update-auto-setting input { margin-top: 4px; accent-color: var(--accent); }
+.update-auto-setting span span { display: block; margin-top: 3px; }
+@media (max-width: 860px) {
+  .settings-grid > div:first-child { position: static; min-width: 0; }
+  #setNav { display: flex; flex-direction: row; overflow-x: auto; padding-bottom: 5px; }
+  #setNav .btn { white-space: nowrap; flex: 0 0 auto; }
+}

@@ -549,6 +549,7 @@ export function newToken(partial = {}) {
     hidden: false,
     locked: false,
     dead: false,
+    conditions: [],
     elevation: 0,
     ...partial,
   };
@@ -573,8 +574,9 @@ export function newProp(partial = {}) {
     icon: 'chest',
     name: 'Сундук',
     color: '#b08948',
-    alwaysVisible: false,
+    alwaysVisible: true,
     hidden: false,
+    hp: 1, maxHp: 1,
     notes: '',
     ...partial,
   };

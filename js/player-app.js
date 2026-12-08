@@ -19,6 +19,8 @@ import { requireLicense, createLicensePanel } from './core/license.js';
 import { rollFormula, describeRoll, diceSoundControl, diceAppearanceControl } from './features/dice.js';
 import { loadDiceAppearance } from './core/dice-styles.js';
 import { diceFromResult, showDiceRoll, rollId } from './core/dice-visual.js';
+import { heroFrameSettings } from './core/token-art.js';
+import { heroFrameControls } from './features/hero-frame.js';
 
 /* ================= состояние ================= */
 
@@ -427,8 +429,9 @@ function renderActive() {
   const title = document.getElementById('pa-title');
   const titles = { sheet: S.me?.name || 'Мой герой', dice: 'Кости', table: 'Стол', lib: 'Библиотека', chat: 'Чат' };
   if (title) title.textContent = titles[tab] || 'EmberKeeper';
-  // уходя с «Стола», гасим карту: иначе она держит слушатели и дёргает отрисовку
-  if (tab !== 'table' && S.mapView) { try { S.mapView(); } catch {} S.mapView = null; S.mapRedraw = null; }
+  // При каждом полном обновлении вкладки освобождаем старый холст:
+  // иначе анимированные состояния продолжают жить в отсоединённом DOM.
+  if (S.mapView) { try { S.mapView(); } catch {} S.mapView = null; S.mapRedraw = null; }
 
   if (tab === 'sheet') return renderSheet(main);
   if (tab === 'dice') return renderDice(main);
@@ -499,6 +502,8 @@ function renderSheet(main) {
       ),
     ),
   ));
+
+  nodes.push(heroFrameControls(heroFrameSettings(h,S.maps), patch => updateHero(patch)));
 
   // хиты — главное, что трогают в бою
   nodes.push(el('div', { class: 'pa-hp-block' },
@@ -859,7 +864,7 @@ function renderTable(main) {
     const mapBox = el('div', { class: 'pa-stage-card' });
     nodes.push(section('Карта', mapBox));
     // карту рисуем после вставки в DOM: до этого у полотна нет размеров
-    setTimeout(() => renderMap(mapBox), 0);
+    setTimeout(() => { if (S.tab === 'table' && mapBox.isConnected) renderMap(mapBox); }, 0);
   }
 
   // раздатки от мастера — первым делом

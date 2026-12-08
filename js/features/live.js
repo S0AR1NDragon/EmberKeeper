@@ -7,8 +7,10 @@ import { el, icon } from '../core/util.js';
 import { btn, toast, toastOk, toastWarn, openModal, field, input, copy } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { publicClocks } from '../core/clocks.js';
-import { linkedTokenImage } from '../core/token-art.js';
+import { linkedTokenImage, sanitizeHeroFramePatch, applyHeroFrameToTokens } from '../core/token-art.js';
+import { applyHeroConditions } from '../core/token-conditions.js';
 import { showDiceRoll } from '../core/dice-visual.js';
+import { objectVisionWalls, dungeonObjectVisionWalls } from '../core/map-objects.js';
 
 
 const LAN_KEY = 'emberkeeper.lan';
@@ -45,10 +47,11 @@ export function campaignSnapshot() {
     activeMapId: c.meta.activeMapId || null,
     maps: (c.maps || []).map((m) => ({
       id: m.id, name: m.name, cols: m.cols, rows: m.rows,
-      dungeon: m.dungeon ? { cells: m.dungeon.cells, rooms: (m.dungeon.rooms || []).map(({ module, cells, art, variant }) => ({ module, cells, art, ...(Number.isInteger(variant) ? {variant} : {}) })), collapses: m.dungeon.collapses || [] } : null,
+      dungeon: m.dungeon ? { cells: m.dungeon.cells, rooms: (m.dungeon.rooms || []).map(({ module, cells, art, variant, removedDecor }) => ({ module, cells, art, ...(Number.isInteger(variant) ? {variant} : {}), ...(Array.isArray(removedDecor) ? {removedDecor} : {}) })), collapses: m.dungeon.collapses || [] } : null,
       gridSize: m.gridSize, feetPerCell: m.feetPerCell, gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: m.fogOn, visionMode: m.visionMode, playerLight: m.playerLight,
-      walls: m.walls, fog: m.fog, explored: m.explored,
+      walls: m.walls, visionWalls: [...objectVisionWalls(m.props || []), ...dungeonObjectVisionWalls(m.dungeon)], fog: m.fog, explored: m.explored,
+      lingeringEffects: m.lingeringEffects || [],
       tokens: (m.tokens || []).map(t => ({ ...t, image: linkedTokenImage(t, c) })), props: m.props, templates: m.templates,
       background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
       bgOffsetX: m.bgOffsetX || 0, bgOffsetY: m.bgOffsetY || 0,
@@ -62,14 +65,14 @@ export function campaignSnapshot() {
 export function projectionSnapshot(snapshot = campaignSnapshot()) {
   if (!snapshot) return null;
   const meta = snapshot.meta || {};
-  const allowedToken = ['id','name','type','x','y','cells','color','role','frameColor','frameStyle','specialFrame','remainsStyle','remainsFlip','remainsRotation','auraOn','auraAnimated','auraDashed','auraDashOpacity','auraOpacity','auraFt','auraColor','auraStyle','hp','maxHp','dead','visionFt','lightOn','lightFt','rotation','imgScale','flipX','flipY','image','alwaysVisible'];
+  const allowedToken = ['id','name','type','x','y','cells','color','role','frameColor','frameStyle','specialFrame','remainsStyle','remainsFlip','remainsRotation','auraOn','auraAnimated','auraDashed','auraDashOpacity','auraOpacity','auraFt','auraColor','auraStyle','hp','maxHp','dead','visionFt','lightOn','lightFt','rotation','imgScale','flipX','flipY','image','alwaysVisible','conditions'];
   const safeToken = t => Object.fromEntries(allowedToken.filter(key => t[key] !== undefined).map(key => [key, t[key]]));
   return {
     meta: { name: meta.name, round: meta.round, activeCombatantId: meta.activeCombatantId, clocks: meta.clocks || [], handouts: (meta.handouts || []).filter(h => h.shared) },
     heroes: (snapshot.heroes || []).map(h => ({ id: h.id, name: h.name, klass: h.klass, level: h.level, race: h.race, portrait: h.portrait, hp: h.hp, maxHp: h.maxHp, ac: h.ac })),
     initiative: (snapshot.initiative || []).filter(x => !x.hidden).map(({ id, name, init, hp, maxHp, conditions }) => ({ id, name, init, hp, maxHp, conditions })),
     relations: snapshot.relations || null, scenes: snapshot.scenes || [], activeMapId: snapshot.activeMapId,
-    maps: (snapshot.maps || []).map(m => ({ ...m, tokens: (m.tokens || []).filter(t => !t.hidden).map(safeToken), props: (m.props || []).filter(p => !p.hidden && p.alwaysVisible).map(({ id, x, y, cells, icon, image, color, frameColor, frameStyle, rotation, alwaysVisible }) => ({ id, x, y, cells, icon, image, color, frameColor, frameStyle, rotation, alwaysVisible })), templates: (m.templates || []).filter(t => !t.hidden) })),
+    maps: (snapshot.maps || []).map(m => ({ ...m, tokens: (m.tokens || []).filter(t => !t.hidden).map(safeToken), props: (m.props || []).filter(p => !p.hidden && p.alwaysVisible).map(({ id, x, y, cells, icon, image, color, frameColor, frameStyle, rotation, alwaysVisible, objectKind, hp, maxHp, blocksVision, open }) => ({ id, x, y, cells, icon, image, color, frameColor, frameStyle, rotation, alwaysVisible, objectKind, hp, maxHp, blocksVision, open })), templates: (m.templates || []).filter(t => !t.hidden), lingeringEffects: (m.lingeringEffects || []).filter(e => !e.hidden).map(({id,label,type,area,enabled})=>({id,label,type,area,enabled})) })),
   };
 }
 
@@ -84,14 +87,19 @@ export function applyHeroPatch(heroId, patch) {
   const hero = c.heroes.find((h) => h.id === heroId);
   if (!hero) return false;
   let changed = false;
+  const framePatch = sanitizeHeroFramePatch(patch);
   for (const [k, v] of Object.entries(patch)) {
-    if (k === 'id') continue;
+    if (k === 'id' || ((k === 'frameColor' || k === 'frameStyle') && !(k in framePatch))) continue;
     if (JSON.stringify(hero[k]) === JSON.stringify(v)) continue;
     hero[k] = v;
     changed = true;
   }
-  if (!changed) return false;
-  c.saveHeroes();
+  const conditionChanges = Array.isArray(patch.conditions) ? applyHeroConditions(c,heroId,patch.conditions) : {maps:false,initiative:false};
+  const mapsChanged = applyHeroFrameToTokens(c.maps,heroId,framePatch) || conditionChanges.maps;
+  if(conditionChanges.initiative){c.saveInitiative();bus.emit('init:changed');}
+  if (!changed && !mapsChanged) return false;
+  if (changed) c.saveHeroes();
+  if (mapsChanged) { c.saveMaps(); bus.emit('map:changed'); for (const map of c.maps || []) bus.emit('map:external',map); }
   bus.emit('hero:changed', hero);
   toast(`Лист обновлён: ${hero.name}`, { type: 'ok', ms: 1600 });
   return true;

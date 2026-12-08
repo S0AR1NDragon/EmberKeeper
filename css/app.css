@@ -1010,3 +1010,9 @@ body > .dice3d-overlay { position: fixed; z-index: 3000; }
 .dice-texture-choice.selected { border-color: var(--accent,#df985d); box-shadow: inset 0 0 0 1px var(--accent,#df985d); }
 .dice-texture-choice:focus-visible { outline: 2px solid var(--accent,#df985d); outline-offset: 2px; }
 .dice-texture-swatch { display: block; width: 42px; height: 30px; border-radius: 8px; border: 1px solid #ffffff70; box-shadow: inset 0 2px 4px #fff6, inset 0 -3px 5px #0006; }
+
+.update-notice { position: fixed; z-index: 90; right: 18px; bottom: max(18px, env(safe-area-inset-bottom)); width: min(390px, calc(100vw - 28px)); display: flex; gap: 10px; align-items: center; padding: 13px; border: 1px solid var(--accent); border-radius: 12px; background: var(--panel); box-shadow: 0 8px 32px #0008; }
+.update-notice-text { flex: 1; min-width: 0; }
+.update-notice-text strong, .update-notice-text span { display: block; }
+.update-notice-text span { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
+@media (max-width: 700px) { .update-notice { right: 14px; bottom: max(75px, env(safe-area-inset-bottom)); } }

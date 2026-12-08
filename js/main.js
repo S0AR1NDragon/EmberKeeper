@@ -600,17 +600,11 @@ async function bootApp() {
   }, Math.max(0, 260 - dt));
   console.log(`%cEmberKeeper готов за ${dt} мс`, 'color:#f0c27b;font-weight:bold');
 
-  // обновления: тихая проверка (не чаще раза в час), окно — один раз на версию
+  // Фоновая проверка не мешает работе; настройка хранится локально.
   try {
     const ui = await import('./features/updater-ui.js');
-    window.__openUpdater = ui.openUpdaterFor;   // кнопки меню и настроек зовут это
-    const info = await ui.autoCheck();
-    // подпись в настройках: когда проверяли в последний раз
-    const mark = document.getElementById('updateState');
-    if (mark) mark.textContent = info?.newer
-      ? `Доступна версия ${info.latest} — нажмите «Проверить обновление»`
-      : info?.offline ? 'Проверить не удалось: нет связи с GitHub (работа офлайн продолжается)'
-        : `Последняя проверка: ${new Date().toLocaleTimeString('ru-RU')} — обновлений нет`;
+    window.__openUpdater = ui.openUpdaterFor;
+    ui.startAutoUpdates();
   } catch (e) { console.warn('проверка обновлений', e); }
 }
 

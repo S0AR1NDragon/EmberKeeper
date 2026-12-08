@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.29-cast-range-projectile-speed-58';
+const VERSION = 'emberkeeper-v1.11.30-token-conditions-69';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -25,6 +25,8 @@ const SHELL_FILES = [
   './js/main.js',
   './js/core/util.js',
   './js/core/token-art.js',
+  './js/core/token-conditions.js',
+  './js/core/map-objects.js',
   './js/core/dice-visual.js',
   './js/core/dice-data.js',
   './js/core/dice-styles.js',
@@ -43,6 +45,8 @@ const SHELL_FILES = [
   './assets/img/effects/sigil-spark.webp',
   './assets/img/effects/blossom-vortex.webp',
   './assets/img/effects/fire-blast.webp',
+  './assets/img/effects/fire-explosion-core.webp',
+  './assets/img/effects/fire-explosion-front.webp',
   './assets/img/effects/frost-blast.webp',
   './assets/img/effects/death-blast.webp',
   './assets/img/effects/smoke-plume.webp',
@@ -61,6 +65,7 @@ const SHELL_FILES = [
   './assets/img/effects/bolt-necrotic.webp',
   './assets/img/effects/acid-droplet.webp',
   './assets/img/effects/poison-vapor.webp',
+  './assets/img/effects/condition-poison-bubbles.webp',
   './assets/img/effects/necrotic-wisp.webp',
   './assets/img/effects/bolt-radiant.webp',
   './assets/img/effects/bolt-force.webp',
@@ -118,6 +123,22 @@ const SHELL_FILES = [
   './assets/img/effects/cone-piercing.webp',
   './assets/img/effects/cone-slashing.webp',
   './assets/img/effects/cone-healing.webp',
+  './assets/img/effects/ground-embers.webp',
+  './assets/img/effects/ground-flames.webp',
+  './assets/img/effects/holy-ground.webp',
+  './assets/img/effects/lasting-frost.webp',
+  './assets/img/effects/lasting-lightning.webp',
+  './assets/img/effects/lasting-nature.webp',
+  './assets/img/effects/lasting-acid.webp',
+  './assets/img/effects/lasting-necrotic.webp',
+  './assets/img/effects/lasting-poison.webp',
+  './assets/img/effects/lasting-thunder.webp',
+  './assets/img/effects/lasting-force.webp',
+  './assets/img/effects/lasting-psychic.webp',
+  './assets/img/effects/lasting-magic.webp',
+  './assets/img/effects/lasting-bludgeoning.webp',
+  './assets/img/effects/lasting-piercing.webp',
+  './assets/img/effects/lasting-slashing.webp',
   './assets/img/encounters/city-street.jpg',
   './assets/img/encounters/alley.jpg',
   './assets/img/encounters/sewer.jpg',
@@ -224,6 +245,7 @@ const SHELL_FILES = [
   './js/features/initiative.js',
   './js/features/table.js',
   './js/features/heroes.js',
+  './js/features/hero-frame.js',
   './js/features/npcs.js',
   './js/features/relations.js',
   './js/features/assistant.js',

@@ -177,6 +177,7 @@ export const settings = {
     lastMode: 'explorer',
     showGrid: true,
     confirmDelete: true,
+    autoUpdateCheck: true,
     fontScale: 1,
     tableScale: 1,
   },

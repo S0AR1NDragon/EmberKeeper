@@ -33,6 +33,29 @@ export const FRAME_STYLES = [
   { value: 'stone', label: 'Древний камень' },
   { value: 'crystal', label: 'Магический кристалл' },
 ];
+// Настройка рамки листа применяется только к связанным фишкам героя.
+export function sanitizeHeroFramePatch(patch) {
+  const out={};
+  if(typeof patch?.frameColor==='string' && /^#[0-9a-f]{6}$/i.test(patch.frameColor))out.frameColor=patch.frameColor;
+  if(FRAME_STYLES.some(style=>style.value===patch?.frameStyle))out.frameStyle=patch.frameStyle;
+  return out;
+}
+export function heroFrameSettings(hero,maps=[]) {
+  const token=(Array.isArray(maps)?maps:[]).flatMap(map=>map?.tokens||[]).find(t=>t.type==='player'&&t.refId===hero?.id);
+  const own=sanitizeHeroFramePatch(hero),legacy=sanitizeHeroFramePatch(token);
+  const fallback=/^#[0-9a-f]{6}$/i.test(hero?.color||'')?hero.color:'#d99b4a';
+  return {frameColor:own.frameColor||legacy.frameColor||(/^#[0-9a-f]{6}$/i.test(token?.color||'')?token.color:fallback),frameStyle:own.frameStyle||legacy.frameStyle||'metal'};
+}
+export function applyHeroFrameToTokens(maps,heroId,patch) {
+  if(!heroId)return false;
+  const values=sanitizeHeroFramePatch(patch);let changed=false;
+  for(const map of Array.isArray(maps)?maps:[])for(const token of map?.tokens||[]){
+    if(token.type!=='player'||token.refId!==heroId)continue;
+    for(const [key,value] of Object.entries(values))if(token[key]!==value){token[key]=value;changed=true;}
+  }
+  return changed;
+}
+
 export const SPECIAL_FRAMES = [
   { value: 'none', label: 'Без особой рамки', shape: null },
   { value: 'boss-dragon', label: 'Босс · Драконий металл', shape: 'circle' },

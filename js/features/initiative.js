@@ -7,12 +7,11 @@ import { el, icon, clamp, uid, debounce } from '../core/util.js';
 
 import { btn, iconBtn, toast, toastOk, toastWarn, openModal, confirmDialog, promptDialog, field, input, emptyState, contextMenu, chips } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
+import { ACTION_CONDITIONS } from '../core/map-actions.js';
+import { applyHeroConditions, applyTokenConditions } from '../core/token-conditions.js';
 import { quickRoll } from './dice.js';
 
-const CONDITIONS = [
-  'Испуган', 'Отравлен', 'Ошеломлён', 'Сбит с ног', 'Схвачен', 'Невидим', 'Ослеплён',
-  'Замедлен', 'Очарован', 'Без сознания', 'Парализован', 'Окаменел', 'Истощён',
-];
+const CONDITIONS = ACTION_CONDITIONS;
 
 export function renderInitiative(view, header) {
   const c = App.c;
@@ -293,7 +292,10 @@ export function renderInitiative(view, header) {
         cb.conditions = cb.conditions || [];
         if (cb.conditions.includes(cd)) cb.conditions = cb.conditions.filter(x => x !== cd);
         else cb.conditions.push(cd);
-        c.saveInitiative(); drawList();
+        const token=(c.maps||[]).flatMap(m=>m.tokens||[]).find(t=>t.id===cb.tokenId);
+        const result=token ? applyTokenConditions(c,token,cb.conditions) : cb.heroId ? applyHeroConditions(c,cb.heroId,cb.conditions) : null;
+        if(result?.maps){c.saveMaps();bus.emit('map:changed');}if(result?.heroes){c.saveHeroes();bus.emit('hero:changed');}
+        c.saveInitiative(); bus.emit('init:changed'); drawList();
       },
     })));
   }

@@ -19,12 +19,12 @@ export function renderBestiary(view, header) {
   const c = App.c;
   const state = { q: '', type: '', onlyMine: false, selected: header.params?.id || null };
 
-  const listHost = el('div', { class: 'lib-list' });
+  const listHost = el('div', { class: 'lib-list', tabindex: '0', 'aria-label': 'Список своих существ' });
   const detailHost = el('section', { class: 'lib-detail' });
   const mid = el('div', { class: 'lib-mid' },
-    el('div', { class: 'lib-filters' },
+    el('div', { class: 'lib-filters homebrew-filters' },
       el('div', { class: 'searchbox' }, icon('search'),
-        input('', { placeholder: 'Имя, тип, ОП…', oninput: (e) => { state.q = e.target.value; drawList(); } })),
+        input('', { 'aria-label': 'Поиск своих существ', placeholder: 'Имя, тип, ОП…', oninput: (e) => { state.q = e.target.value; drawList(); } })),
       el('div', { class: 'row tight', style: { marginTop: '7px' } },
         el('label', { class: 'check' },
           el('input', { type: 'checkbox', onchange: (e) => { state.onlyMine = e.target.checked; drawList(); } }),
@@ -38,9 +38,14 @@ export function renderBestiary(view, header) {
   );
 
   // левая навигация по типам
-  const typeNav = el('aside', { class: 'lib-cats' });
-  const layout = el('div', { class: 'lib-layout', style: { gridTemplateColumns: '168px 320px minmax(0,1fr)' } }, typeNav, mid, detailHost);
-  view.replaceChildren(el('div', { class: 'page lib-page' }, layout));
+  const typeNav = el('nav', { class: 'lib-cats', 'aria-label': 'Типы своих существ' });
+  const backButton = el('button', { class: 'lib-back', onclick: () => { page.classList.remove('is-reading'); listHost.focus(); } },
+    icon('chevron-left'), 'К списку');
+  const layout = el('div', { class: 'lib-layout' }, typeNav, mid,
+    el('div', { class: 'lib-reading' }, backButton, detailHost));
+  const page = el('div', { class: 'page lib-page homebrew-page' }, layout);
+  view.replaceChildren(page);
+  if (state.selected) page.classList.add('is-reading');
 
   header.replaceChildren(
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Бестиарий'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'свои существа')),
@@ -62,19 +67,16 @@ export function renderBestiary(view, header) {
   function drawTypeNav() {
     const mine = c.homebrew || [];
     typeNav.replaceChildren(
-      el('div', { class: 'kicker', style: { padding: '0 8px 8px' } }, 'Мои монстры'),
-      el('button', { class: 'lib-cat' + (state.type === '' ? ' on' : ''), onclick: () => { state.type = ''; drawTypeNav(); drawList(); } },
+      el('span', { class: 'homebrew-cats-label' }, 'Мои монстры'),
+      el('button', { class: 'lib-cat' + (state.type === '' ? ' on' : ''), onclick: () => { state.type = ''; page.classList.remove('is-reading'); drawTypeNav(); drawList(); } },
         icon('skull'), el('span', { class: 'l' }, 'Все'), el('span', { class: 'n' }, String(mine.length))),
       ...MT.map(t => {
         const n = mine.filter(m => m.mt === t).length;
         return el('button', {
           class: 'lib-cat' + (state.type === t ? ' on' : ''),
-          onclick: () => { state.type = t; drawTypeNav(); drawList(); },
+          onclick: () => { state.type = t; page.classList.remove('is-reading'); drawTypeNav(); drawList(); },
         }, icon('skull'), el('span', { class: 'l' }, t), el('span', { class: 'n' }, String(n)));
       }),
-      el('div', { class: 'divider' }),
-      el('div', { class: 'tiny faint', style: { padding: '0 8px' } },
-        'Свои монстры живут в кампании, экспортируются вместе с ней и доступны на карте и в инициативе.'),
     );
   }
 
@@ -91,6 +93,7 @@ export function renderBestiary(view, header) {
   function drawList() {
     const list = filtered();
     if (!list.length) {
+      state.selected = null; page.classList.remove('is-reading'); drawDetail();
       listHost.replaceChildren(emptyState({
         icon: 'skull', title: 'Пусто',
         text: 'Создайте своего монстра или измените официального через «Своя версия» в библиотеке.',
@@ -98,15 +101,16 @@ export function renderBestiary(view, header) {
       }));
       return;
     }
+    if (!list.some(m => m.id === state.selected)) { state.selected = list[0].id; detailHost.scrollTop = 0; drawDetail(); }
     listHost.replaceChildren(...list.map(m => el('button', {
       class: 'lib-item' + (state.selected === m.id ? ' on' : ''),
-      onclick: () => { state.selected = m.id; drawList(); drawDetail(); },
+      'aria-current': state.selected === m.id ? 'true' : null,
+      onclick: () => { state.selected = m.id; detailHost.scrollTop = 0; page.classList.add('is-reading'); drawList(); drawDetail(); },
     },
       el('div', { class: 't' }, m.n || 'Без имени'),
       el('div', { class: 's' }, ['ОП ' + (m.cr || '—'), m.mt, m.size].filter(Boolean).join(' · ')),
       m.from ? el('div', { class: 'e' }, 'версия «' + m.from + '»') : null,
     )));
-    if (!state.selected && list[0]) { state.selected = list[0].id; drawDetail(); }
   }
 
   function drawDetail() {
@@ -202,7 +206,6 @@ export function renderBestiary(view, header) {
   drawTypeNav();
   drawList();
   drawDetail();
-  view.classList.remove('no-scroll');
 
   return { destroy() { view.classList.remove('no-scroll'); } };
 }

@@ -78,6 +78,7 @@ const CAMPAIGN = {
   ],
   initiative: [{ id: 'i1', name: 'Гоблин', init: 15, hp: 5, maxHp: 7 }],
   scenes: [{ id: 's1', name: 'Таверна', title: 'Таверна', text: 'Пахнет элем' }],
+  activeMapId:'m1', maps:[{id:'m1',cols:20,rows:20,gridSize:50,tokens:[{id:'tA',type:'player',refId:'heroA',x:1,y:1,frameColor:'#123456',frameStyle:'wood'},{id:'tB',type:'player',refId:'heroB',x:2,y:1,frameColor:'#abcdef',frameStyle:'stone'}]},{id:'m2',cols:20,rows:20,gridSize:50,tokens:[{id:'tA2',type:'player',refId:'heroA',x:2,y:2}]}],
 };
 
 const master = new WebSocket(`ws://127.0.0.1:${PORT}/ws?role=dm&code=${INVITE}`);
@@ -97,6 +98,10 @@ const w = dom.window;
 w.indexedDB = indexedDB;
 w.IDBKeyRange = IDBKeyRange;
 w.matchMedia = () => ({ matches: false, addEventListener() { }, removeEventListener() { } });
+w.ResizeObserver = class { observe() {} disconnect() {} unobserve() {} };
+w.HTMLCanvasElement.prototype.getContext = () => new Proxy({}, {
+  get: (_, k) => k === 'createLinearGradient' || k === 'createRadialGradient' || k === 'createPattern' ? () => ({addColorStop(){}}) : k === 'measureText' ? () => ({width:10}) : () => {}, set: () => true,
+});
 w.WebSocket = WebSocket;
 w.fetch = (u, o) => fetch(new URL(u, `http://127.0.0.1:${PORT}`), o);
 const errors = [];
@@ -104,7 +109,7 @@ w.addEventListener('error', (e) => errors.push(e.message));
 
 for (const g of ['window', 'document', 'navigator', 'location', 'localStorage', 'HTMLElement', 'Element', 'Node',
   'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'getComputedStyle', 'requestAnimationFrame',
-  'matchMedia', 'indexedDB', 'IDBKeyRange', 'Blob', 'URL', 'URLSearchParams', 'structuredClone', 'WebSocket', 'fetch']) {
+  'matchMedia', 'ResizeObserver', 'indexedDB', 'IDBKeyRange', 'Blob', 'URL', 'URLSearchParams', 'structuredClone', 'WebSocket', 'fetch']) {
   if (w[g] !== undefined && globalThis[g] === undefined) {
     try { Object.defineProperty(globalThis, g, { value: w[g], configurable: true, writable: true }); } catch { }
   }
@@ -203,6 +208,36 @@ master.addEventListener('message', (ev) => {
     const msg = JSON.parse(ev.data);
     if (msg.type === 'hero:changed' && msg.patch?.hp !== undefined) received = msg;
   } catch { }
+});
+
+await test('игрок меняет цвет и материал рамки в листе, изменения доходят до карт и мастера', async () => {
+  let changes=[];
+  const onMessage=ev=>{const msg=JSON.parse(ev.data);if(msg.type==='hero:changed' && (msg.patch?.frameColor||msg.patch?.frameStyle))changes.push(msg);};
+  master.addEventListener('message',onMessage);
+  const color=w.document.querySelector('[aria-label="Цвет рамки фишки"]');
+  const material=w.document.querySelector('[aria-label="Материал рамки фишки"]');
+  assert(color?.value==='#123456'&&material?.value==='wood','существующая рамка не показана');
+  color.value='#2a7bc1';color.dispatchEvent(new w.Event('change'));
+  await wait(500);
+  const selector=w.document.querySelector('[aria-label="Материал рамки фишки"]');selector.value='crystal';selector.dispatchEvent(new w.Event('change'));
+  await wait(700);
+  assert(changes.some(m=>m.heroId==='heroA'&&m.patch.frameColor==='#2a7bc1')&&changes.some(m=>m.patch.frameStyle==='crystal'),'мастер не получил правки рамки');
+  assert(S.me.frameColor==='#2a7bc1'&&S.me.frameStyle==='crystal','лист не сохранил настройки');
+  const a=S.maps.find(m=>m.id==='m1')?.tokens.find(t=>t.id==='tA'),a2=S.maps.find(m=>m.id==='m2')?.tokens.find(t=>t.id==='tA2'),b=S.maps.find(m=>m.id==='m1')?.tokens.find(t=>t.id==='tB');
+  assert(a?.frameColor==='#2a7bc1'&&a.frameStyle==='crystal'&&a2?.frameColor==='#2a7bc1'&&a2.frameStyle==='crystal','фишки героя не обновились');
+  assert(b?.frameColor==='#abcdef'&&b.frameStyle==='stone','затронута чужая фишка');
+  master.removeEventListener('message',onMessage);
+});
+
+await test('состояния героя синхронизируются с фишками и мастером по LAN', async () => {
+  let change;const handler=ev=>{const msg=JSON.parse(ev.data);if(msg.type==='hero:changed' && msg.patch?.conditions)change=msg;};master.addEventListener('message',handler);
+  w.__pa.updateHero({conditions:['Отравлен','Сбит с ног']});
+  await wait(800);master.removeEventListener('message',handler);
+  assert(change?.heroId==='heroA' && change.patch.conditions.includes('Отравлен'),'мастер не получил состояние');
+  assert(S.me.conditions?.includes('Сбит с ног'),'состояние не вернулось в лист');
+  const a=S.maps.find(m=>m.id==='m1')?.tokens.find(t=>t.id==='tA'),a2=S.maps.find(m=>m.id==='m2')?.tokens.find(t=>t.id==='tA2'),b=S.maps.find(m=>m.id==='m1')?.tokens.find(t=>t.id==='tB');
+  assert(a?.conditions?.includes('Отравлен')&&a2?.conditions?.includes('Сбит с ног'),'состояния не дошли до карт');
+  assert(!b?.conditions?.includes('Отравлен'),'состояние применилось к чужому герою');
 });
 
 await test('правка хитов на телефоне доходит до мастера', async () => {

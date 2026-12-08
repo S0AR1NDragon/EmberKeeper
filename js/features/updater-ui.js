@@ -8,6 +8,7 @@
 import { el, icon } from '../core/util.js';
 import { btn, openModal, toastErr, toastOk } from '../core/ui.js';
 import * as up from '../core/updater.js';
+import { settings } from '../core/db.js';
 
 export async function openUpdater({ force = false, preloaded = null } = {}) {
   const ctx = await up.appContext();
@@ -98,6 +99,8 @@ export async function openUpdater({ force = false, preloaded = null } = {}) {
     state.info = null; draw();
     state.info = await up.checkForUpdate({ force });
     window.__updateInfo = state.info;
+    updateStatus(state.info);
+    if (!state.info?.newer) document.getElementById('update-notice')?.remove();
     draw();
   }
 
@@ -124,18 +127,54 @@ export function openUpdaterFor(info, opts = {}) {
   return openUpdater({ preloaded: info, ...opts });
 }
 
-/** Проверка при запуске: тихо, без окон, если нет новее или уже предлагали. */
+let dismissedVersion = '';
+let checking = null;
+let autoTimer = null;
+
+function updateStatus(info) {
+  const mark = document.getElementById('updateState');
+  if (mark) mark.textContent = info?.newer ? `Доступна версия ${info.latest}` : info?.offline
+    ? 'Не удалось проверить: нет связи с GitHub'
+    : info ? `Последняя проверка: ${new Date(info.at).toLocaleTimeString('ru-RU')} — обновлений нет` : 'Автоматическая проверка отключена';
+}
+
+function showUpdateNotice(info) {
+  document.getElementById('update-notice')?.remove();
+  if (!info?.newer || dismissedVersion === info.latest || settings.get('autoUpdateCheck') === false) return;
+  const notice = el('div', { class: 'update-notice', id: 'update-notice', role: 'status' },
+    el('div', { class: 'update-notice-text' }, el('strong', {}, 'Вышло обновление'), el('span', {}, `Доступна версия ${info.latest}`)),
+    btn('Обновить', { cls: 'primary', size: 'sm', onClick: () => openUpdater({ preloaded: info }) }),
+    el('button', { type: 'button', class: 'btn sm ghost', 'aria-label': 'Закрыть уведомление об обновлении', onclick: () => { dismissedVersion = info.latest; notice.remove(); } }, '×'));
+  document.body.append(notice);
+}
+
+/** Автоматическая проверка не открывает модальных окон и не блокирует работу офлайн. */
 export async function autoCheck() {
-  try {
-    const info = await up.checkForUpdate();
-    window.__updateInfo = info;
-    if (info?.newer && !up.alreadyShown(info.latest)) {
-      up.markShown(info.latest);
-      await openUpdater({ preloaded: info });
-    }
-    return info;
-  } catch (e) {
-    console.warn('проверка обновлений', e);
-    return null;
-  }
+  if (settings.get('autoUpdateCheck') === false) return null;
+  if (checking) return checking;
+  checking = (async () => {
+    try {
+      const info = await up.checkForUpdate();
+      if (settings.get('autoUpdateCheck') === false) return null;
+      window.__updateInfo = info;
+      updateStatus(info);
+      if (info?.newer) showUpdateNotice(info);
+      else if (!info?.offline) document.getElementById('update-notice')?.remove();
+      return info;
+    } catch (e) { console.warn('проверка обновлений', e); return null; }
+  })();
+  try { return await checking; } finally { checking = null; }
+}
+
+export function startAutoUpdates() {
+  if (autoTimer) return;
+  window.addEventListener('emberkeeper:settings', e => {
+    if (e.detail?.key !== 'autoUpdateCheck') return;
+    if (e.detail.value === false) {
+      document.getElementById('update-notice')?.remove();
+      updateStatus(null);
+    } else autoCheck();
+  });
+  autoTimer = setInterval(() => autoCheck(), 3600e3);
+  autoCheck();
 }

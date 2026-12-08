@@ -5,7 +5,7 @@
 
 import { el, icon, download, chooseFile, todayISO } from '../core/util.js';
 import { btn, iconBtn, toast, toastOk, toastErr, toastWarn, openModal, confirmDialog, promptDialog, field, input, select, badge, segmented, emptyState } from '../core/ui.js';
-import { App, bus, deleteCampaign, createCampaign, renameCampaign, recoverCampaigns, flushAll } from '../core/store.js';
+import { App, deleteCampaign, createCampaign, renameCampaign, recoverCampaigns, flushAll } from '../core/store.js';
 import { db, settings as SettingsStore } from '../core/db.js';
 import { createLicensePanel } from '../core/license.js';
 import { Router } from '../core/router.js';
@@ -151,9 +151,8 @@ export function renderSettings(view, header) {
     el('div', { class: 'page-head' },
       el('div', { class: 'grow' },
         el('h1', { class: 'page-title' }, 'Настройки'),
-        el('p', { class: 'muted', style: { marginTop: '4px', fontSize: '12.5px' } }, 'Внешний вид, кампании, данные. Всё хранится локально в браузере.'),
+        el('p', { class: 'muted', style: { marginTop: '4px', fontSize: '12.5px' } }, 'Изменения сохраняются автоматически на этом устройстве.'),
       ),
-      btn('Сохранить и применить', { icon: 'check', cls: 'primary', onClick: () => { saveSettings(settings); applySettings(settings); bus.emit('settings:changed'); toastOk('Настройки применены'); } }),
     ),
     el('div', { class: 'settings-grid' },
       el('div', {},
@@ -337,7 +336,6 @@ export function renderSettings(view, header) {
           el('div', { class: 'tiny muted', id: 'storageInfo' }, 'считаем…'),
           el('div', { class: 'row tight', style: { marginTop: '8px' } },
             btn('Очистить кэш библиотеки', { icon: 'trash', size: 'sm', onClick: clearLibCache }),
-            btn('Обновить приложение', { icon: 'refresh', size: 'sm', onClick: refreshApp }),
           ),
           el('div', { class: 'divider' }),
           el('div', { class: 'danger-zone' },
@@ -357,9 +355,12 @@ export function renderSettings(view, header) {
             icon('refresh', 'i', { width: '22px', height: '22px' }),
             el('div', { class: 'grow' },
               el('div', { style: { fontWeight: 800 } }, `Установлено: ${APP_VERSION}`),
-              el('div', { class: 'tiny muted', id: 'updateState' }, 'Проверка обновлений — по кнопке или при запуске'),
+              el('div', { class: 'tiny muted', id: 'updateState' }, settings.autoUpdateCheck === false ? 'Автоматическая проверка отключена' : window.__updateInfo?.newer ? `Доступна версия ${window.__updateInfo.latest}` : 'Проверка вручную или автоматически'),
             ),
           ),
+          el('label', { class: 'update-auto-setting' },
+            el('input', { type: 'checkbox', checked: settings.autoUpdateCheck !== false, 'aria-label': 'Автоматически проверять обновления', onchange: e => SettingsStore.set('autoUpdateCheck', e.target.checked) }),
+            el('span', {}, el('strong', {}, 'Проверять автоматически'), el('span', { class: 'tiny muted' }, 'При запуске и примерно раз в час, пока приложение открыто.'))),
           el('div', { class: 'divider' }),
           el('div', { class: 'small muted' },
             'Приложение проверит последний релиз на GitHub, скачает установщик и переустановит себя. ' +
@@ -399,6 +400,39 @@ export function renderSettings(view, header) {
     ),
   );
 
+  // Разбиваем длинную настройку внешнего вида на понятные раскрывающиеся группы.
+  const look = page.querySelector('#sec-look').nextElementSibling;
+  const nodes = [...look.children];
+  const findKicker = text => nodes.findIndex(n => n.classList.contains('kicker') && n.textContent === text);
+  const findField = text => nodes.findIndex(n => n.textContent.includes(text));
+  const breaks = [0, findKicker('Значки разделов'), findKicker('Навигация'), findKicker('Полноценные темы'), findKicker('Цвет акцента'), findField('Свой фон интерфейса'), findField('Удаление')];
+  const groups = [
+    ['Стиль интерфейса', 'Карточки, окна и иллюстрация', true],
+    ['Значки', 'Вид значков разделов', false],
+    ['Навигация', 'Расположение, ширина и порядок меню', false],
+    ['Темы', 'Готовые тёмные и светлые палитры', true],
+    ['Цвета и читаемость', 'Акцент, шрифты и масштаб', false],
+    ['Фон и дополнительные цвета', 'Свои цвета, подложка и движение', false],
+    ['Другие параметры', 'Удаление и эмблемы', false],
+  ];
+  if (breaks.every((n, i) => n >= 0 && (!i || n > breaks[i - 1]))) {
+    groups.forEach(([title, description, open], i) => {
+      const details = el('details', { class: 'settings-group', open },
+        el('summary', {}, el('span', {}, el('strong', {}, title), el('small', {}, description))));
+      for (const node of nodes.slice(breaks[i], breaks[i + 1] ?? nodes.length)) {
+        if (node.classList.contains('divider')) node.remove(); else details.append(node);
+      }
+      look.append(details);
+    });
+    look.classList.add('settings-look');
+  }
+  // Каждый раздел показывается отдельно, а не длинной непрерывной страницей.
+  const sections = [...page.querySelectorAll('[id^="sec-"]')];
+  function showSection(id) {
+    sections.forEach(h => { const visible = h.id === 'sec-' + id; h.hidden = !visible; if (h.nextElementSibling) h.nextElementSibling.hidden = !visible; });
+    page.querySelectorAll('#setNav .btn').forEach(b => { const selected = b.dataset.nav === id; b.classList.toggle('primary', selected); b.setAttribute('aria-current', selected ? 'page' : 'false'); });
+  }
+  showSection('look');
   view.replaceChildren(page);
   header.replaceChildren(
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Настройки'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'вид и данные')),
@@ -410,9 +444,8 @@ export function renderSettings(view, header) {
     return h;
   }
   function scrollTo(id, navBtn) {
-    page.querySelectorAll('#setNav .btn').forEach(b => b.classList.remove('primary'));
-    navBtn.classList.add('primary');
-    document.getElementById('sec-' + id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    showSection(id);
+    page.querySelector('#sec-' + id)?.scrollIntoView?.({ block: 'start' });
   }
 
   function drawCampaigns() {
@@ -515,14 +548,6 @@ export function renderSettings(view, header) {
       await Promise.all(keys.map(k => caches.delete(k)));
       toastOk('Кэш очищен — библиотека загрузится заново');
     } catch { toast('Кэш недоступен', { type: 'warn' }); }
-  }
-
-  async function refreshApp() {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map(r => r.update()));
-      toastOk('Проверено обновление; перезагрузите страницу');
-    } else location.reload();
   }
 
   function showHotkeys() {

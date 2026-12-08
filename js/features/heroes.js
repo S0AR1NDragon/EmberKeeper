@@ -11,6 +11,10 @@ import {
 } from '../core/ui.js';
 import { App, bus, newHero, hasMapToken } from '../core/store.js';
 import { quickRoll, openDiceTray, rollInitiative } from './dice.js';
+import { heroFrameSettings, applyHeroFrameToTokens } from '../core/token-art.js';
+import { ACTION_CONDITIONS } from '../core/map-actions.js';
+import { applyHeroConditions } from '../core/token-conditions.js';
+import { heroFrameControls } from './hero-frame.js';
 
 const ABIL = [
   { k: 'str', label: 'Сила', short: 'СИЛ' },
@@ -149,6 +153,11 @@ export function renderHeroes(view, header) {
     if (!h) { sheetHost.replaceChildren(emptyState({ icon: 'user', title: 'Выберите героя' })); return; }
     sheetHost.replaceChildren(
       sheetHead(h),
+      heroFrameControls(heroFrameSettings(h,c.maps), patch => {
+        Object.assign(h,patch);c.saveHeroes();
+        if(applyHeroFrameToTokens(c.maps,h.id,patch)){c.saveMaps();bus.emit('map:changed');}
+        bus.emit('hero:changed',h);
+      }),
       el('div', { class: 'grid cols-2', style: { gap: '12px', alignItems: 'start' } },
         el('div', { class: 'panel', style: { padding: '14px' } }, abilitySection(h), el('div', { class: 'divider' }), savesSkills(h)),
         el('div', { class: 'stack-2' }, combatSection(h), conditionsSection(h)),
@@ -389,7 +398,7 @@ export function renderHeroes(view, header) {
   }
 
   function conditionsSection(h) {
-    const CONDS = ['Испуган', 'Отравлен', 'Ошеломлён', 'Сбит с ног', 'Схвачен', 'Невидим', 'Ослеплён', 'Замедлен', 'Очарован', 'Без сознания'];
+    const CONDS = ACTION_CONDITIONS;
     h.conditions = h.conditions || [];
     const host = el('div', { class: 'chips' });
     const draw = () => host.replaceChildren(...CONDS.map(cd => el('button', {
@@ -397,6 +406,7 @@ export function renderHeroes(view, header) {
       onclick: () => {
         if (h.conditions.includes(cd)) h.conditions = h.conditions.filter(x => x !== cd);
         else h.conditions.push(cd);
+        const sync=applyHeroConditions(c,h.id,h.conditions);if(sync.maps){c.saveMaps();bus.emit('map:changed');}if(sync.initiative){c.saveInitiative();bus.emit('init:changed');}
         c.saveHeroes(); draw(); bus.emit('hero:changed');
       },
     }, cd)));
@@ -567,7 +577,7 @@ export function renderHeroes(view, header) {
     if (!map) return;
     if (map.tokens.some(t => t.type === 'player' && t.refId === h.id)) { toastWarn('Этот герой уже на карте'); return; }
     const { newToken: mk } = window.__emberModel;
-    const t = mk({ name: h.name, type: 'player', refId: h.id, hp: h.hp, maxHp: h.maxHp, ac: h.ac, init: h.initiative || 0, color: h.color, image: h.tokenImage || h.portrait || '', visionFt: h.darkvision || 0 });
+    const t = mk({ name: h.name, type: 'player', refId: h.id, hp: h.hp, maxHp: h.maxHp, ac: h.ac, init: h.initiative || 0, color: h.color, ...heroFrameSettings(h,c.maps), conditions:[...(h.conditions||[])], image: h.tokenImage || h.portrait || '', visionFt: h.darkvision || 0 });
     const occ = new Set(map.tokens.map(x => `${Math.round(x.x)},${Math.round(x.y)}`));
     let x = 2, y = 2;
     outer: for (let r = 0; r < map.rows; r++) for (let cc = 0; cc < map.cols; cc++) if (!occ.has(`${cc},${r}`)) { x = cc; y = r; break outer; }
@@ -601,6 +611,7 @@ export function renderHeroes(view, header) {
     h.hitDiceCurrent = h.level;
     h.slotsUsed = {};
     h.conditions = [];
+    const resetConditions=applyHeroConditions(c,h.id,[]);if(resetConditions.maps){c.saveMaps();bus.emit('map:changed');}if(resetConditions.initiative){c.saveInitiative();bus.emit('init:changed');}
     c.saveHeroes(); syncToken(h); drawSheet(); drawList();
     toastOk(`${h.name}: длинный отдых — все хиты и ячейки восстановлены`);
   }
@@ -816,6 +827,12 @@ export function renderHeroes(view, header) {
   drawList();
   drawSheet();
 
-  const off = bus.on('init:changed', () => {});
+  const off = bus.on('hero:changed', changed => {
+    if (changed?.id !== state.id) return;
+    const controls=sheetHost.querySelector('.hero-frame-control');if(!controls)return;
+    const frame=heroFrameSettings(changed,c.maps);
+    const color=controls.querySelector('[aria-label="Цвет рамки фишки"]'), material=controls.querySelector('[aria-label="Материал рамки фишки"]');
+    if(color)color.value=frame.frameColor;if(material)material.value=frame.frameStyle;
+  });
   return { destroy() { off(); } };
 }

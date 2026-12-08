@@ -479,3 +479,12 @@ html, body.pa-body {
 .pa-cat > .section-icon > svg.section-icon-line { width: 20px; height: 20px; }
 /* Экран входа игрока остаётся тёмным даже при светлой системной теме. */
 .pa-mark .theme-logo { background: color-mix(in srgb, var(--gold-2) 55%, white); }
+
+.hero-frame-control { margin: 12px 0 16px; padding: 12px 14px; border: 1px solid var(--line-soft); border-radius: 12px; background: var(--panel); }
+.hero-frame-heading { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.hero-frame-fields { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 8px; }
+.hero-frame-fields label { display: flex; flex-direction: column; gap: 4px; min-width: 0; color: var(--muted); font-size: 11px; }
+.hero-frame-fields input, .hero-frame-fields select { box-sizing: border-box; height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); font: inherit; }
+.hero-frame-fields input { width: 58px; padding: 3px; cursor: pointer; }
+.hero-frame-fields select { min-width: 180px; max-width: 100%; padding: 0 10px; }
+.hero-frame-hint { margin-top: 7px; color: var(--muted); font-size: 11px; line-height: 1.4; }

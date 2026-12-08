@@ -66,6 +66,24 @@ export const EFFECT_ART = {
   sigilSpark:'assets/img/effects/sigil-spark.webp',
   flowers:'assets/img/effects/blossom-vortex.webp',
   fire:'assets/img/effects/fire-blast.webp',
+  fireExplosionCore:'assets/img/effects/fire-explosion-core.webp',
+  fireExplosionFront:'assets/img/effects/fire-explosion-front.webp',
+  groundEmbers:'assets/img/effects/ground-embers.webp',
+  groundFlames:'assets/img/effects/ground-flames.webp',
+  holyGround:'assets/img/effects/holy-ground.webp',
+  lastingFrost:'assets/img/effects/lasting-frost.webp',
+  lastingLightning:'assets/img/effects/lasting-lightning.webp',
+  lastingNature:'assets/img/effects/lasting-nature.webp',
+  lastingAcid:'assets/img/effects/lasting-acid.webp',
+  lastingNecrotic:'assets/img/effects/lasting-necrotic.webp',
+  lastingPoison:'assets/img/effects/lasting-poison.webp',
+  lastingThunder:'assets/img/effects/lasting-thunder.webp',
+  lastingForce:'assets/img/effects/lasting-force.webp',
+  lastingPsychic:'assets/img/effects/lasting-psychic.webp',
+  lastingMagic:'assets/img/effects/lasting-magic.webp',
+  lastingBludgeoning:'assets/img/effects/lasting-bludgeoning.webp',
+  lastingPiercing:'assets/img/effects/lasting-piercing.webp',
+  lastingSlashing:'assets/img/effects/lasting-slashing.webp',
   frost:'assets/img/effects/frost-blast.webp',
   death:'assets/img/effects/death-blast.webp',
   smoke:'assets/img/effects/smoke-plume.webp',
@@ -446,8 +464,63 @@ function elementalProjectile(ctx,sx,sy,ex,ey,q,g,color,type) {
   glow(ctx,x,y,g*(type==='fire'?.34:.28),color,entry*(type==='lightning'?.48:type==='necrotic'||type==='bludgeoning'?.13:.28));
   ctx.restore();
 }
+// Взрыв начинается в центре попадания: фронт только расходится наружу,
+// а не летает вокруг области. Каждый слой имеет собственную фазу и размер.
+export function fireExplosionState(phase) {
+  const p=clamp01(phase),expand=t=>1-Math.pow(1-clamp01(t),3);
+  return {radius:.08+.92*expand(p/.55),frontRadius:.08+.92*expand((p-.035)/.65),
+    coreAlpha:smooth(p/.08)*(1-smooth((p-.34)/.50)),
+    frontAlpha:smooth((p-.04)/.13)*(1-smooth((p-.57)/.43)),
+    smokeAlpha:smooth((p-.32)/.24)*(1-smooth((p-.78)/.22))};
+}
+export function fireExplosionFrontState(index,phase) {
+  const p=clamp01(phase),angle=index*Math.PI/4;
+  return {angle,offset:.025*Math.sin(p*13+index*2.2),
+    rotation:.09*Math.sin(p*10+index*1.7),
+    flicker:.45+.55*Math.sin(p*9+index*1.4)**2};
+}
+export function fireExplosionEmberState(index,phase) {
+  const p=clamp01(phase),angle=index*2.39996323,reach=(.65+(index%5)*.07)*smooth(p/.75);
+  return {x:Math.cos(angle)*reach,y:Math.sin(angle)*reach,
+    alpha:smooth(p/.12)*(1-smooth((p-.48)/.40))*(.55+.45*Math.sin(index*2.1+p*12)**2)};
+}
+function drawFireExplosion(ctx,x,y,r,phase) {
+  const v=fireExplosionState(phase);if(phase<=0||phase>=1)return;
+  ctx.save();ctx.globalCompositeOperation='lighter';
+  // Вспышка освещает центр до появления фронта, не вводя дополнительной геометрии области.
+  const light=ctx.createRadialGradient(x,y,0,x,y,Math.max(1,r*v.radius));
+  light.addColorStop(0,'#fff5ba');light.addColorStop(.28,'#ff9c28');light.addColorStop(1,'#ff450000');
+  ctx.save();ctx.globalAlpha=v.coreAlpha*.24;ctx.fillStyle=light;
+  ctx.fillRect(x-r*v.radius,y-r*v.radius,r*v.radius*2,r*v.radius*2);ctx.restore();
+  drawArt(ctx,'fireExplosionCore',null,x,y,r*v.radius*.9,phase*.10,v.coreAlpha*.86);
+  drawArt(ctx,'fireExplosionFront',null,x,y,r*v.frontRadius, -phase*.12,v.frontAlpha*.80);
+  // Лепестки фронта вспыхивают и скручиваются независимо, оставаясь
+  // в своих радиальных секторах: это не разлетающиеся клубы.
+  for(let i=0;i<8;i++){
+    const f=fireExplosionFrontState(i,phase),a=f.angle,outer=r*2;
+    ctx.save();ctx.beginPath();ctx.moveTo(x,y);
+    for(let j=0;j<=4;j++){const theta=a-Math.PI/8+j*Math.PI/16;ctx.lineTo(x+Math.cos(theta)*outer,y+Math.sin(theta)*outer);}
+    ctx.closePath();ctx.clip();
+    drawArt(ctx,'fireExplosionFront',null,x+Math.cos(a)*r*f.offset,y+Math.sin(a)*r*f.offset,r*v.frontRadius,a+f.rotation,v.frontAlpha*f.flicker*.20);
+    ctx.restore();
+  }
+  // Внутренний огонь движется независимо от ударного фронта.
+  drawArt(ctx,'fireExplosionCore',null,x,y,r*v.radius*.58,-phase*.22,v.coreAlpha*.36);
+  for(let i=0;i<20;i++){
+    const ember=fireExplosionEmberState(i,phase),size=r*(.018+(i%3)*.006);
+    drawArt(ctx,'layerEmbers',null,x+r*ember.x,y+r*ember.y,size,i*2.1,ember.alpha*.70);
+  }
+  ctx.restore();
+  if(v.smokeAlpha>0){ctx.save();ctx.globalCompositeOperation='source-over';
+    drawArt(ctx,'smoke',null,x,y,r*(.35+.40*v.radius),phase*.08,v.smokeAlpha*.16);ctx.restore();}
+}
 function impactArt(ctx,x,y,g,color,kind,type,t,detail=true) {
   const phase=clamp01(t), alpha=Math.sin(Math.PI*phase), r=g*(.32+smooth(phase)*1.1);
+  if(type==='fire'){drawFireExplosion(ctx,x,y,g*1.35,phase);return;}
+  if(type==='radiant'){
+    drawHolyGround(ctx,{shape:'sphere',x,y,size:r},phase*4200,n=>n,n=>n,1,alpha);
+    glitterLayer(ctx,x,y,r*1.1,phase,color);return;
+  }
   if(kind==='fire'||kind==='darkness'||kind==='poison')smokeLayer(ctx,x,y,r*1.55,phase,alpha*(kind==='fire'?.95:.55));
   orbitDetailLayer(ctx,x,y,r*1.2,kind,color,phase,alpha);
   glow(ctx,x,y,r*1.6,color,alpha*.24);
@@ -607,10 +680,20 @@ function drawConeField(ctx,area,gx,gy,g,color,type,kind,phase,opacity,lingering=
   // Не выпускать даже частицы за текущий фронт или границы конуса.
   ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(length,-length*.5);ctx.lineTo(length,length*.5);ctx.closePath();ctx.clip();
   ctx.globalCompositeOperation='lighter';
-  if(kind==='fire'||kind==='darkness'||kind==='poison'||type==='bludgeoning'){
-    for(let i=0;i<3;i++){const x=length*(.25+i*.23),y=Math.sin(phase*Math.PI*2+i*2)*length*.06;smokeLayer(ctx,x,y,length*(.11+i*.025),lingering?.5+.5*Math.sin(phase*Math.PI*2+i):phase,opacity*(lingering?.28:.45));}
+  // Художественная основа каждой стихии удерживает форму и направление;
+  // струи, отдельные частицы и блики поверх неё движутся самостоятельно.
+  const body=effectArt(CONE_ART[type]||'coneArcane');
+  if(body){
+    const breath=.86+.14*Math.sin(phase*Math.PI*2);
+    const iw=body.naturalWidth||body.width,ih=body.naturalHeight||body.height;
+    if(iw&&ih)for(let i=0;i<8;i++){
+      const wave=Math.sin(phase*Math.PI*2+i*1.7);
+      ctx.save();ctx.globalAlpha=clamp01(opacity*(lingering?.49:.60)*breath*(.78+.22*wave));
+      ctx.drawImage(body,iw*i/8,0,iw/8,ih,length*i/8,-length*.72+wave*length*.012,length/8+.5,length*1.44);ctx.restore();
+    }
   }
-  drawConeVolume(ctx,length,type,color,phase,opacity,lingering);
+  if(type==='poison'||type==='necrotic'||type==='bludgeoning')
+    drawConeVolume(ctx,length,type,color,phase,opacity*.24,lingering);
   drawConeStreams(ctx,length,type,color,phase,opacity,lingering);
   drawConeDetails(ctx,length,type,color,phase,opacity,lingering);
   const particle=CONE_PARTICLE[type]||'arcaneFragment';
@@ -728,7 +811,7 @@ export function drawActionEffect(ctx, effect, progress, gx, gy, g) {
     }
     const impactStart=effect.projectile!==false?arrival:ACTION_DURATION*.32;
     const impactPhase=(elapsed-impactStart)/PROJECTILE_IMPACT_DURATION;
-    if(!effect.area && impactPhase>0 && impactPhase<1)impactArt(ctx,ex,ey,g,color,kind,effect.type,impactPhase,i<12);
+    if(!effect.area && !(effect.type==='fire'&&effect.areas?.[i]) && impactPhase>0 && impactPhase<1)impactArt(ctx,ex,ey,g,color,kind,effect.type,impactPhase,i<12);
   });
   const areas=[...(effect.area?[{area:effect.area,target:effect.targets[0]}]:[]),...(effect.areas||[]).map((area,i)=>({area,target:effect.targets[i]}))];
   for(const {area,target} of areas){
@@ -737,7 +820,11 @@ export function drawActionEffect(ctx, effect, progress, gx, gy, g) {
     const duration=ACTION_DURATION*(directional?.92:.70),phase=clamp01((elapsed-start)/duration),alpha=Math.sin(Math.PI*phase);if(!phase||!alpha)continue;
     ctx.save();traceActionArea(ctx,area,gx,gy,g);ctx.clip();
     const r=Math.min(1800,Math.max(g*.6,area.size*g*(directional?.55:area.shape==='cube'?.7:1)));
-    if(area.shape==='cone'){
+    if(effect.type==='fire'&&area.shape!=='cone'&&area.shape!=='line'){
+      drawFireExplosion(ctx,gx(area.x),gy(area.y),area.shape==='cube'?r*1.02:r,phase);
+    } else if(effect.type==='radiant'&&area.shape!=='cone'&&area.shape!=='line'){
+      drawHolyGround(ctx,area,phase*4200,gx,gy,g,alpha);
+    } else if(area.shape==='cone'){
       drawConeField(ctx,area,gx,gy,g,color,effect.type,kind,phase,alpha);
     } else if(area.shape==='cube'){
       drawCubeField(ctx,gx(area.x),gy(area.y),Math.min(3600,area.size*g),color,kind,phase,alpha);
@@ -753,6 +840,113 @@ export function drawActionEffect(ctx, effect, progress, gx, gy, g) {
     }
     ctx.restore();
     if(effect.boundary!==false){ctx.save();traceActionArea(ctx,area,gx,gy,g);ctx.strokeStyle=color;ctx.lineWidth=Math.max(.6,g*.012);ctx.globalAlpha=alpha*.13;ctx.stroke();ctx.restore();}
+  }
+  ctx.restore();
+}
+
+// Горящая поверхность: угли остаются на месте, языки пламени и искры
+// мерцают независимо. Сетка ограничена по размеру для очень больших областей.
+export function groundFireState(index,phase) {
+  const a=phase*Math.PI*2;
+  return {flicker:.72+.16*Math.sin(a+index*2.17)+.12*Math.sin(2*a+index*.81),
+    sway:.035*Math.sin(a+index*1.31),rise:.025*Math.sin(2*a+index*.73)};
+}
+function drawBurningGround(ctx,area,time,gx,gy,g) {
+  const directional=area.shape==='cone'||area.shape==='line';
+  const length=Math.min(3600,Math.max(1,area.size*g));
+  const width=directional?(area.shape==='cone'?length:Math.max(1,area.width*g)):area.shape==='cube'?length:length*2;
+  const height=directional?length:width;
+  const step=Math.max(g*3.5,Math.max(width,height)/8,1);
+  const cols=Math.max(1,Math.ceil(width/step)),rows=Math.max(1,Math.ceil(height/step));
+  const tileW=width/cols,tileH=height/rows,phase=((time%4200)+4200)%4200/4200;
+  const embers=effectArt('groundEmbers'),flames=effectArt('groundFlames');
+  ctx.save();ctx.translate(gx(area.x),gy(area.y));
+  if(directional){ctx.rotate((area.angle||0)-Math.PI/2);ctx.translate(-width/2,0);}
+  else ctx.translate(-width/2,-height/2);
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    const i=row*cols+col,state=groundFireState(i,phase),x=(col+.5+.12*Math.sin(i*4.1))*tileW,y=(row+.5+.12*Math.cos(i*3.7))*tileH;
+    const w=tileW*1.6,h=tileH*1.6;
+    if(embers){ctx.save();ctx.globalAlpha=.82;ctx.drawImage(embers,x-w/2,y-h/2,w,h);ctx.restore();}
+    if(flames){ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=state.flicker*.82;
+      ctx.translate(x+state.sway*tileW,y+state.rise*tileH);ctx.scale((i%2?-1:1)*(1+state.sway),1-state.rise);
+      ctx.drawImage(flames,-w/2,-h/2,w,h);ctx.restore();}
+    // Небольшие искры не вращают и не перемещают саму поверхность.
+    const age=(phase+i*.17320508)%1,life=Math.sin(Math.PI*age);
+    ctx.save();ctx.globalCompositeOperation='lighter';ctx.globalAlpha=life*.7;
+    ctx.fillStyle=i%3?'#ff8c28':'#ffe6a2';
+    ctx.fillRect(x+Math.sin(i*2.4)*tileW*.28,y+tileH*(.15-age*.45),Math.max(1,g*.025),Math.max(1,g*.035));ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Святое сияние не использует облака дыма или перекрашенные клубы.
+// Орнамент, лучи и отдельные частицы движутся с разными фазами.
+function drawHolyGround(ctx,area,time,gx,gy,g,opacity=1) {
+  const directional=area.shape==='line'||area.shape==='cone';
+  const length=Math.min(3600,Math.max(1,area.size*g));
+  const width=directional?(area.shape==='cone'?length:Math.max(1,area.width*g)):area.shape==='cube'?length:length*2;
+  const height=directional?length:width,phase=((time%4200)+4200)%4200/4200,t=phase*Math.PI*2;
+  const art=effectArt('holyGround'),spark=effectArt('sigilSpark');
+  ctx.save();ctx.translate(gx(area.x),gy(area.y));
+  if(directional){ctx.rotate((area.angle||0)-Math.PI/2);ctx.translate(0,height/2);}
+  ctx.globalCompositeOperation='lighter';
+  if(art){ctx.save();ctx.globalAlpha=opacity*(.40+.07*Math.sin(t));ctx.rotate(.12*Math.sin(t));ctx.drawImage(art,-width*.58,-height*.58,width*1.16,height*1.16);ctx.restore();}
+  if(spark)for(let i=0;i<16;i++){
+    const a=i*2.39996+t*(i%2?.18:-.14),r=Math.sqrt((i+.5)/16)*.44;
+    const pulse=Math.pow(Math.max(0,Math.sin(t+i*1.8)),2),size=Math.min(width,height)*(.025+.025*pulse);
+    ctx.save();ctx.translate(Math.cos(a)*width*r,Math.sin(a)*height*r);ctx.rotate(-t+i);
+    ctx.globalAlpha=opacity*(.2+.6*pulse);ctx.drawImage(spark,-size,-size,size*2,size*2);ctx.restore();
+  }
+  ctx.restore();
+}
+
+// Самостоятельные тематические подложки и отдельные подвижные детали.
+// Рисунок ограничен геометрией области, а компоненты движутся независимо.
+export const LINGERING_GROUND_ART={cold:'lastingFrost',lightning:'lastingLightning',healing:'lastingNature',acid:'lastingAcid',poison:'lastingPoison',necrotic:'lastingNecrotic',thunder:'lastingThunder',force:'lastingForce',psychic:'lastingPsychic',magic:'lastingMagic',bludgeoning:'lastingBludgeoning',piercing:'lastingPiercing',slashing:'lastingSlashing'};
+export function lingeringGroundParticleState(index,phase) {
+  const t=phase*Math.PI*2,angle=index*2.39996;
+  return {x:Math.cos(angle)*(.12+(index%5)*.075)+.025*Math.sin(t+index),
+    y:Math.sin(angle)*(.12+(index%5)*.075)+.025*Math.cos(t+index*1.3),
+    rotation:angle+.3*Math.sin(t+index*.9),
+    alpha:.35+.45*(.5+.5*Math.sin(t*2+index*1.9))};
+}
+function drawElementalGround(ctx,area,type,time,gx,gy,g) {
+  const side=Math.min(3600,Math.max(1,area.size*g))*(area.shape==='cube'?1:2);
+  const phase=((time%4200)+4200)%4200/4200,t=phase*Math.PI*2;
+  const image=effectArt(LINGERING_GROUND_ART[type]);
+  const particle={cold:'iceShard',lightning:'layerCrystals',healing:'healingLeaf',acid:'acidDroplet',poison:'poisonVapor',necrotic:'necroticWisp',thunder:'thunderWave',force:'forceShard',psychic:'psychicWisp',magic:'arcaneFragment',bludgeoning:'stoneFragment',piercing:'metalFragment',slashing:'metalFragment'}[type];
+  const physical=['bludgeoning','piercing','slashing'].includes(type);
+  const detail=effectArt(particle),accent=effectArt(physical?particle:type==='cold'||type==='lightning'?'layerCrystals':'sigilSpark');
+  ctx.save();ctx.translate(gx(area.x),gy(area.y));ctx.globalCompositeOperation='lighter';
+  // Куб заполняется четырьмя меньшими участками, без круглой дырки по углам.
+  const count=area.shape==='cube'?2:1;
+  for(let row=0;row<count;row++)for(let col=0;col<count;col++){
+    const i=row*count+col,x=(col+.5-count/2)*side/count,y=(row+.5-count/2)*side/count;
+    const size=side/count*(count===1?1.12:1.8);
+    if(image){ctx.save();if(physical)ctx.globalCompositeOperation='source-over';ctx.translate(x,y);if(i%2)ctx.scale(-1,1);
+      ctx.globalAlpha=type==='lightning'?.72+.20*Math.sin(t*3+i*2):.53+.06*Math.sin(t+i);
+      ctx.drawImage(image,-size/2,-size/2,size,size);ctx.restore();}
+  }
+  if(type==='lightning')for(let i=0;i<6;i++){
+    const a=i*Math.PI/3,reach=side*(.28+.04*Math.sin(t+i));
+    ctx.save();ctx.rotate(a);ctx.translate(side*.025,0);
+    drawLineLightning(ctx,reach,Math.min(side*.16,g*.6),g,phase+i*.17,.36+.28*(.5+.5*Math.sin(t*3+i*2)));
+    ctx.restore();
+  }
+  // Несколько независимых пульсирующих слоёв: звуковые волны,
+  // кристаллы поля, нити мысли и магические искры.
+  const special={thunder:'thunderWave',force:'forceShard',psychic:'psychicWisp',magic:'arcaneFragment'}[type];
+  if(special)for(let i=0;i<6;i++){
+    const v=lingeringGroundParticleState(i+19,phase),size=side*(.08+.025*Math.sin(t+i));
+    drawArt(ctx,special,null,side*v.x,side*v.y,size,v.rotation,.28+.24*Math.sin(t+i*2));
+  }
+  // Малые разряды, кристаллы или листья имеют индивидуальную фазу.
+  for(let i=0;i<18;i++){
+    const v=lingeringGroundParticleState(i,phase),size=side*(type==='lightning'?.045:.035)*(1+(i%3)*.18);
+    if(detail){ctx.save();if(type==='bludgeoning')ctx.globalCompositeOperation='source-over';ctx.translate(v.x*side,v.y*side);ctx.rotate(v.rotation);
+      ctx.globalAlpha=v.alpha*(type==='lightning'?.55:.8);ctx.drawImage(detail,-size,-size,size*2,size*2);ctx.restore();}
+    if(accent&&i%3===0){const glow=size*(.45+.3*Math.sin(t+i));ctx.save();ctx.translate(v.x*side,v.y*side);
+      ctx.globalAlpha=v.alpha*.5;ctx.drawImage(accent,-glow,-glow,glow*2,glow*2);ctx.restore();}
   }
   ctx.restore();
 }
@@ -780,6 +974,9 @@ export function drawLingeringEffect(ctx,item,time,gx,gy,g) {
   const phase=(time%4200)/4200, pulse=.72+.12*Math.sin(time/700);
   const length=Math.min(3600,area.size*g);
   ctx.save();traceActionArea(ctx,area,gx,gy,g);ctx.clip();
+  if(item.type==='fire'){drawBurningGround(ctx,area,time,gx,gy,g);ctx.restore();return;}
+  if(item.type==='radiant'){drawHolyGround(ctx,area,time,gx,gy,g);ctx.restore();return;}
+  if(LINGERING_GROUND_ART[item.type]&&area.shape!=='cone'&&area.shape!=='line'){drawElementalGround(ctx,area,item.type,time,gx,gy,g);ctx.restore();return;}
   if(area.shape==='cone'){drawConeField(ctx,area,gx,gy,g,color,item.type,kind,phase,pulse,true);ctx.restore();return;}
   if(area.shape==='line'){drawLineField(ctx,area,gx,gy,g,color,item.type,phase,pulse,true);ctx.restore();return;}
   if(area.shape==='cube'){drawCubeField(ctx,gx(area.x),gy(area.y),length,color,kind,phase,pulse,true);ctx.restore();return;}
