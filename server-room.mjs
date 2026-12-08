@@ -187,7 +187,7 @@ export function buildExposure(campaign) {
     })).filter((cb) => !cb.hidden),
     scenes: (Array.isArray(c.scenes) ? c.scenes : []).map((s) => ({
       id: s.id, name: s.name, title: s.title === undefined ? s.name : s.title, subtitle: s.subtitle || '',
-      text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements.map(({originalSrc, ...item}) => item) : [], backgroundColor: s.backgroundColor || '', theme: s.theme || '',
+      text: s.text || '', image: s.image || '', elements: Array.isArray(s.elements) ? s.elements.map(({originalSrc, ...item}) => item) : [], backgroundColor: s.backgroundColor || '', theme: s.theme || '', drawings: Array.isArray(s.drawings) ? s.drawings : [],
     })),
     // Явно скрытые мастером токены не отправляем; остальные клиент обрезает
     // по полю зрения, включая частично видимые у края.
@@ -222,6 +222,7 @@ export function buildExposure(campaign) {
         image: p.image || '', color: p.color || '#b08948', frameColor: p.frameColor || '', frameStyle: p.frameStyle || 'metal', rotation: Number.isFinite(p.rotation) ? p.rotation : 0, alwaysVisible: !!p.alwaysVisible, objectKind: p.objectKind, hp: p.hp, maxHp: p.maxHp, blocksVision: p.blocksVision, open: !!p.open,
       })),
       templates: Array.isArray(m.templates) ? m.templates.filter((t) => !t.hidden) : [],
+      drawings: Array.isArray(m.drawings) ? m.drawings : [],
       lingeringEffects: Array.isArray(m.lingeringEffects) ? m.lingeringEffects.filter(e=>!e.hidden).map(({id,label,type,area,enabled})=>({id,label,type,area,enabled})) : [],
     })),
     activeMapId: c.activeMapId || null,

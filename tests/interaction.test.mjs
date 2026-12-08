@@ -1499,6 +1499,26 @@ check('демо: у связей есть типы', () => {
   localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
 }
 
+/* ---------- рисунки на карте ---------- */
+{
+ const st=await import(url('js/core/store.js')),campaign=st.App.c,testMap=st.newMap('Карта рисунков'),view=document.getElementById('view');campaign.maps.push(testMap);
+ const inst=mapMod.renderMap(view,{replaceChildren(){},navigate(){},set(){},params:{},_mapId:testMap.id});await wait(150);
+ const canvas=view.querySelector('canvas');canvas.setPointerCapture=()=>{};
+ const switchMode=name=>[...view.querySelectorAll('.map-mode-button')].find(b=>b.textContent===name).click();
+ switchMode('Игра');check('рисование карты: инструменты доступны в игре',()=>!!view.querySelector('[aria-label="Рисовать на карте"]')&&!!view.querySelector('[aria-label="Ластик рисунков карты"]'));
+ switchMode('Редактирование');check('рисование карты: инструменты не занимают другие режимы',()=>!view.querySelector('[aria-label="Рисовать на карте"]')&&!mapMod.mapToolAllowed('edit','draw')&&!mapMod.mapToolAllowed('setup','erase-drawing'));
+ switchMode('Игра');
+ const zoom=Math.min((1200-48)/(testMap.cols*testMap.gridSize),(800-48)/(testMap.rows*testMap.gridSize)),ox=(1200-testMap.cols*testMap.gridSize*zoom)/2,oy=(800-testMap.rows*testMap.gridSize*zoom)/2;
+ const fire=(type,x,y)=>{const e=new window.Event(type,{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+x*testMap.gridSize*zoom,clientY:oy+y*testMap.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(e,k,{value:v});canvas.dispatchEvent(e);};
+ view.querySelector('[aria-label="Рисовать на карте"]').click();fire('pointerdown',1,1);fire('pointermove',4,1);fire('pointerup',4,1);fire('pointerdown',1,3);fire('pointermove',4,3);fire('pointerup',4,3);
+ check('карта: рисование создаёт независимые штрихи',()=>testMap.drawings.length===2&&testMap.drawings[0].points.length===2);
+ view.querySelector('[aria-label="Ластик рисунков карты"]').click();fire('pointerdown',2,0.5);fire('pointermove',2,1.5);fire('pointerup',2,1.5);
+ check('карта: ластик удаляет весь пересечённый штрих',()=>testMap.drawings.length===1&&Math.abs(testMap.drawings[0].points[0].y-3)<.01);
+ const live=await import(url('js/features/live.js'));check('карта: рисунок передаётся на экран игроков',()=>live.projectionSnapshot(live.campaignSnapshot()).maps.find(x=>x.id===testMap.id).drawings.length===1);
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('карта: рисунок сохраняется после перезагрузки',()=>restored.maps.find(x=>x.id===testMap.id).drawings.length===1);
+ inst.destroy();campaign.maps=campaign.maps.filter(x=>x!==testMap);
+}
+
 /* ---------- визуальный редактор сцен ---------- */
 {
  const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c;
@@ -1517,6 +1537,22 @@ check('демо: у связей есть типы', () => {
  scene.elements[0].originalSrc='private source';const live=await import(url('js/features/live.js'));const sent=live.campaignSnapshot().scenes[0];
  check('сцены: цвет фона передаётся, исходник вырезки не рассылается',()=>sent.backgroundColor==='#123456'&&!JSON.stringify(sent).includes('private source'));
  await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('сцены: правки сохраняются после перезагрузки',()=>restored.scenes[0].backgroundColor==='#123456'&&restored.scenes[0].elements.length===2);
+ // Два штриха и ластик, который удаляет только пересечённую линию.
+ button('Рисовать').click();stage=view.querySelector('.scene-stage');stage.getBoundingClientRect=()=>({left:0,top:0,width:1600,height:900});let svg=stage.querySelector('.scene-drawing-layer');
+ const draw=(type,x,y)=>svg.dispatchEvent(new window.MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y}));
+ draw('pointerdown',100,100);draw('pointermove',300,100);draw('pointerup',300,100);draw('pointerdown',100,300);draw('pointermove',300,300);draw('pointerup',300,300);
+ check('сцены: два независимых нарисованных штриха',()=>scene.drawings.length===2&&svg.querySelectorAll('path').length===2);
+ button('Ластик').click();stage=view.querySelector('.scene-stage');stage.getBoundingClientRect=()=>({left:0,top:0,width:1600,height:900});svg=stage.querySelector('.scene-drawing-layer');draw('pointerdown',200,70);draw('pointermove',200,130);draw('pointerup',200,130);
+ check('сцены: ластик удаляет весь штрих, не соседний',()=>scene.drawings.length===1&&scene.drawings[0].points[0].y===300);
+ check('сцены: рисунок отправляется на экран игроков',()=>live.projectionSnapshot(live.campaignSnapshot()).scenes[0].drawings.length===1);
+ scene.elements.push({kind:'image',x:10,y:10,w:30,h:30,src:'data:image/png;base64,AA=='});button('Выбрать').click();
+ const image=view.querySelectorAll('.scene-edit-element')[2];image.dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:20,clientY:20}));
+ const outline=view.querySelector('[aria-label="Толщина обводки"]');outline.value='6';outline.dispatchEvent(new window.Event('change',{bubbles:true}));
+ const outlineColor=view.querySelector('[aria-label="Цвет обводки"]');outlineColor.value='#ff8800';outlineColor.dispatchEvent(new window.Event('input',{bubbles:true}));
+ check('сцены: обводка по контуру сохраняет толщину и цвет',()=>scene.elements[2].outlineWidth===6&&scene.elements[2].outlineColor==='#ff8800'&&view.querySelector('feMorphology')?.getAttribute('radius')==='6');
+ check('сцены: обводка передаётся на экран игроков',()=>live.projectionSnapshot(live.campaignSnapshot()).scenes[0].elements[2].outlineColor==='#ff8800');
+
+ await st.flushAll();const drawnReload=new st.Campaign(campaign.id);await drawnReload.load();check('сцены: рисунок сохраняется после перезагрузки',()=>drawnReload.scenes[0].drawings.length===1);
  instance.destroy();campaign.scenes=old;
 }
 

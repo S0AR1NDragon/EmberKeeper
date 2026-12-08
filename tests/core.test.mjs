@@ -27,6 +27,17 @@ await test('сцены: палочка удаляет только связан�
  assert.ok(fs.readFileSync(path.join(ROOT,'sw.js'),'utf8').includes('./js/features/scene-cutout.js'));
 });
 
+const drawingCore=await import(moduleUrl('js/core/drawings.js'));
+await test('рисунки: ластик удаляет целый штрих при касании и пересечении',()=>{
+ const a={width:2,points:[{x:0,y:0},{x:10,y:0}]},b={width:2,points:[{x:0,y:5},{x:10,y:5}]},dot={width:2,points:[{x:20,y:20}]},lines=[a,b,dot];
+ assert.equal(drawingCore.eraseStrokeAt(lines,{x:5,y:-4},{x:5,y:1},0),true);assert.deepEqual(lines,[b,dot]);
+ assert.equal(drawingCore.eraseStrokeAt(lines,{x:4,y:2},{x:9,y:2},0),false);assert.equal(lines.length,2);
+ assert.equal(drawingCore.eraseStrokeAt(lines,{x:20,y:20},undefined,0),true);assert.deepEqual(lines,[b]);
+ assert.equal(drawingCore.pointSegmentDistance({x:3,y:4},{x:0,y:0},{x:10,y:0}),4);
+ const s={points:[]};assert.ok(drawingCore.appendStrokePoint(s,{x:1,y:1}));assert.equal(drawingCore.appendStrokePoint(s,{x:1.01,y:1},.1),false);
+ for(let i=0;i<2100;i++)drawingCore.appendStrokePoint(s,{x:i,y:i});assert.equal(s.points.length,2048);
+});
+
 const lootCore = await import(moduleUrl('js/core/object-loot.js'));
 await test('добыча объекта: точный бюджет, ограничения и формат', () => {
   for (const budget of [1, 2, 10, 100, 5000, 1000000]) for(let i=0;i<100;i++) {

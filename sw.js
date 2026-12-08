@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.33-cutout-brush-82';
+const VERSION = 'emberkeeper-v1.11.34-draw-game-84';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -31,6 +31,8 @@ const SHELL_FILES = [
   './js/core/token-groups.js',
   './js/core/music-links.js',
   './js/core/scene-cutout.js',
+  './js/core/drawings.js',
+  './js/core/scene-image.js',
   './js/core/composite-npc.js',
   './js/features/composite-editor.js',
   './js/core/spellbook.js',

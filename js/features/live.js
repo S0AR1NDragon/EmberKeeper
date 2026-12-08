@@ -41,7 +41,7 @@ export function campaignSnapshot() {
     initiative: c.initiative,
     scenes: c.scenes.map((s) => ({
       id: s.id, name: s.name, title: s.title === undefined ? s.name : s.title, subtitle: s.subtitle, text: s.text,
-      image: s.image, elements: (s.elements || []).map(({originalSrc, ...item}) => item), backgroundColor: s.backgroundColor, theme: s.theme,
+      image: s.image, elements: (s.elements || []).map(({originalSrc, ...item}) => item), drawings: s.drawings || [], backgroundColor: s.backgroundColor, theme: s.theme,
     })),
     // карты — для экрана игроков: без этого телефон видел только сцену
     activeMapId: c.meta.activeMapId || null,
@@ -51,7 +51,7 @@ export function campaignSnapshot() {
       gridSize: m.gridSize, feetPerCell: m.feetPerCell, gridVisible: m.gridVisible !== false, gridShape: m.gridShape || 'square',
       fogOn: m.fogOn, visionMode: m.visionMode, playerLight: m.playerLight,
       walls: m.walls, visionWalls: [...objectVisionWalls(m.props || []), ...dungeonObjectVisionWalls(m.dungeon)], fog: m.fog, explored: m.explored,
-      lingeringEffects: m.lingeringEffects || [],
+      lingeringEffects: m.lingeringEffects || [], drawings: m.drawings || [],
       tokens: (m.tokens || []).map(t => ({ ...t, image: linkedTokenImage(t, c) })), props: m.props, templates: m.templates,
       background: m.background || '', bgScale: m.bgScale || 0, bgCellPx: m.bgCellPx || 0,
       bgOffsetX: m.bgOffsetX || 0, bgOffsetY: m.bgOffsetY || 0,

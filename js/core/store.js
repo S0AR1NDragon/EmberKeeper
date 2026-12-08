@@ -426,6 +426,7 @@ export function newMap(name = 'Новая локация', opts = {}) {
     props: [],
     templates: [],
     lingeringEffects: [],
+    drawings: [],
     lights: [],
     pins: [],
     notes: '',
@@ -444,6 +445,7 @@ export function newScene(name = 'Новая сцена') {
     notes: '',
     theme: 'ember',
     elements: [],
+    drawings: [],
     sound: '',
   };
 }

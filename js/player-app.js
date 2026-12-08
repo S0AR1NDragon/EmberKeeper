@@ -1,3 +1,5 @@
+import { sceneDrawingLayer } from './core/drawings.js';
+import { sceneImage } from './core/scene-image.js';
 import { dungeonBounds } from './core/dungeon.js';
 // ============================================================
 // EmberKeeper · приложение игрока (телефон/планшет)
@@ -955,10 +957,11 @@ function renderPlayerScene(s) {
   if(s.text)stage.append(el('div',{class:'pa-scene-text'},s.text));
   for(const item of s.elements||[]){
     const wrap=el('div',{class:'pa-scene-el',style:{left:item.x+'%',top:item.y+'%',width:item.w+'%',height:item.h+'%',opacity:item.opacity??1,transform:`rotate(${item.rotate||0}deg)`}});
-    if(item.kind==='image'&&item.src)wrap.append(el('img',{src:item.src,style:{filter:item.blur?`blur(${item.blur}px)`:''}}));
+    if(item.kind==='image'&&item.src)wrap.append(...sceneImage(item));
     else if(item.kind==='text')wrap.append(el('div',{style:{fontFamily:item.font==='display'?'var(--font-display)':'var(--font-body)',fontSize:(item.size||4)+'cqw',color:item.color||'#f3e8d6',fontWeight:'600',whiteSpace:'pre-wrap'}},item.text||''));
     stage.append(wrap);
   }
+  stage.append(sceneDrawingLayer(s.drawings || []));
   return stage;
 }
 

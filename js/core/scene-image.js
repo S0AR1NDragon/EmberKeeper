@@ -1,0 +1,15 @@
+import { el, uid } from './util.js';
+const NS='http://www.w3.org/2000/svg';
+function node(tag,attrs){const n=document.createElementNS(NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));return n;}
+// Обводим непрозрачный контур изображения, а не прямоугольник вокруг него.
+export function sceneImage(item){
+  const img=el('img',{src:item.src,style:{filter:item.blur?`blur(${Number(item.blur)||0}px)`:''}});
+  const width=Math.max(0,Math.min(20,Number(item.outlineWidth)||0));
+  if(!width)return [img];
+  const color=/^#[0-9a-f]{6}$/i.test(item.outlineColor||'')?item.outlineColor:'#ffffff';
+  const id='outline-'+uid(''),svg=node('svg',{'aria-hidden':'true',width:0,height:0,style:'position:absolute;pointer-events:none'}),defs=node('defs',{}),filter=node('filter',{id,x:'-50%',y:'-50%',width:'200%',height:'200%','color-interpolation-filters':'sRGB'});
+  filter.append(node('feMorphology',{in:'SourceAlpha',operator:'dilate',radius:width,result:'expanded'}),node('feFlood',{'flood-color':color,result:'color'}),node('feComposite',{in:'color',in2:'expanded',operator:'in',result:'outline'}));
+  const merge=node('feMerge',{});merge.append(node('feMergeNode',{in:'outline'}),node('feMergeNode',{in:'SourceGraphic'}));filter.append(merge);defs.append(filter);svg.append(defs);
+  img.style.filter=`url(#${id})${item.blur?` blur(${Number(item.blur)||0}px)`:''}`;
+  return [svg,img];
+}

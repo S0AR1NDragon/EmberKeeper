@@ -1,3 +1,5 @@
+import { sceneDrawingLayer } from '../core/drawings.js';
+import { sceneImage } from '../core/scene-image.js';
 // ============================================================
 // EmberKeeper · экран игрока: отдельная вкладка/устройство.
 // Слушает BroadcastChannel/localStorage (и WebSocket в LAN-режиме)
@@ -255,10 +257,11 @@ export function renderPlayer(view, header) {
     if (s.text) r.append(el('div', { class: 'text' }, s.text));
     for (const e2 of s.elements || []) {
       const wrap = el('div', { class: 'el', style: { left: e2.x + '%', top: e2.y + '%', width: e2.w + '%', height: e2.h + '%', opacity: e2.opacity ?? 1, transform: `rotate(${e2.rotate || 0}deg)` } });
-      if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src, style: {filter:e2.blur ? `blur(${e2.blur}px)` : ''} }));
+      if (e2.kind === 'image' && e2.src) wrap.append(...sceneImage(e2));
       if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', fontWeight: '600', whiteSpace: 'pre-wrap' } }, e2.text || ''));
       r.append(wrap);
     }
+    r.append(sceneDrawingLayer(s.drawings || []));
     stage.append(r);
   }
 

@@ -1016,3 +1016,5 @@ body > .dice3d-overlay { position: fixed; z-index: 3000; }
 .update-notice-text strong, .update-notice-text span { display: block; }
 .update-notice-text span { color: var(--ink-2); font-size: 12px; margin-top: 2px; }
 @media (max-width: 700px) { .update-notice { right: 14px; bottom: max(75px, env(safe-area-inset-bottom)); } }
+.scene-drawing-layer { position:absolute; inset:0; width:100%; height:100%; overflow:hidden; pointer-events:none; }
+.scene-drawing-layer.interactive { pointer-events:auto; touch-action:none; cursor:crosshair; }

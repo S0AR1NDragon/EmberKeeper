@@ -1,3 +1,4 @@
+import { drawMapStrokes, appendStrokePoint, eraseStrokeAt } from '../core/drawings.js';
 // ============================================================
 // EmberKeeper · карта: сетка, туман, свет, стены, токены, шаблоны
 // ============================================================
@@ -649,6 +650,16 @@ export function createMapRenderer(canvas, opts = {}) {
     const sight = sightPolygons(doc);
     state.sight = sight;
 
+    // Видимые игрокам линии обрезаются по обзору, не раскрывая закрытый туман.
+    ctx.save();ctx.beginPath();ctx.rect(ox,oy,cols*g,rows*g);ctx.clip();
+    if(!opts.master && doc.fogOn){
+      ctx.beginPath();
+      for(const sn of sightToScreen(sight,gridX,gridY,g)){if(!sn.pts.length)continue;ctx.moveTo(sn.pts[0].x,sn.pts[0].y);for(let i=1;i<sn.pts.length;i++)ctx.lineTo(sn.pts[i].x,sn.pts[i].y);ctx.closePath();}
+      if(!doc.visionMode)for(let x=0;x<cols;x++)for(let y=0;y<rows;y++)if(doc.fog?.[keyOf(x,y)])ctx.rect(gridX(x),gridY(y),g,g);
+      ctx.clip('nonzero');
+    }
+    drawMapStrokes(ctx,doc.drawings,gridX,gridY,g);ctx.restore();
+
     // токены — с обрезкой видимым полем: у края виден только кусочек токена
     if ((opts.master || doc.layers?.tokens !== false)) drawTokens(doc, gridX, gridY, g, opts.master ? null : sight);
 
@@ -1263,7 +1274,7 @@ export const MAP_MODES = [
 let lastMapMode='play';
 export function mapToolAllowed(mode,tool) {
   if(['select','pan','ruler'].includes(tool))return true;
-  return ({play:['token','fog','template','pin'],setup:[],edit:['prop','wall','door','window','light'],dungeon:['room','dungeon-area','dungeon-exit']}[mode] || []).includes(tool);
+  return ({play:['token','fog','template','pin','draw','erase-drawing'],setup:[],edit:['prop','wall','door','window','light'],dungeon:['room','dungeon-area','dungeon-exit']}[mode] || []).includes(tool);
 }
 export function mapCanEditSelection(mode,type) {
   return type==='token' ? mode==='play' : type==='prop' ? mode==='play'||mode==='edit' : type==='template'||type==='pin' ? mode==='play' : mode==='edit';
@@ -1312,7 +1323,7 @@ export function renderMap(view, header) {
     const modeButtons=el('div',{class:'map-modebar','aria-label':'Режим работы с картой'},...MAP_MODES.map(m=>el('button',{
       type:'button',class:'map-mode-button'+(S.mode===m.id?' on':''),title:m.description,'aria-pressed':String(S.mode===m.id),onclick:()=>setMode(m.id),
     },m.label)));
-    const common=[el('button',{class:'btn sm'+(S.tool==='select'?' on':''),title:'Выбирать и перемещать',onclick:()=>setTool('select')},icon('target'),'Выбрать')];
+    const common=[el('button',{class:'btn sm'+(S.tool==='select'?' on':''),title:'Выбирать и перемещать',onclick:()=>{setTool('select');ribbon._refresh();}},icon('target'),'Выбрать')];
     const actions=S.mode==='setup' ? [
       btn('Новая локация',{icon:'plus',size:'sm',onClick:addLocation}),
       btn('Фон и размер карты',{icon:'image',size:'sm',onClick:()=>openMapSettings(map)}),
@@ -1339,6 +1350,9 @@ export function renderMap(view, header) {
         ] : []),
       ] : []),
     ] : [
+      el('button',{class:'btn sm'+(S.tool==='draw'?' on':''),'aria-label':'Рисовать на карте',onclick:()=>{setTool('draw');ribbon._refresh();}},'Рисовать'),
+      el('button',{class:'btn sm'+(S.tool==='erase-drawing'?' on':''),'aria-label':'Ластик рисунков карты',onclick:()=>{setTool('erase-drawing');ribbon._refresh();}},'Ластик'),
+      ...(S.tool==='draw'?[el('label',{class:'tiny'},'Цвет ',el('input',{type:'color',value:S.drawColor,'aria-label':'Цвет линии карты',oninput:e=>{S.drawColor=e.target.value;}})),el('label',{class:'tiny'},'Толщина ',el('input',{type:'range',min:'2',max:'40',value:String(Math.round(S.drawWidth*100)),'aria-label':'Толщина линии карты',oninput:e=>{S.drawWidth=Number(e.target.value)/100;}}))]:[]),
       btn('Действие: магия / атака',{icon:'sparkles',size:'sm',onClick:()=>pickActionCaster(false)}),
       btn('Книга заклинаний',{icon:'book',size:'sm',onClick:()=>pickActionCaster(true)}),
       ...(S.pickCaster?[btn('Отменить выбор исполнителя',{size:'sm',onClick:cancelCasterPick})]:[]),
@@ -1367,6 +1381,7 @@ export function renderMap(view, header) {
     wallDraft: null,
     ruler: null,
     handler: null,
+    drawColor:'#ffcf67', drawWidth:0.08, drawingDrag:null,
     fogBrush: 1,
     brushMode: 'reveal', // reveal | hide
     vis: null,
@@ -1873,6 +1888,7 @@ export function renderMap(view, header) {
   // ---------- инструменты ----------
   function setMode(mode) {
     if(!MAP_MODES.some(m=>m.id===mode) || S.mode===mode)return;
+    if(S.drawingDrag){S.drawingDrag=null;scheduleSave();saveNow();}
     if(S.drag) {S.drag=null;scheduleSave();saveNow();}
     cancelCasterPick();cancelMapAction();cancelActionAnimation();S.pan=null;S.fogPainting=false;S.wallDraft=null;S.ruler=null;roomDraft=null;
     S.selectedTokens.clear();S.multiSelect=false;S.sel=null;renderer.setSel(null);S.mode=mode;lastMapMode=mode;
@@ -1882,6 +1898,7 @@ export function renderMap(view, header) {
     if(!mapToolAllowed(S.mode,tool)){toast('Этот инструмент доступен в другом режиме карты.',{type:'warn'});return;}
     if(S.action)cancelMapAction();
     if(S.pickCaster)cancelCasterPick();
+    if(S.drawingDrag){S.drawingDrag=null;scheduleSave();saveNow();}
     S.tool = tool;
     if (tool === 'prop' || tool === 'token') { S.showPanel=true; panel.classList.add('open'); }
     S.wallDraft = null;
@@ -1891,6 +1908,7 @@ export function renderMap(view, header) {
     canvas.classList.toggle('ruler', tool === 'ruler');
     canvas.classList.toggle('fogging', tool === 'fog');
     canvas.classList.toggle('walling', tool === 'wall' || tool === 'door');
+    canvas.style.cursor=(tool==='draw'||tool==='erase-drawing')?'crosshair':'';
     hud.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === tool));
     const t = TOOLS.find(x => x.tool === tool);
     if (t) {
@@ -1899,6 +1917,7 @@ export function renderMap(view, header) {
         el('span', { class: 'tx' }, t.hint),
       );
     } else if (tool==='dungeon-area') hintBar.replaceChildren(el('b',{},'Случайная комната'),el('span',{class:'tx'},'Выделите прямоугольную свободную область. Esc — отмена.'));
+    else if (tool==='draw'||tool==='erase-drawing') hintBar.replaceChildren(el('b',{},tool==='draw'?'Рисование':'Ластик'),el('span',{class:'tx'},tool==='draw'?'Зажмите и проведите линию. Рисунок сохраняется на карте и виден игрокам в открытых областях.':'Проведите по линии, чтобы стереть весь штрих.'));
     else if (tool==='dungeon-exit') hintBar.replaceChildren(el('b',{},'Новый проход'),el('span',{class:'tx'},'Щёлкните внешнюю стену комнаты. Esc — отмена.'));
     else hintBar.replaceChildren();
     renderer.paint();
@@ -1926,6 +1945,13 @@ export function renderMap(view, header) {
     if(S.actionEffect)return;
     if(S.pickCaster){const hit=hitTest(p),token=hit?.type==='token'&&map.tokens.find(t=>t.id===hit.id);if(!token||tokenRole(token)==='object'){toast('Выберите на карте героя, врага или НПС.',{type:'warn'});return;}const book=S.pickCaster.showBook;cancelCasterPick();S.sel={type:'token',id:token.id};renderer.setSel(S.sel);openMapAction(book,token.id);return;}
     if(S.action){selectMapActionPoint(p);return;}
+    if(S.tool==='draw'||S.tool==='erase-drawing'){
+      const point={x:clamp(p.x,0,map.cols),y:clamp(p.y,0,map.rows)};map.drawings ||= [];
+      if(p.x<0||p.y<0||p.x>map.cols||p.y>map.rows)return;
+      if(S.tool==='draw'){const stroke={id:uid('line_'),color:S.drawColor,width:S.drawWidth,points:[]};appendStrokePoint(stroke,point);map.drawings.push(stroke);S.drawingDrag={stroke,last:point,changed:true,pointerId:e.pointerId};}
+      else S.drawingDrag={stroke:null,last:point,changed:eraseStrokeAt(map.drawings,point,point,Math.max(.08,8/(map.gridSize*v.zoom))),pointerId:e.pointerId};
+      renderer.paint();return;
+    }
     if (S.mode === 'play' && S.tool === 'select') {
       const tolerance = Math.max(.15, 12 / (map.gridSize * v.zoom));
       const effect = [...(map.lingeringEffects || [])].reverse().find(f => f.area && Math.hypot(p.x-f.area.x,p.y-f.area.y) <= tolerance);
@@ -2027,6 +2053,12 @@ export function renderMap(view, header) {
   canvas.addEventListener('pointermove', (e) => {
     const p = cellAt(e);
     renderer.state.hover = { x: p.x, y: p.y };
+    if(S.drawingDrag && S.drawingDrag.pointerId===e.pointerId){const d=S.drawingDrag,point={x:clamp(p.x,0,map.cols),y:clamp(p.y,0,map.rows)};
+      if(d.stroke)appendStrokePoint(d.stroke,point,0.015);else d.changed=eraseStrokeAt(map.drawings,d.last,point,Math.max(.08,8/(map.gridSize*v.zoom)))||d.changed;
+      d.last=point;renderer.paint();return;
+    }
+    if((S.tool==='draw'||S.tool==='erase-drawing')&&!S.pan){canvas.style.cursor='crosshair';return;}
+
     if(S.action && !S.pan){S.action.hover=p;renderer.paint();return;}
     if (S.pan) {
       v.ox = S.pan.ox + (e.clientX - S.pan.sx);
@@ -2081,6 +2113,7 @@ export function renderMap(view, header) {
   });
 
   const endDrag = () => {
+    if(S.drawingDrag){const changed=S.drawingDrag.changed;S.drawingDrag=null;if(changed){scheduleSave();saveNow();emitPlayer();}}
     if (S.pan) { S.pan = null; canvas.classList.remove('panning'); }
     if (S.ruler) { S.ruler = null; renderer.paint(); }
     if (S.fogPainting) { S.fogPainting = false; saveNow(); }

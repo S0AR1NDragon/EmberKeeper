@@ -3,6 +3,8 @@
 // ============================================================
 
 import { el, icon, uid, deepClone, imageToDataURL } from '../core/util.js';
+import { sceneImage } from '../core/scene-image.js';
+import { SCENE_WIDTH, SCENE_HEIGHT, sceneDrawingLayer, sceneStrokePath, eraseStrokeAt, appendStrokePoint } from '../core/drawings.js';
 import { openSceneCutout } from './scene-cutout.js';
 import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
@@ -11,7 +13,7 @@ import { App, bus, newScene } from '../core/store.js';
 
 export function renderScenes(view, header) {
   const c = App.c;
-  const state = { id: header.params?.id || c.scenes[0]?.id || null, selected: null };
+  const state = { id: header.params?.id || c.scenes[0]?.id || null, selected: null, drawTool: 'select', drawColor: '#ffcf67', drawWidth: 8 };
 
   const listHost = el('div', { class: 'scene-list' });
   const stageHost = el('div', { style: { marginBottom: '12px' } });
@@ -81,7 +83,7 @@ export function renderScenes(view, header) {
           transform: `rotate(${e2.rotate || 0}deg)`,
         },
       });
-      if (e2.kind === 'image' && e2.src) wrap.append(el('img', { src: e2.src, style: { filter: e2.blur ? `blur(${e2.blur}px)` : '' } }));
+      if (e2.kind === 'image' && e2.src) wrap.append(...sceneImage(e2));
       else if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', fontWeight: '600', whiteSpace: 'pre-wrap' } }, e2.text || ''));
       wrap.classList.add('scene-edit-element');
       wrap.classList.toggle('selected', state.selected === e2);
@@ -106,6 +108,20 @@ export function renderScenes(view, header) {
       wrap.append(el('span',{class:'scene-resize',title:'Изменить размер'}));
       stage.append(wrap);
     }
+    const drawing=sceneDrawingLayer(s.drawings || [],state.drawTool!=='select');
+    if(state.drawTool!=='select'){
+      let active=false,last=null,stroke=null,changed=false,pointerId=null;
+      const pt=event=>{const r=stage.getBoundingClientRect();return {x:Math.max(0,Math.min(SCENE_WIDTH,(event.clientX-r.left)*SCENE_WIDTH/r.width)),y:Math.max(0,Math.min(SCENE_HEIGHT,(event.clientY-r.top)*SCENE_HEIGHT/r.height))};};
+      const redraw=()=>{drawing.replaceChildren(...(s.drawings||[]).map(sceneStrokePath).filter(Boolean));};
+      drawing.addEventListener('pointerdown',event=>{if(event.button!==0)return;event.preventDefault();event.stopPropagation();active=true;pointerId=event.pointerId;drawing.setPointerCapture?.(event.pointerId);const p=last=pt(event);s.drawings ||= [];
+        if(state.drawTool==='draw'){stroke={id:uid('line_'),color:state.drawColor,width:state.drawWidth,points:[]};appendStrokePoint(stroke,p);s.drawings.push(stroke);changed=true;}
+        else changed=eraseStrokeAt(s.drawings,p,p,12);redraw();});
+      drawing.addEventListener('pointermove',event=>{if(!active||event.pointerId!==pointerId)return;const p=pt(event);
+        if(stroke)appendStrokePoint(stroke,p,1);else changed=eraseStrokeAt(s.drawings,last,p,12)||changed;last=p;redraw();});
+      const end=event=>{if(!active||event.pointerId!==pointerId)return;active=false;stroke=null;if(changed)c.saveScenes();changed=false;};
+      drawing.addEventListener('pointerup',end);drawing.addEventListener('pointercancel',end);drawing.addEventListener('lostpointercapture',end);
+    }
+    stage.append(drawing);
     stage.addEventListener('pointerdown',()=>{state.selected=null;drawStage();drawEditor();});
     return stage;
   }
@@ -126,13 +142,17 @@ export function renderScenes(view, header) {
     });
 
     const selected=state.selected && (s.elements||[]).includes(state.selected) ? state.selected : null;
-    const addImage=el('input',{type:'file',accept:'image/*',style:{display:'none'},onchange:async ev=>{const f=ev.target.files?.[0];if(!f)return;const src=await imageToDataURL(f,1400,0.85);const item={kind:'image',x:30,y:25,w:40,h:50,src};(s.elements ||= []).push(item);state.selected=item;c.saveScenes();drawStage();drawEditor();}});
+    const addImage=el('input',{type:'file',accept:'image/*',style:{display:'none'},onchange:async ev=>{const f=ev.target.files?.[0];if(!f)return;const src=await imageToDataURL(f,1400,0.85);const item={kind:'image',x:30,y:25,w:40,h:50,src};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';c.saveScenes();drawStage();drawEditor();}});
     const update=()=>{c.saveScenes();drawStage();};
     const moveLayer=delta=>{const arr=s.elements,i=arr.indexOf(selected),j=i+delta;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];update();drawEditor();};
     editorHost.replaceChildren(
       el('div',{class:'panel scene-toolbar'},
-        el('div',{class:'row tight scene-wrap'},btn('＋ Картинка',{size:'sm',onClick:()=>addImage.click()}),addImage,
-          btn('＋ Текст',{size:'sm',onClick:()=>{const item={kind:'text',x:10,y:35,w:45,h:20,text:'Новый текст',size:4,color:'#f3e8d6'};(s.elements ||= []).push(item);state.selected=item;update();drawEditor();}}),
+        el('div',{class:'row tight scene-wrap'},
+          ...[['select','Выбрать'],['draw','Рисовать'],['erase','Ластик']].map(([tool,label])=>btn(label,{size:'sm',cls:state.drawTool===tool?'primary':'',onClick:()=>{state.drawTool=tool;state.selected=null;drawStage();drawEditor();}})),
+          state.drawTool==='draw'?el('label',{class:'tiny'},'Цвет линии ',el('input',{type:'color',value:state.drawColor,'aria-label':'Цвет линии сцены',oninput:e=>{state.drawColor=e.target.value;}})):null,
+          state.drawTool==='draw'?el('label',{class:'tiny'},'Толщина ',el('input',{type:'range',min:'2',max:'40',value:String(state.drawWidth),'aria-label':'Толщина линии сцены',oninput:e=>{state.drawWidth=Number(e.target.value);}})):null,
+          btn('＋ Картинка',{size:'sm',onClick:()=>addImage.click()}),addImage,
+          btn('＋ Текст',{size:'sm',onClick:()=>{const item={kind:'text',x:10,y:35,w:45,h:20,text:'Новый текст',size:4,color:'#f3e8d6'};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';update();drawEditor();}}),
           el('label',{class:'tiny'},'Цвет фона ',el('input',{type:'color',value:s.backgroundColor||'#050403',oninput:e=>{s.backgroundColor=e.target.value;update();}})),
           s.image?btn('Убрать фон',{size:'sm',onClick:()=>{s.image='';update();drawList();drawEditor();}}):null),
         el('p',{class:'tiny muted'},'Выберите элемент на сцене и перетащите его. Потяните за угол, чтобы изменить размер.'),
@@ -145,6 +165,8 @@ export function renderScenes(view, header) {
             selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src)}):null),
           selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
           el('div',{class:'row tight scene-wrap'},
+            selected.kind==='image'?el('label',{class:'tiny'},'Цвет обводки ',el('input',{type:'color',value:selected.outlineColor||'#ffffff','aria-label':'Цвет обводки',oninput:e=>{selected.outlineColor=e.target.value;update();}})):null,
+            selected.kind==='image'?field('Обводка',input(String(selected.outlineWidth||0),{type:'number',min:'0',max:'20',step:'1','aria-label':'Толщина обводки',onchange:e=>{selected.outlineWidth=Math.max(0,Math.min(20,Number(e.target.value)||0));update();}})):null,
             selected.kind==='text'?el('label',{class:'tiny'},'Цвет ',el('input',{type:'color',value:selected.color||'#f3e8d6',oninput:e=>{selected.color=e.target.value;update();}})):null,
             selected.kind==='text'?field('Размер текста',input(String(selected.size||4),{type:'number',min:'1',max:'20',step:'0.5',onchange:e=>{selected.size=Math.max(1,Math.min(20,Number(e.target.value)||4));update();}})):null,
             field('Поворот °',input(String(selected.rotate||0),{type:'number',onchange:e=>{selected.rotate=Number(e.target.value)||0;update();}})),
