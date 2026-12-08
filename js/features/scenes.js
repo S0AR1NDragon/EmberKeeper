@@ -142,7 +142,7 @@ export function renderScenes(view, header) {
             btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(100-copy.w,copy.x+3);copy.y=Math.min(100-copy.h,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
             btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{s.elements.splice(s.elements.indexOf(selected),1);state.selected=null;update();drawEditor();}}),
             selected.kind==='image'&&selected.originalSrc?btn('Вернуть оригинал',{size:'sm',onClick:()=>{selected.src=selected.originalSrc;delete selected.originalSrc;update();drawEditor();}}):null,
-            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();})}):null),
+            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src)}):null),
           selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
           el('div',{class:'row tight scene-wrap'},
             selected.kind==='text'?el('label',{class:'tiny'},'Цвет ',el('input',{type:'color',value:selected.color||'#f3e8d6',oninput:e=>{selected.color=e.target.value;update();}})):null,
