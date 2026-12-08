@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.30-token-conditions-69';
+const VERSION = 'emberkeeper-v1.11.31-composite-77';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -27,6 +27,11 @@ const SHELL_FILES = [
   './js/core/token-art.js',
   './js/core/token-conditions.js',
   './js/core/map-objects.js',
+  './js/core/object-loot.js',
+  './js/core/token-groups.js',
+  './js/core/composite-npc.js',
+  './js/features/composite-editor.js',
+  './js/core/spellbook.js',
   './js/core/dice-visual.js',
   './js/core/dice-data.js',
   './js/core/dice-styles.js',
@@ -52,6 +57,7 @@ const SHELL_FILES = [
   './assets/img/effects/smoke-plume.webp',
   './assets/img/effects/petal-sprite.webp',
   './assets/img/effects/projectile.webp',
+  './assets/img/effects/arcane-missile.webp',
   './assets/img/effects/weapon-sword.webp',
   './assets/img/effects/weapon-spear.webp',
   './assets/img/effects/weapon-hammer.webp',

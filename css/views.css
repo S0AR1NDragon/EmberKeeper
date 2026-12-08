@@ -1422,3 +1422,30 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
   #setNav { display: flex; flex-direction: row; overflow-x: auto; padding-bottom: 5px; }
   #setNav .btn { white-space: nowrap; flex: 0 0 auto; }
 }
+
+/* Быстрое изменение хитов выбранной фишки */
+.quick-hp { display:flex; flex-direction:column; gap:16px; }
+.quick-hp-heading { display:flex; justify-content:space-between; align-items:baseline; gap:12px; color:var(--ink-2); }
+.quick-hp-value { font:700 30px var(--font-display); color:var(--accent, #d8ab67); font-variant-numeric:tabular-nums; }
+.quick-hp-bar { height:10px; }
+.quick-hp input { text-align:center; font-size:24px; font-variant-numeric:tabular-nums; }
+.quick-hp-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.quick-hp-actions .btn { min-height:48px; font-weight:700; }
+.quick-hp-damage { border-color:#a94e43; color:#ef8f7f; }
+.quick-hp-heal { border-color:#548b78; color:#8dd5b3; }
+.map-action-caster { display:flex; gap:10px; align-items:baseline; }
+.token-group-card { display:flex; flex-direction:column; gap:8px; padding:12px; border:1px solid var(--line); border-radius:var(--radius, 10px); background:var(--panel-2); }
+.npc-composite-option { border-top:1px solid var(--line); padding:10px 0; }
+.npc-composite-option summary { cursor:pointer; color:var(--muted); font-size:12px; }
+.composite-grid { display:grid; grid-template-columns:repeat(9,minmax(0,1fr)); gap:2px; width:min(100%,360px); margin:auto; background:var(--line); border:1px solid var(--line); }
+.composite-cell { min-width:0; aspect-ratio:1; border:0; background:var(--panel-2); color:var(--ink); cursor:pointer; font-size:10px; }
+.composite-cell.occupied { background:var(--panel-3); border-radius:50%; }
+.composite-cell.selected { outline:2px solid #6ed8d2; outline-offset:-2px; }
+.composite-cell.main { box-shadow:inset 0 0 0 2px #dcae61; }
+
+.composite-piece { position:relative; z-index:1; min-width:0; min-height:0; width:100%; height:100%; padding:3px; border:2px solid var(--line); border-radius:50%; background:var(--panel-3); color:var(--ink); cursor:pointer; overflow:hidden; display:grid; place-items:center; }
+.composite-piece.selected { outline:2px solid #6ed8d2; outline-offset:-2px; }
+.composite-piece.main { border-color:#dcae61; }
+.composite-piece img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.composite-piece span { position:relative; z-index:1; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:clamp(9px, 1.1vw, 13px); padding:2px 4px; border-radius:5px; background:rgba(12,10,10,.72); color:#fff; }
+.composite-editor { min-width:0; }

@@ -4,7 +4,7 @@
 // ============================================================
 
 import { uid, todayISO, nowISO } from '../core/util.js';
-import { Campaign, linkLegacyMapTokens, applyDemoPortraits, applyDemoNpcPortraits, applyDemoMapPortraits, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
+import { Campaign, flushAll, linkLegacyMapTokens, applyDemoPortraits, applyDemoNpcPortraits, applyDemoMapPortraits, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate, newLight } from '../core/store.js';
 import { db } from '../core/db.js';
 
 export const DEMO_ID = 'demo';
@@ -12,9 +12,9 @@ export const DEMO_ID = 'demo';
 const TAVERN = 'assets/battlemaps/house-1.jpg';
 const DUNGEON = 'assets/battlemaps/dungeon-1.jpg';
 
-export async function seedDemo() {
+export async function seedDemo({ copy = false } = {}) {
   const reg = (await db.get('campaigns', null)) || { list: [], active: '' };
-  if (reg.list.some(c => c.id === DEMO_ID)) {
+  if (!copy && reg.list.some(c => c.id === DEMO_ID)) {
     reg.active = DEMO_ID;
     await db.set('campaigns', reg);
     return;
@@ -341,6 +341,8 @@ export async function seedDemo() {
 
   linkLegacyMapTokens(c);
 
+  // Копия создаётся с новым id и не затрагивает существующую демо-кампанию.
+  if (copy) { c.id = uid('demo_'); c.meta.id = c.id; c.meta.name = 'Угли Врат (демо-копия)'; }
   // ---------- сохраняем ----------
   await c.saveMeta();
   await c.saveMaps();
@@ -354,8 +356,9 @@ export async function seedDemo() {
   await c.saveClues();
   await c.saveDate();
 
-  reg.list.unshift({ id: DEMO_ID, name: 'Угли Врат (демо)', created: nowISO(), updated: nowISO(), color: '#d99b4a' });
-  reg.active = DEMO_ID;
+  await flushAll();
+  reg.list.unshift({ id: c.id, name: copy ? 'Угли Врат (демо-копия)' : 'Угли Врат (демо)', created: nowISO(), updated: nowISO(), color: '#d99b4a' });
+  if (!copy) reg.active = DEMO_ID;
   await db.set('campaigns', reg);
 
   return c;

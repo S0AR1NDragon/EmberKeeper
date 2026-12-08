@@ -19,7 +19,56 @@ const test = async (name, fn) => {
   catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
 };
 
+const lootCore = await import(moduleUrl('js/core/object-loot.js'));
+await test('добыча объекта: точный бюджет, ограничения и формат', () => {
+  for (const budget of [1, 2, 10, 100, 5000, 1000000]) for(let i=0;i<100;i++) {
+    const result=lootCore.generateObjectLoot(budget);
+    assert.equal(result.items.reduce((sum,item)=>sum+item.value,0)+result.gold,budget);
+    assert.ok(result.items.every(item=>item.name && item.value>0));
+    assert.match(lootCore.formatObjectLoot(result),new RegExp(`оценка: ${budget} ЗМ`));
+  }
+  for(const invalid of [0,-1,1.5,NaN,1000001]) assert.throws(()=>lootCore.generateObjectLoot(invalid));
+  assert.ok(fs.readFileSync(path.join(ROOT,'sw.js'),'utf8').includes('./js/core/object-loot.js'));
+});
+
+const groups = await import(moduleUrl('js/core/token-groups.js'));
+await test('группы: границы движения и независимые хиты частей',()=>{
+ const a={id:'a',x:0,y:1,cells:1,hp:5},b={id:'b',x:3,y:1,cells:2,hp:10},other={id:'c',type:'player'},g={id:'g',kind:'composite',tokenIds:['a','b'],hp:20,maxHp:20};
+ const m={cols:6,rows:5,tokens:[a,b,other],tokenGroups:[g]};
+ assert.deepEqual(groups.groupTranslation(m,[a,b],5,0),{dx:1,dy:0});assert.deepEqual(groups.groupTranslation(m,[a,b],-3,0),{dx:0,dy:0});
+ a.hp=0;groups.applyCompositeDelta(m,a,5,-8);assert.equal(g.hp,12);assert.equal(b.hp,10);assert.deepEqual(groups.playerGroup(m),[other]);
+ assert.equal(groups.compositeForToken(m,'c'),null);assert.ok(fs.readFileSync(path.join(ROOT,'sw.js'),'utf8').includes('./js/core/token-groups.js'));
+});
+
+const composites=await import(moduleUrl('js/core/composite-npc.js'));
+await test('составной НПС: пять голов, тело, режимы урона и смерти',()=>{
+ const spec=composites.defaultComposite();spec.parts=[{id:'body',name:'Тело',x:0,y:0,cells:1,hp:50},...Array.from({length:5},(_,i)=>({id:'h'+i,name:'Голова '+i,x:i-2,y:1,cells:1,hp:50}))];
+ const map={cols:20,rows:20,tokens:[],tokenGroups:[]},npc={id:'hydra',name:'Гидра'},make=x=>({...x,id:'t'+Math.random()}),uid=x=>x+Math.random();
+ assert.equal(composites.validateComposite(spec),'');const {tokens,group}=composites.instantiateComposite(spec,npc,map,{x:5,y:5},make,uid);map.tokens=tokens;map.tokenGroups=[group];const body=tokens[0],head=tokens[1];assert.equal(body.hp,300);assert.equal(head.hp,50);
+ let old=head.hp;head.hp=0;groups.applyCompositeDelta(map,head,old,-60);assert.equal(body.hp,240);assert.ok(head.dead);assert.ok(!body.dead);assert.equal(tokens[2].hp,50);
+ old=body.hp;body.hp=0;groups.applyCompositeDelta(map,body,old,-240);assert.ok(tokens.every(t=>t.dead));
+ old=body.hp;body.hp=40;groups.applyCompositeDelta(map,body,old,40);assert.equal(tokens[2].dead,false);assert.equal(head.dead,true);
+ const detached=composites.defaultComposite();detached.mainDeath='detach';const d=composites.instantiateComposite(detached,npc,map,{x:4,y:4},make,uid);const dm={tokens:d.tokens,tokenGroups:[d.group]};d.tokens[0].hp=0;groups.applyCompositeDelta(dm,d.tokens[0],100,-100);assert.equal(d.group.kind,'group');assert.ok(!d.tokens[1].dead);
+ const combat={meta:{activeCombatantId:'hydra-turn'},initiative:[{id:'hydra-turn',groupId:d.group.id,groupMapId:'room',init:15}],saveInitiative(){},saveMeta(){}};dm.id='room';groups.syncCompositeInitiative(combat,dm,d.group,()=> 'head-turn');assert.equal(dm.tokenGroups.length,0);assert.equal(combat.initiative.length,1);assert.equal(combat.initiative[0].tokenId,d.tokens[1].id);assert.equal(combat.meta.activeCombatantId,'head-turn');
+ const separate=composites.defaultComposite();separate.hpMode='separate';const x=composites.instantiateComposite(separate,npc,map,{x:4,y:4},make,uid),xm={tokens:x.tokens,tokenGroups:[x.group]};x.tokens[1].hp=40;groups.applyCompositeDelta(xm,x.tokens[1],50,-10);assert.equal(x.tokens[0].hp,100);
+ const shared=composites.defaultComposite();shared.hpMode='shared';const v=composites.instantiateComposite(shared,npc,map,{x:4,y:4},make,uid),vm={tokens:v.tokens,tokenGroups:[v.group]};v.tokens[1].hp=90;groups.applyCompositeDelta(vm,v.tokens[1],100,-10);assert.equal(v.tokens[0].hp,90);assert.equal(v.tokens[1].hp,90);
+ assert.throws(()=>composites.instantiateComposite(spec,npc,map,{x:0,y:0},make,uid));
+});
+
 const actionCore = await import(moduleUrl('js/core/map-actions.js'));
+await test('волшебные стрелы: разные дуги, скорость, проверка LAN и длительность',()=>{
+  const source={x:0,y:0},target={x:8,y:0},effect={source,targets:[target,target,target],type:'force',projectile:true,missiles:true};
+  assert.notDeepEqual(actionCore.missilePosition(source,target,0,.5),actionCore.missilePosition(source,target,1,.5));
+  assert.deepEqual(actionCore.missilePosition(source,target,0,0),source);
+  assert.ok(Math.abs(actionCore.missilePosition(source,target,1,1).y)<1e-10);
+  assert.notEqual(actionCore.missileArrival(source,target,0),actionCore.missileArrival(source,target,1));
+  assert.ok(actionCore.actionEffectDuration(effect)>=actionCore.missileArrival(source,target,2)+650);
+  const p={mapId:'m',kind:'action',effect};assert.equal(actionCore.sanitizeMapEffect(p).effect.missiles,true);
+  assert.equal(actionCore.sanitizeMapEffect({...p,effect:{...effect,targets:[target]}}),null);
+  assert.equal(actionCore.sanitizeMapEffect({...p,effect:{...effect,type:'fire'}}),null);
+  const ctx=new Proxy({}, {get:(_,k)=>k==='createRadialGradient'?()=>({addColorStop(){}}):()=>{},set:()=>true});
+  for(const t of [.1,.2,.4,.7])actionCore.drawActionEffect(ctx,effect,t,x=>x*50,y=>y*50,50);
+});
 await test('действия: все виды урона доступны для каждой формы', () => {
   assert.equal(actionCore.AREA_SHAPES.length,6);
   assert.equal(actionCore.EFFECT_TYPES.length,15);

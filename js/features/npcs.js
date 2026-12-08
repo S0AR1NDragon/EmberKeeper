@@ -3,6 +3,8 @@
 // ============================================================
 
 import { el, icon, uid, download, chooseFile, fileToDataURL, deepClone, imageToDataURL } from '../core/util.js';
+import { instantiateComposite } from '../core/composite-npc.js';
+import { openCompositeEditor } from './composite-editor.js';
 import { portraitDataURL } from '../core/fx.js';
 import { btn, iconBtn, toastOk, toastWarn, confirmDialog, field, input, textarea, badge, emptyState, contextMenu, openDrawer } from '../core/ui.js';
 import { App, bus, newNpc, hasMapToken } from '../core/store.js';
@@ -129,6 +131,7 @@ export function renderNpcs(view, header) {
     const map = c.activeMap;
     if (!map) return;
     const { newToken: mk } = window.__emberModel;
+    if(n.composite){let result;for(let y=0;y<map.rows&&!result;y++)for(let x=0;x<map.cols&&!result;x++){try{result=instantiateComposite(n.composite,n,map,{x,y},mk,uid);}catch{}}if(!result){toastWarn('Части существа не помещаются на карте.');return;}map.tokens.push(...result.tokens);(map.tokenGroups ||= []).push(result.group);c.saveMaps();bus.emit('map:changed');toastOk(`${n.name} и его части на карте`);return;}
     const t = mk({ name: n.name, type: 'npc', refId: n.id, hp: n.hp, maxHp: n.hp, ac: n.ac, color: n.color, image: n.portrait || '' });
     const occ = new Set(map.tokens.map(x => `${Math.round(x.x)},${Math.round(x.y)}`));
     let x = 2, y = 2;
@@ -218,6 +221,7 @@ export function renderNpcs(view, header) {
             n2.music ? btn('Убрать', { size: 'sm', cls: 'danger', onClick: () => { n2.music = ''; c.saveNpcs(); paint(); } }) : null,
           ),
         ),
+        el('details',{class:'npc-composite-option'},el('summary',{},n2.composite?'Составное существо · настроено':'Составное существо (необязательно)'),el('p',{class:'tiny muted'},'Если существо состоит из нескольких фишек, настройте его части и правила.'),btn(n2.composite?'Редактировать состав':'Настроить состав',{size:'sm',onClick:()=>openCompositeEditor(n2,()=>{c.saveNpcs();paint();})})),
         ta('Заметки', 'notes', 'Свободные заметки для мастера', 4),
       );
 
@@ -275,6 +279,7 @@ export function renderNpcs(view, header) {
   }
 
   draw();
+  if(state.id){const requested=c.npc(state.id);if(requested)openNpc(requested);}
   const off = bus.on('npc:changed', draw);
   return { destroy() { off(); } };
 }

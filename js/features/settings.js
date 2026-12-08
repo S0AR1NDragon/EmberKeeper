@@ -320,6 +320,9 @@ export function renderSettings(view, header) {
             ),
           ),
           el('div', { class: 'stack-2', id: 'campList' }),
+          el('details', {style:{marginTop:'14px'}}, el('summary', {}, 'Демонстрационная кампания'),
+            el('p',{class:'tiny muted'},'Создать новую копию встроенной демо-кампании с тестовой партией и картами. Текущая кампания не изменится.'),
+            btn('Вернуть демо-кампанию',{size:'sm',onClick:async()=>{if(!await confirmDialog({title:'Создать демо-кампанию?',text:'Будет создана отдельная копия с тестовой партией. Существующие кампании не изменятся.',ok:'Создать'}))return;try{await flushAll();const {seedDemo}=await import('./demo.js');await seedDemo({copy:true});App.registry=await db.get('campaigns');drawCampaigns();toastOk('Демо-кампания добавлена в список.');}catch(e){toastErr('Не удалось создать демо: '+e.message);}}})),
         ),
 
         section('data', 'Данные'),

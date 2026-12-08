@@ -10,6 +10,7 @@ import { App, bus } from '../core/store.js';
 import { ACTION_CONDITIONS } from '../core/map-actions.js';
 import { applyHeroConditions, applyTokenConditions } from '../core/token-conditions.js';
 import { quickRoll } from './dice.js';
+import { applyCompositeDelta, mapGroups, syncCompositeInitiative } from '../core/token-groups.js';
 
 const CONDITIONS = ACTION_CONDITIONS;
 
@@ -117,7 +118,7 @@ export function renderInitiative(view, header) {
             [cb.ac ? `КД ${cb.ac}` : '', cb.hp > 0 ? '' : 'повержен', cb.isPc ? 'игрок' : ''].filter(Boolean).join(' · ') || '—',
           ),
         ),
-        el('div', { class: 'hp-inline', title: 'Хиты' },
+        cb.groupId && cb.groupKind!=='composite' ? el('span',{class:'tiny muted'},'Общий ход') : el('div', { class: 'hp-inline', title: 'Хиты' },
           el('input', { class: 'input xs', type: 'number', value: String(cb.hp), onchange: (e) => setHp(cb, parseInt(e.target.value, 10)) }),
           el('span', { class: 'tiny faint' }, '/'), el('span', { class: 'tiny muted' }, String(cb.maxHp)),
           hpBar,
@@ -132,7 +133,9 @@ export function renderInitiative(view, header) {
   }
 
   function setHp(cb, n) {
+    if(cb.groupId&&cb.groupKind!=='composite'){toast('У обычной группы нет общего запаса хитов.');return;}
     cb.hp = clamp(Number.isFinite(n) ? n : 0, 0, cb.maxHp);
+    if(cb.groupId&&cb.groupKind==='composite'){const map=c.map(cb.groupMapId),group=mapGroups(map).find(g=>g.id===cb.groupId);if(group){if(group.version===2){const main=map.tokens.find(t=>t.id===group.mainTokenId);if(main){const old=main.hp;main.hp=cb.hp;applyCompositeDelta(map,main,old);cb.groupKind=group.kind;syncCompositeInitiative(c,map,group,uid);}}else group.hp=cb.hp;c.saveMaps();bus.emit('map:changed');}}
     if (cb.hp === 0 && cb.isPc === false) toast(`${cb.name} повержен`);
     c.saveInitiative();
     syncFromInitiative(cb);
@@ -147,7 +150,7 @@ export function renderInitiative(view, header) {
     }
     // токен
     const tok = (c.maps || []).flatMap(m => m.tokens).find(t => (cb.heroId && t.refId === cb.heroId) || (cb.tokenId && t.id === cb.tokenId));
-    if (tok) { tok.hp = cb.hp; tok.maxHp = cb.maxHp; if (tok.type !== 'player' && tok.role !== 'object') tok.dead = tok.hp === 0; c.saveMaps(); }
+    if (tok) { const previousHp=tok.hp;tok.hp = cb.hp; tok.maxHp = cb.maxHp;const map=(c.maps||[]).find(m=>m.tokens?.includes(tok)),group=map&&applyCompositeDelta(map,tok,previousHp);if(group)syncCompositeInitiative(c,map,group,uid); if (tok.type !== 'player' && tok.role !== 'object' && group?.version!==2) tok.dead = tok.hp === 0; c.saveMaps(); }
     bus.emit('init:changed');
     bus.emit('map:changed');
   }
@@ -220,6 +223,7 @@ export function renderInitiative(view, header) {
   function addFromParty() {
     let n = 0;
     for (const h of c.heroes.filter(h => h.inParty !== false)) {
+      if(init().some(cb=>{const m=c.map(cb.groupMapId),g=mapGroups(m).find(g=>g.id===cb.groupId);return g&&(m.tokens||[]).some(t=>t.type==='player'&&t.refId===h.id&&g.tokenIds?.includes(t.id));}))continue;
       if (init().some(cb => cb.heroId === h.id)) continue;
       c.initiative.push({
         id: uid('cb_'), name: h.name, init: h.lastInit ?? 0, bonus: h.initiative || 0,
@@ -238,6 +242,7 @@ export function renderInitiative(view, header) {
     let n = 0;
     for (const t of map.tokens) {
       if (t.hidden) continue;
+      if(init().some(cb=>cb.groupId&&cb.groupMapId===map.id&&mapGroups(map).some(g=>g.id===cb.groupId&&g.tokenIds?.includes(t.id))))continue;
       if (init().some(cb => cb.tokenId === t.id || (t.refId && cb.heroId === t.refId))) continue;
       c.initiative.push({
         id: uid('cb_'), name: t.name, init: 0, bonus: t.init || 0,

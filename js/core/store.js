@@ -10,6 +10,7 @@ import { uid, deepClone, nowISO } from './util.js';
 export function linkLegacyMapTokens(c) {
   let changed = false;
   for (const map of c.maps || []) for (const t of map.tokens || []) {
+    if(t.compositeInstanceId && t.type==='mob' && !t.refId)continue;
     const type = t.type === 'player' ? 'player' : t.type === 'npc' ? 'npc' : 'mob';
     const list = type === 'player' ? c.heroes : type === 'npc' ? c.npcs : c.homebrew;
     let record = list.find(x => x.id === t.refId);

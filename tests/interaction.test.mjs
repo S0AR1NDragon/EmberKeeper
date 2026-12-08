@@ -180,6 +180,19 @@ check('инициатива: после круга раунд увеличилс
   c.maps[0].tokens = tokens.filter(t => t !== decoy && t !== actual);
 }
 
+/* ---------- хиты составного существа в инициативе ---------- */
+{
+  const targetMap=c.maps[0],savedGroups=targetMap.tokenGroups||[];
+  const part={id:'init-hydra-head',name:'Голова',type:'mob',x:1,y:1,cells:1,hp:10,maxHp:10};targetMap.tokens.push(part);
+  const group={id:'init-hydra',name:'Гидра',kind:'composite',tokenIds:[part.id],hp:50,maxHp:50};targetMap.tokenGroups=[...savedGroups,group];
+  const cb={id:'init-hydra-part',tokenId:part.id,name:'Голова',hp:10,maxHp:10,init:1,isPc:false},groupCb={id:'init-hydra-group',groupId:group.id,groupMapId:targetMap.id,groupKind:'composite',name:'Гидра',hp:50,maxHp:50,init:2};c.initiative.push(cb,groupCb);
+  await init.renderInitiative(view,{replaceChildren(){},navigate(){},set(){},params:{}});let hp=view.querySelector('#init-init-hydra-part .hp-inline input');hp.value='3';hp.dispatchEvent(new window.Event('change'));
+  check('составной враг: правка хитов части в инициативе обновляет общий запас',()=>part.hp===3&&group.hp===43&&groupCb.hp===43);
+  hp=view.querySelector('#init-init-hydra-group .hp-inline input');hp.value='30';hp.dispatchEvent(new window.Event('change'));
+  check('составной враг: общий запас можно менять отдельно от частей',()=>group.hp===30&&part.hp===3);
+  c.initiative=c.initiative.filter(x=>x!==cb&&x!==groupCb);targetMap.tokens=targetMap.tokens.filter(t=>t!==part);targetMap.tokenGroups=savedGroups;
+}
+
 /* ---------- урон через модель ---------- */
 const target = c.initiative.find((x) => x.maxHp > 10);
 const hp0 = target.hp;
@@ -495,15 +508,25 @@ if (xp1 > xp0) {
   const [pcx,pcy]=scr(prop.x+.5,prop.y+.5);fire('dblclick',pcx,pcy);
   check('объекты: тип и хиты доступны в игре',()=>document.querySelector('[aria-label="Тип объекта"]')?.value==='interactive' && document.querySelector('[aria-label="Хиты объекта"]')?.value==='1');
   const inv=document.querySelector('[aria-label="Инвентарь объекта"]'); inv.value='Зелье и 10 монет';inv.dispatchEvent(new window.Event('input'));
+  const budget=document.querySelector('[aria-label="Ценность добычи в ЗМ"]'); budget.value='123'; budget.dispatchEvent(new window.Event('input'));
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сгенерировать добычу').click();
+  const preview=document.querySelector('[aria-label="Предпросмотр добычи"]').textContent;
+  check('добыча: предпросмотр не изменяет существующий инвентарь',()=>preview.includes('123 ЗМ')&&prop.inventory==='Зелье и 10 монет');
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Добавить в инвентарь').click();
+  check('добыча: добавляется к существующему содержимому',()=>prop.inventory==='Зелье и 10 монет\n\n'+preview&&inv.value===prop.inventory);
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сгенерировать добычу').click();
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Заменить инвентарь').click();
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отмена').click(); await wait(10);
+  check('добыча: отмена замены сохраняет инвентарь',()=>prop.inventory==='Зелье и 10 монет\n\n'+preview);
   const maxHp=document.querySelector('[aria-label="Максимум хитов объекта"]');maxHp.value='5';maxHp.dispatchEvent(new window.Event('change'));
   const hp=document.querySelector('[aria-label="Хиты объекта"]');hp.value='4';hp.dispatchEvent(new window.Event('change'));
-  check('объекты: инвентарь и хиты сохраняются',()=>prop.inventory==='Зелье и 10 монет'&&prop.hp===4&&prop.maxHp===5);
+  check('объекты: инвентарь и хиты сохраняются',()=>prop.inventory==='Зелье и 10 монет\n\n'+preview&&prop.hp===4&&prop.maxHp===5);
   const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));
   const published=projectionSnapshot(campaignSnapshot()).maps.find(x=>x.id===m.id).props.find(p=>p.id===prop.id);
   check('объекты: экран игроков получает вид и хиты без содержимого сундука',()=>published?.hp===4&&!('inventory' in published)&&!('notes' in published));
   await wait(500); const {flushAll:flushObjects,Campaign:ObjectCampaign}=await import(url('js/core/store.js'));await flushObjects();const restored=new ObjectCampaign(c.id);await restored.load();
   const persistedProp=restored.maps.find(x=>x.id===m.id)?.props.find(p=>p.id===prop.id);
-  check('объекты: хиты и инвентарь переживают перезагрузку кампании',()=>persistedProp?.hp===4&&persistedProp.inventory==='Зелье и 10 монет');
+  check('объекты: хиты и инвентарь переживают перезагрузку кампании',()=>persistedProp?.hp===4&&persistedProp.inventory==='Зелье и 10 монет\n\n'+preview);
   const kind=document.querySelector('[aria-label="Тип объекта"]');kind.value='decoration';kind.dispatchEvent(new window.Event('change'));
   check('объекты: декорация отключает хиты и рамку',()=>kind.value==='decoration'&&document.querySelector('[aria-label="Хиты объекта"]').closest('.stack-2').hidden&&document.querySelector('[aria-label="Цвет рамки объекта"]').closest('.stack-2').hidden);
   kind.value='interactive';kind.dispatchEvent(new window.Event('change'));
@@ -593,6 +616,77 @@ if (xp1 > xp0) {
   instance.destroy();c.maps=c.maps.filter(x=>x!==dungeon);c.meta.activeMapId=previous;
 }
 
+/* ---------- выбор и сохранённые группы фишек ---------- */
+{
+ const view=document.getElementById('view'),st=await import(url('js/core/store.js'));
+ const oldTokens=m.tokens,oldGroups=m.tokenGroups,oldInit=c.initiative;
+ const a=st.newToken({name:'Голова',type:'mob',x:2,y:2,hp:10,maxHp:10}),b=st.newToken({name:'Тело',type:'npc',x:4,y:2,hp:40,maxHp:40}),p=st.newToken({name:'Игрок',type:'player',x:6,y:2});m.tokens=[a,b,p];m.tokenGroups=[];c.initiative=[];
+ const inst=mapMod.renderMap(view,{replaceChildren(){},navigate(){},set(){},params:{},_mapId:m.id});await wait(150);const canvas=view.querySelector('canvas');canvas.setPointerCapture=()=>{};
+ const zoom=Math.min((1200-40)/(m.cols*m.gridSize),(800-40)/(m.rows*m.gridSize)),ox=(1200-m.cols*m.gridSize*zoom)/2,oy=(800-m.rows*m.gridSize*zoom)/2;
+ const fire=(type,x,y,extra={})=>{const ev=new window.Event(type,{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+x*m.gridSize*zoom,clientY:oy+y*m.gridSize*zoom,button:0,pointerId:1,...extra}))Object.defineProperty(ev,k,{value:v});canvas.dispatchEvent(ev);};
+ const button=(text,root=document)=>[...root.querySelectorAll('button')].find(x=>x.textContent.trim()===text);
+ button('Выделить несколько',view).click();fire('pointerdown',2.5,2.5);fire('pointerup',2.5,2.5);fire('pointerdown',4.5,2.5);fire('pointerup',4.5,2.5);button('Готово выделять',view).click();
+ fire('pointerdown',2.5,2.5);fire('pointermove',3.5,3.5);fire('pointerup',3.5,3.5);
+ check('группы: выбранные фишки перемещаются вместе, сохраняя расстояние',()=>a.x===3&&a.y===3&&b.x===5&&b.y===3&&p.x===6);
+ button('Группы',view).click();document.querySelector('[aria-label="Название группы"]').value='Гидра';const type=document.querySelector('[aria-label="Тип группы"]');type.value='composite';type.dispatchEvent(new window.Event('change'));document.querySelector('[aria-label="Максимум общих хитов"]').value='100';button('Создать группу').click();
+ const group=m.tokenGroups[0];check('группы: составное существо создаётся из выделенных фишек',()=>group?.kind==='composite'&&group.hp===100&&group.tokenIds.length===2);
+ button('В инициативу',document.querySelector('[aria-label="Название группы"]').closest('[role="dialog"]')).click();check('группы: общий ход создаёт одну строку инициативы',()=>c.initiative.length===1&&c.initiative[0].groupId===group.id);
+ document.querySelector('[aria-label="Название группы"]').closest('[role="dialog"]').querySelector('[aria-label="Закрыть"]').click();
+ fire('pointerdown',a.x+.5,a.y+.5);fire('pointerup',a.x+.5,a.y+.5);button('Хиты',view).click();const amount=document.querySelector('[aria-label="Количество хитов"]');amount.value='15';button('Нанести урон').click();
+ check('группы: урон по части полностью списывается с общего запаса',()=>a.hp===0&&group.hp===85&&b.hp===40&&c.initiative[0].hp===85);
+ amount.closest('[role="dialog"]').querySelector('[aria-label="Закрыть"]').click();await wait(500);await st.flushAll();const restored=new st.Campaign(c.id);await restored.load();const persisted=restored.maps.find(x=>x.id===m.id)?.tokenGroups?.find(x=>x.id===group.id);
+ check('группы: участники и общие хиты сохраняются после перезагрузки',()=>persisted?.hp===85&&persisted.tokenIds.length===2);
+ button('Группы',view).click();button('Выделить игроков').click();check('группы: автоматическая группа игроков выбирает только фишки игроков',()=>view.textContent.includes('Снять выделение (1)'));
+ inst.destroy();m.tokens=oldTokens;m.tokenGroups=oldGroups;c.initiative=oldInit;
+}
+
+/* ---------- составной НПС из карточки на карту ---------- */
+{
+ const st=await import(url('js/core/store.js')),cm=await import(url('js/core/composite-npc.js')),feature=await import(url('js/features/npcs.js'));
+ const savedTokens=m.tokens,savedGroups=m.tokenGroups,oldActive=c.meta.activeMapId, savedNpcs=c.npcs;c.meta.activeMapId=m.id;m.tokens=[];m.tokenGroups=[];
+ const n=st.newNpc('Составной тест');n.composite=cm.defaultComposite();c.npcs=[...savedNpcs,n];
+ const view=document.getElementById('view'),instance=feature.renderNpcs(view,{replaceChildren(){},navigate(){},params:{id:n.id}});
+ check('составной НПС: необязательный редактор доступен в карточке',()=>document.body.textContent.includes('Составное существо · настроено'));
+ const drawer=[...document.querySelectorAll('.drawer')].at(-1);drawer?.querySelector('[aria-label="Закрыть"]')?.click();
+ const card=[...view.querySelectorAll('.npc-card')].find(x=>x.textContent.includes('Составной тест'));[...card.querySelectorAll('button')].find(b=>b.textContent==='На карту').click();
+ check('составной НПС: размещение создаёт обе части и отдельный экземпляр',()=>m.tokens.length===2&&m.tokenGroups.length===1&&m.tokenGroups[0].mainTokenId===m.tokens[0].id&&m.tokens[0].hp===100&&m.tokens[1].hp===50);
+ await st.flushAll();const restored=new st.Campaign(c.id);await restored.load();const persisted=restored.maps.find(x=>x.id===m.id);
+ check('составной НПС: шаблон и экземпляр сохраняются без лишних записей бестиария',()=>restored.npcs.some(x=>x.id===n.id&&x.composite?.parts.length===2)&&persisted?.tokenGroups?.[0]?.mainTokenId&&persisted.tokens.find(t=>t.name==='Голова')?.refId==='');
+ instance.destroy();m.tokens=savedTokens;m.tokenGroups=savedGroups;c.npcs=savedNpcs;c.meta.activeMapId=oldActive;
+}
+
+/* ---------- редактор составного НПС и урон областью ---------- */
+{
+ const editor=await import(url('js/features/composite-editor.js')),model=await import(url('js/core/composite-npc.js')),st=await import(url('js/core/store.js'));
+ const npc=st.newNpc('Гидра'),spec=model.defaultComposite();npc.portrait='assets/img/demo/ivar.jpg';spec.parts[0].hp=50;spec.parts[1].hp=50;
+ editor.openCompositeEditor(npc,()=>{});
+ check('составной НПС: мини-карта и правила доступны в отдельном редакторе',()=>!!document.querySelector('[aria-label="Расположение частей"]')&&document.querySelector('[aria-label="Режим хитов"]').options.length===3);
+ document.querySelector('[aria-label="Часть: Голова"]').click();document.querySelector('[aria-label="Клетка 3, 0"]').click();document.querySelector('[aria-label="Часть: Тело"]').click();
+ const partSize=document.querySelector('[aria-label="Размер части"]');partSize.value='2';partSize.dispatchEvent(new window.Event('change'));
+ const grid=document.querySelector('[aria-label="Расположение частей"]'),bodyToken=grid.querySelector('[aria-label="Часть: Тело"]');
+ check('составной НПС: часть 2×2 отображается одной фишкой на четыре клетки',()=>grid.querySelectorAll('[aria-label="Часть: Тело"]').length===1&&bodyToken.style.gridColumn.includes('span 2')&&bodyToken.style.gridRow.includes('span 2')&&grid.querySelectorAll('.composite-piece').length===2);
+ check('составной НПС: портрет ограничен фишкой даже со старой общей таблицей стилей',()=>!!bodyToken.querySelector('img')&&!!document.querySelector('.composite-editor style')?.textContent.includes('object-fit:cover')&&!grid.querySelector('[aria-label="Часть: Голова"] img'));
+
+ [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent==='Сохранить').click();
+ check('составной НПС: конфигурация сохраняется без изменения обычного НПС',()=>npc.composite?.parts.length===2&&npc.composite.mainPartId==='body');
+ const view=document.getElementById('view'),oldTokens=m.tokens,oldGroups=m.tokenGroups,oldInit=c.initiative,oldFog=m.fogOn;m.fogOn=false;c.initiative=[];
+ const caster=st.newToken({name:'Исполнитель области',x:8,y:8});
+ const instance=mapMod.renderMap(view,{replaceChildren(){},navigate(){},set(){},params:{},_mapId:m.id});await wait(150);const canvas=view.querySelector('canvas');canvas.setPointerCapture=()=>{};
+ const zoom=Math.min((1200-40)/(m.cols*m.gridSize),(800-40)/(m.rows*m.gridSize)),ox=(1200-m.cols*m.gridSize*zoom)/2,oy=(800-m.rows*m.gridSize*zoom)/2;
+ const fire=(type,x,y)=>{const ev=new window.Event(type,{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+x*m.gridSize*zoom,clientY:oy+y*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(ev,k,{value:v});canvas.dispatchEvent(ev);};
+ for(const rule of ['once','each']){
+  spec.areaDamage=rule;const made=model.instantiateComposite(spec,npc,m,{x:2,y:2},st.newToken,()=>`group-${rule}`);m.tokens=[caster,...made.tokens];m.tokenGroups=[made.group];
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();fire('pointerdown',8.5,8.5);
+  const mode=document.querySelector('[aria-label="Выбор действия по цели или области"]');mode.value='area';mode.dispatchEvent(new window.Event('change'));
+  document.querySelector('[aria-label="Размер области в футах"]').value='10';const checkKind=document.querySelector('[aria-label="Общая проверка действия"]');checkKind.value='automatic';checkKind.dispatchEvent(new window.Event('change'));
+  document.querySelector('[aria-label="Общий полный урон"]').value='10';[...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();fire('pointerdown',3,2.5);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(3600);
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent==='Применить последствия').click();
+  check(`составной НПС: область ${rule==='once'?'один раз':'за каждую часть'} уменьшает основной запас`,()=>made.tokens[0].hp===(rule==='once'?90:80)&&made.tokens[1].hp===40&&made.group.hp===made.tokens[0].hp);
+ }
+ instance.destroy();m.tokens=oldTokens;m.tokenGroups=oldGroups;c.initiative=oldInit;m.fogOn=oldFog;
+}
+
 /* ---------- действия карты: выбор нескольких целей и подтверждение последствий ---------- */
 {
   const view = window.document.getElementById('view');
@@ -607,7 +701,61 @@ if (xp1 > xp0) {
   const zoom=Math.min((1200-40)/(m.cols*m.gridSize),(800-40)/(m.rows*m.gridSize));
   const ox=(1200-m.cols*m.gridSize*zoom)/2,oy=(800-m.rows*m.gridSize*zoom)/2;
   const clickToken=t=>{const ev=new window.Event('pointerdown',{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+(t.x+.5)*m.gridSize*zoom,clientY:oy+(t.y+.5)*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(ev,k,{value:v});canvas.dispatchEvent(ev);};
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  const chooseActor=()=>{const original=[...m.tokens];m.tokens=[...m.tokens.filter(t=>t!==actor),actor];clickToken(actor);m.tokens=original;};
+  clickToken(one);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Хиты').click();
+  const hpAmount=document.querySelector('[aria-label="Количество хитов"]');hpAmount.value='25';
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Нанести урон').click();
+  check('хиты: урон ограничен нулём и обновляет инициативу и смерть врага',()=>one.hp===0&&one.dead===true&&c.initiative[0].hp===0);
+  hpAmount.value='30';[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Вылечить').click();
+  check('хиты: лечение ограничено максимумом и возвращает врага',()=>one.hp===20&&!one.dead&&c.initiative[0].hp===20);
+  hpAmount.closest('[role="dialog"]').querySelector('[aria-label="Закрыть"]').click();
+  const hero=st.newHero('Проверка хитов героя');hero.hp=12;hero.maxHp=20;c.heroes.push(hero);
+  const heroToken=st.newToken({name:'Герой',type:'player',refId:hero.id,x:11,y:4,hp:12,maxHp:20});
+  const twin=st.newToken({name:'Герой на другой карте',type:'player',refId:hero.id,hp:12,maxHp:20});const otherMap=st.newMap('Вторая карта хитов');otherMap.tokens=[twin];c.maps.push(otherMap);
+  const heroCb={id:'quick-hp-hero',heroId:hero.id,hp:12,maxHp:20};c.initiative.push(heroCb);m.tokens.push(heroToken);
+  clickToken(heroToken);[...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Хиты').click();
+  document.querySelector('[aria-label="Количество хитов"]').value='5';[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Нанести урон').click();
+  check('хиты: герой, его фишки и инициатива синхронизированы',()=>hero.hp===7&&heroToken.hp===7&&twin.hp===7&&heroCb.hp===7);
+  document.querySelector('[aria-label="Количество хитов"]').closest('[role="dialog"]').querySelector('[aria-label="Закрыть"]').click();m.tokens=m.tokens.filter(t=>t!==heroToken);c.maps=c.maps.filter(x=>x!==otherMap);c.heroes=c.heroes.filter(x=>x!==hero);c.initiative=c.initiative.filter(x=>x!==heroCb);
+  const npc=st.newToken({name:'Маг НПС',type:'npc',x:11,y:4});m.tokens.push(npc);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();clickToken(npc);
+  check('исполнитель: НПС выбирается на карте',()=>document.querySelector('.map-action-caster')?.textContent.includes('Маг НПС'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent==='Отмена').click();m.tokens=m.tokens.filter(t=>t!==npc);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();clickToken(two);
+  check('исполнитель: на карте можно выбрать вражескую фишку без списка',()=>document.querySelector('.map-action-caster')?.textContent.includes('Цель два')&&!document.querySelector('[aria-label="Кто совершает действие"]'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent==='Отмена').click();
+
+  [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Книга заклинаний').click();
+  check('исполнитель: сначала требуется выбор на карте',()=>!document.querySelector('[aria-label="Книга заклинаний"]')&&view.textContent.includes('Щёлкните на карте героя'));
+  chooseActor();
+  check('книга: первоначально редактирование скрыто',()=>document.querySelector('[aria-label="Редактирование заклинания"]').hidden);
+  const book=document.querySelector('[aria-label="Книга заклинаний"]');
+  book.value='builtin:fireball';book.dispatchEvent(new window.Event('change'));
+  check('книга: огненный шар настраивает область и дальность',()=>document.querySelector('[aria-label="Выбор действия по цели или области"]').value==='area'&&document.querySelector('[aria-label="Размер области в футах"]').value==='20'&&document.querySelector('[aria-label="Дальность заклинания в футах"]').value==='150');
+  book.value='builtin:magic-missile';book.dispatchEvent(new window.Event('change'));
+  check('книга: волшебная стрела автоматически выбирает силовой урон и три снаряда',()=>document.querySelector('[aria-label="Волшебные стрелы"]').checked&&document.querySelector('[aria-label="Количество волшебных стрел"]').value==='3'&&document.querySelector('[aria-label="Общая проверка действия"]').value==='automatic');
+  check('книга: после выбора настройки скрыты, но число стрел доступно',()=>document.querySelector('[aria-label="Редактирование заклинания"]').hidden&&!document.querySelector('[aria-label="Количество волшебных стрел"]').closest('.field').hidden);
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Отредактировать').click();
+  check('книга: кнопка открывает настройки заклинания',()=>!document.querySelector('[aria-label="Редактирование заклинания"]').hidden);
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки в книгу').click();
+  check('книга: свои заклинания сохраняются в кампании',()=>c.meta.quickSpells?.some(x=>x.name==='Волшебная стрела'&&x.missiles===3));
+  const savedCount=c.meta.quickSpells.length;document.querySelector('[aria-label="Дальность заклинания в футах"]').value='90';
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Сохранить настройки в книгу').click();
+  check('книга: редактирование своей записи обновляет её, не создавая дубликат',()=>c.meta.quickSpells.length===savedCount&&c.meta.quickSpells.at(-1).range===90);
+  [...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Скрыть настройки').click();
+  check('книга: после редактирования можно вернуться к компактному выбору',()=>document.querySelector('[aria-label="Редактирование заклинания"]').hidden);
+
+  await st.flushAll();const reloadedBook=new st.Campaign(c.id);await reloadedBook.load();
+  check('книга: своё заклинание переживает перезагрузку',()=>reloadedBook.meta.quickSpells?.some(x=>x.name==='Волшебная стрела'&&x.missiles===3));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
+  clickToken(one);clickToken(one);clickToken(two);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Убрать последнюю стрелу').click();clickToken(two);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click(); await wait(10);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(2400);
+  check('волшебная стрела: три снаряда распределены между двумя целями и отправлены по LAN',()=>sentEffects.some(e=>e.payload?.kind==='action'&&e.payload.effect.missiles&&e.payload.effect.targets.length===3&&e.payload.effect.targets[0].x===e.payload.effect.targets[1].x)&&document.body.textContent.includes('Цель один: 2')&&document.body.textContent.includes('Цель два: 1'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const splash=document.querySelector('[aria-label="Область вокруг каждой цели"]');
   const formArea=document.querySelector('[aria-label="Форма области"]').closest('.stack-2');
   check('действия: при выборе цели область по умолчанию скрыта',()=>formArea.hidden&&!splash.checked);
@@ -634,7 +782,7 @@ if (xp1 > xp0) {
   document.querySelector('[aria-label="Хиты: Цель два"]').value='heal';document.querySelector('[aria-label="Количество хитов: Цель два"]').value='3';
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Применить последствия')).click();
   check('действия: последствия подтверждаются и синхронизируют инициативу',()=>one.hp===19&&one.conditions.includes('Испуган')&&two.hp===15&&c.initiative[0].hp===19&&c.initiative[0].conditions.includes('Испуган'));
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const sharedCheck=document.querySelector('[aria-label="Общая проверка действия"]');sharedCheck.value='attack';sharedCheck.dispatchEvent(new window.Event('change'));
   document.querySelector('[aria-label="Общий полный урон"]').value='11';
   const selMode=document.querySelector('[aria-label="Выбор действия по цели или области"]');selMode.value='area';selMode.dispatchEvent(new window.Event('change'));
@@ -660,8 +808,7 @@ if (xp1 > xp0) {
   const overlap=st.newToken({name:'Союзник рядом',x:2,y:2,hp:20,maxHp:20}),near=st.newToken({name:'Союзник впереди',x:4,y:2,hp:20,maxHp:20});
   m.tokens.push(overlap,near);
   for(const shape of ['emanation','cone','line']){
-    [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-    document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+    [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
     const mode=document.querySelector('[aria-label="Выбор действия по цели или области"]');mode.value='area';mode.dispatchEvent(new window.Event('change'));
     const form=document.querySelector('[aria-label="Форма области"]');form.value=shape;form.dispatchEvent(new window.Event('change'));
     document.querySelector('[aria-label="Размер области в футах"]').value='15';document.querySelector('[aria-label="Ширина линии в футах"]').value='5';
@@ -675,8 +822,7 @@ if (xp1 > xp0) {
     check(`${shape}: последствия применяются соседям, но не исполнителю`,()=>actor.hp===20&&overlap.hp===20-3*(['emanation','cone','line'].indexOf(shape)+1)&&near.hp===overlap.hp);
   }
   m.tokens=m.tokens.filter(t=>t!==overlap&&t!==near);
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const extra=document.querySelector('[aria-label="Область вокруг каждой цели"]');extra.checked=true;extra.dispatchEvent(new window.Event('change'));
   const extraShape=document.querySelector('[aria-label="Форма области"]');extraShape.value='emanation';extraShape.dispatchEvent(new window.Event('change'));
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(actor);
@@ -685,8 +831,7 @@ if (xp1 > xp0) {
   check('прямой выбор исполнителя остаётся возможен даже с дополнительной областью',()=>!!document.querySelector('[aria-label="Хиты: Чародей"]'));
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   // Числовая дальность показывается игрокам; выход за неё требует решения мастера.
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   document.querySelector('[aria-label="Дальность заклинания в футах"]').value='5';
   document.querySelector('[aria-label="Показать дальность игрокам"]').checked=true;
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
@@ -702,8 +847,7 @@ if (xp1 > xp0) {
   check('дальность: после запуска круг убран у игроков',()=>sentEffects.some(e=>e.payload?.kind==='range-clear')&&!!document.querySelector('[aria-label="Хиты: Цель один"]'));
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   // Самонаправленная линия: дальняя точка задаёт только направление, не дальность каста.
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   document.querySelector('[aria-label="Дальность заклинания в футах"]').value='5';
   const directedMode=document.querySelector('[aria-label="Выбор действия по цели или области"]');directedMode.value='area';directedMode.dispatchEvent(new window.Event('change'));
   const directedShape=document.querySelector('[aria-label="Форма области"]');directedShape.value='line';directedShape.dispatchEvent(new window.Event('change'));
@@ -712,9 +856,8 @@ if (xp1 > xp0) {
   check('дальность: направление линии от себя не считается удалённой целью',()=>!![...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию')&&![...document.querySelectorAll('.modal-foot button')].some(b=>b.textContent==='Всё равно применить'));
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Отменить действие').click();
   // Первый щелчок задаёт радиус, затем предупреждается удалённая телепортация.
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const pickKind=document.querySelector('[aria-label="Вид действия"]');pickKind.value='teleport';pickKind.dispatchEvent(new window.Event('change'));
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
   document.querySelector('[aria-label="Задать дальность щелчком на карте"]').checked=true;document.querySelector('[aria-label="Показать дальность игрокам"]').checked=true;
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
   const pick=new window.Event('pointerdown',{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+4.5*m.gridSize*zoom,clientY:oy+2.5*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(pick,k,{value:v});canvas.dispatchEvent(pick);
@@ -724,7 +867,7 @@ if (xp1 > xp0) {
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent==='Вернуться к выбору').click();await wait(20);
   check('дальность: отказ не перемещает исполнителя',()=>actor.x===2&&actor.y===2);
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Отменить действие').click();
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const kind=document.querySelector('[aria-label="Вид действия"]');kind.value='teleport';kind.dispatchEvent(new window.Event('change'));
   check('телепортация: доступны шесть анимаций, настройки цели скрыты',()=>document.querySelector('[aria-label="Анимация телепортации"]').options.length===6&&document.querySelector('[aria-label="Выбор действия по цели или области"]').closest('.stack-2').hidden);
   document.querySelector('[aria-label="Анимация телепортации"]').value='flowers';
@@ -734,7 +877,7 @@ if (xp1 > xp0) {
   check('телепортация: выбранный токен перенесён в клетку',()=>actor.x===12&&actor.y===10&&one.x===6&&two.x===8);
   check('телепортация: не открывает последствия урона',()=>!document.querySelector('[aria-label="Хиты: Цель один"]'));
   check('телепортация: событие отправлено игрокам',()=>sentEffects.some(e=>e.type==='map:effect'&&e.payload.kind==='teleport'&&e.payload.effect.tokenId===actor.id));
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const atkKind=document.querySelector('[aria-label="Вид действия"]');atkKind.value='attack';atkKind.dispatchEvent(new window.Event('change'));
   check('атака: доступны дистанция, оружие и независимая аура',()=>!!document.querySelector('[aria-label="Дистанция атаки"]')&&document.querySelector('[aria-label="Оружие ближней атаки"]').options.length===3&&document.querySelector('[aria-label="Эффект на оружии"]').options.length===14);
   document.querySelector('[aria-label="Оружие ближней атаки"]').value='spear';document.querySelector('[aria-label="Эффект на оружии"]').value='fire';
@@ -745,8 +888,7 @@ if (xp1 > xp0) {
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   const object=st.newProp({name:'Сундук для магии',x:15,y:6,icon:'chest',objectKind:'interactive'}), decor=st.newProp({name:'Пятно',x:16,y:6,icon:'blood',objectKind:'decoration'});
   m.props.push(object,decor);
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   document.querySelector('[aria-label="Общая проверка действия"]').value='automatic';document.querySelector('[aria-label="Общий полный урон"]').value='1';
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(object);
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click();
@@ -754,7 +896,7 @@ if (xp1 > xp0) {
   check('объекты: интерактивный сундук выбирается целью заклинания',()=>!!document.querySelector('[aria-label="Хиты: Сундук для магии"]'));
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Применить последствия')).click();
   check('объекты: подтверждённый урон изменяет хиты объекта',()=>object.hp===0&&object.maxHp===1);
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   const objectMode=document.querySelector('[aria-label="Выбор действия по цели или области"]');objectMode.value='area';objectMode.dispatchEvent(new window.Event('change'));
   document.querySelector('[aria-label="Размер области в футах"]').value='10';
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
@@ -763,7 +905,7 @@ if (xp1 > xp0) {
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   m.props=m.props.filter(p=>p!==object&&p!==decor);
   const count=sentEffects.length;actor.hidden=true;
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(one);
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click();
   check('действия: сначала ожидается подтверждение контура',()=>!![...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию'));
@@ -771,8 +913,7 @@ if (xp1 > xp0) {
   check('действия: скрытый исполнитель не раскрывается сетевым событием',()=>sentEffects.length===count);
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   const hiddenRangeCount=sentEffects.length;
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   document.querySelector('[aria-label="Дальность заклинания в футах"]').value='30';document.querySelector('[aria-label="Показать дальность игрокам"]').checked=true;
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
   check('дальность: скрытый исполнитель не отправляет свой круг игрокам',()=>sentEffects.length===hiddenRangeCount);
@@ -781,8 +922,7 @@ if (xp1 > xp0) {
   actor.hidden=false;
   m.fogOn=true; m.visionMode=true;
   const outsideCount=sentEffects.length;
-  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();
-  document.querySelector('[aria-label="Кто совершает действие"]').value=actor.id;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();clickToken(one);
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Показать контур').click();
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Запустить анимацию').click();await wait(2500);
@@ -1357,6 +1497,15 @@ check('демо: у связей есть типы', () => {
   check('стили костей: выбранное оформление передаётся с публичным броском', () => sent.length === 1 && sent[0].appearance.model === 'faceted' && sent[0].appearance.material === 'transparent' && sent[0].appearance.color === '#8d32c9' && sent[0].appearance.texture === 'glitter' && sent[0].appearance.glitter === 'gold' && sent[0].appearance.colorMix === 'swirl' && sent[0].appearance.color2 === '#245abc' && sent[0].appearance.random === true);
   window.__emberLive = previous; ui.remove();
   localStorage.removeItem('emberkeeper.dice.public'); localStorage.removeItem('emberkeeper.dice.appearance');
+}
+
+/* ---------- восстановление демонстрационной кампании ---------- */
+{
+  const store=await import(url('js/core/store.js')), {db}=await import(url('js/core/db.js')),{seedDemo}=await import(url('js/features/demo.js'));
+  await store.flushAll();const before=await db.get('campaigns');const existingActive=before.active,existingCount=before.list.length;
+  const copy=await seedDemo({copy:true});const registry=await db.get('campaigns');const restored=new store.Campaign(copy.id);await restored.load();
+  check('демо: создаётся отдельная копия без переключения и изменения существующих кампаний',()=>copy.id!=='demo'&&registry.active===existingActive&&registry.list.length===existingCount+1&&restored.heroes.length===4&&restored.maps.length>=2&&!!restored.heroes[0].portrait);
+  store.App.registry=registry;await store.deleteCampaign(copy.id);
 }
 
 /* ---------- сохранение ---------- */

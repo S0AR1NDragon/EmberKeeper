@@ -89,6 +89,7 @@ export const EFFECT_ART = {
   smoke:'assets/img/effects/smoke-plume.webp',
   petal:'assets/img/effects/petal-sprite.webp',
   projectile:'assets/img/effects/projectile.webp',
+  arcaneMissile:'assets/img/effects/arcane-missile.webp',
   sword:'assets/img/effects/weapon-sword.webp',
   spear:'assets/img/effects/weapon-spear.webp',
   hammer:'assets/img/effects/weapon-hammer.webp',
@@ -175,9 +176,37 @@ export function projectileProgress(source,target,elapsed) {
 export function actionEffectDuration(effect) {
   const projectile=effect.attack?effect.attack.range==='ranged':effect.projectile!==false;
   if(!projectile||!effect.source||!Array.isArray(effect.targets)||!effect.targets.length)return ACTION_DURATION;
-  const last=Math.max(...effect.targets.map(p=>projectileArrival(effect.source,p)));
+  const last=effect.missiles ? Math.max(...effect.targets.map((p,i)=>missileArrival(effect.source,p,i))) : Math.max(...effect.targets.map(p=>projectileArrival(effect.source,p)));
   const areaTail=effect.area||effect.areas?.length?ACTION_DURATION*.92:PROJECTILE_IMPACT_DURATION;
   return Math.max(ACTION_DURATION,last+areaTail);
+}
+// Дротики летят быстрее обычных снарядов; каждый имеет собственную дугу.
+export function missileArrival(source,target,index) {
+  const distance=Math.hypot(target.x-source.x,target.y-source.y);
+  return 100 + (index%4)*18 + distance*1000/(24+(index%5-2)*.8);
+}
+export function missilePosition(source,target,index,q) {
+  const dx=target.x-source.x,dy=target.y-source.y,len=Math.hypot(dx,dy)||1;
+  const bend=((index%2?1:-1)*(.25+(index%4)*.12))*Math.min(len,4);
+  const arc=Math.sin(Math.PI*q)*bend;
+  return {x:source.x+dx*q-dy/len*arc,y:source.y+dy*q+dx/len*arc};
+}
+function drawArcaneMissiles(ctx,effect,elapsed,gx,gy,g) {
+  const source=effect.source;
+  effect.targets.forEach((target,i)=>{
+    const start=100+(i%4)*18,arrival=missileArrival(source,target,i);
+    if(elapsed>=start&&elapsed<arrival){
+      const q=clamp01((elapsed-start)/Math.max(1,arrival-start)), p=missilePosition(source,target,i,q), prev=missilePosition(source,target,i,Math.max(0,q-.04));
+      const x=gx(p.x),y=gy(p.y),angle=Math.atan2(gy(p.y)-gy(prev.y),gx(p.x)-gx(prev.x));
+      ctx.save();ctx.translate(x,y);ctx.rotate(angle);ctx.globalCompositeOperation='screen';ctx.globalAlpha=.8+(i%3)*.08;
+      const art=effectArt('arcaneMissile');if(art)ctx.drawImage(art,-g*1.35,-g*.55,g*1.55,g*1.1);
+      ctx.restore();
+      glow(ctx,x,y,g*.22,i%2?'#dc83ff':'#b99aff',.55);
+      for(let j=0;j<4;j++){const q2=Math.max(0,q-(j+1)*.025),p2=missilePosition(source,target,i,q2);drawArt(ctx,'arcaneFragment',null,gx(p2.x),gy(p2.y),g*(.04+j*.015),i+j+q*4,.55-j*.1);}
+    }
+    const phase=(elapsed-arrival)/650;
+    if(phase>0&&phase<1)impactArt(ctx,gx(target.x),gy(target.y),g*.65,'#dc8fff','magic','force',phase,true);
+  });
 }
 export function isBeyondCastRange(source,target,range) {
   return range!=null && Math.hypot(target.x-source.x,target.y-source.y)>range+1e-9;
@@ -797,6 +826,7 @@ function drawRoundField(ctx,x,y,r,type,kind,color,phase,opacity,lingering=false)
 }
 export function drawActionEffect(ctx, effect, progress, gx, gy, g) {
   const elapsed=clamp01(progress)*actionEffectDuration(effect),t=elapsed/ACTION_DURATION;if(effect.attack){drawWeaponAttack(ctx,effect,clamp01(progress),gx,gy,g);return;}
+  if(effect.missiles){drawArcaneMissiles(ctx,effect,elapsed,gx,gy,g);return;}
   const color=EFFECT_TYPES.find(t=>t.id===effect.type)?.color || '#b8a3ff',kind=AURA_FOR_EFFECT[effect.type]||'magic';
   const sx=gx(effect.source.x),sy=gy(effect.source.y);
   ctx.save();ctx.globalCompositeOperation='lighter';
@@ -1078,7 +1108,9 @@ export function sanitizeMapEffect(value) {
   if(!['action','preview'].includes(value.kind)||!EFFECT_TYPES.some(t=>t.id===e.type)||!Array.isArray(e.targets)||e.targets.length<1||e.targets.length>100)return null;
   const targets=e.targets.map(point);if(targets.some(p=>!p))return null;
   if(e.projectile!==undefined&&typeof e.projectile!=='boolean'||e.boundary!==undefined&&typeof e.boundary!=='boolean')return null;
+  if(e.missiles!==undefined && (e.missiles!==true || e.type!=='force' || targets.length<3 || targets.length>20 || e.area || e.areas?.length || e.attack || e.projectile===false))return null;
   const effect={source,targets,type:e.type};
+  if(e.missiles)effect.missiles=true;
   if(e.projectile!==undefined)effect.projectile=e.projectile;
   if(e.boundary!==undefined)effect.boundary=e.boundary;
   if(e.attack!==undefined){
