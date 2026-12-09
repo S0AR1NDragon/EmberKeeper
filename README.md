@@ -16,6 +16,13 @@
 
 Для подключения нужен работающий локальный сервер EmberKeeper на компьютере мастера: установленное приложение или `node server.mjs`, открытый через `localhost`/`127.0.0.1`. Мост помощника недоступен по LAN, в приложении игрока и при открытии файлов напрямую. Используются только HTTPS-адреса внешних сервисов без перенаправлений и без доступа к локальной сети; локальная Ollama подключается к `127.0.0.1:11434`.
 
+## Что нового в 1.11.41
+
+- Сцены можно разделять по презентациям, переносить между ними и выбирать презентацию на «Столе». Прежние сцены остаются в разделе «Без презентации».
+- При импорте PowerPoint можно создать новую презентацию или добавить слайды к существующей.
+- Миниатюры сцен показывают изображения, текст и рисунки. Длинный список сцен прокручивается отдельно от рабочей области.
+- Перед обновлением сохраните резервную копию кампаний. Android debug APK может не установиться поверх сборки с другой подписью.
+
 ## Что нового в 1.11.40
 
 - Лимит файла PowerPoint при импорте в сцены увеличен до 100 МиБ. Для распакованных данных действуют ограничения: 100 МиБ на файл и 300 МиБ суммарно.
@@ -252,14 +259,14 @@
 
 ## 📦 Установка
 
-Готовые сборки — в [релизе EmberKeeper 1.11.40](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.40).
+Готовые сборки — в [релизе EmberKeeper 1.11.41](https://github.com/S0AR1NDragon/EmberKeeper/releases/tag/emberkeeper-v1.11.41).
 
 | Платформа | Файл | Что внутри |
 |---|---|---|
-| **Windows** | [`EmberKeeper-1.11.40-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.40/EmberKeeper-1.11.40-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
-| **Windows** (без установки) | [`EmberKeeper-1.11.40-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.40/EmberKeeper-1.11.40-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
-| **Android** | [`EmberKeeper-1.11.40-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.40/EmberKeeper-1.11.40-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
-| Windows (альтернатива) | [`EmberKeeper-1.11.40-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.40/EmberKeeper-1.11.40-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
+| **Windows** | [`EmberKeeper-1.11.41-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.41/EmberKeeper-1.11.41-Setup-x64.exe) | Установщик: приложение, ярлыки, деинсталлятор. **Node.js не нужен** — `node.exe` вложен |
+| **Windows** (без установки) | [`EmberKeeper-1.11.41-portable.zip`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.41/EmberKeeper-1.11.41-portable.zip) | Распаковать, открыть `index.html` (или `node server.mjs` для LAN) |
+| **Android** | [`EmberKeeper-1.11.41-debug.apk`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.41/EmberKeeper-1.11.41-debug.apk) | Универсальный APK (все архитектуры), офлайн-библиотека внутри. Открывается сразу **приложением игрока**: лист, кости, библиотека, живой стол |
+| Windows (альтернатива) | [`EmberKeeper-1.11.41-Electron-Setup-x64.exe`](https://github.com/S0AR1NDragon/EmberKeeper/releases/download/emberkeeper-v1.11.41/EmberKeeper-1.11.41-Electron-Setup-x64.exe) | Второй установщик, со встроенным Chromium — если WebView2 не работает |
 
 **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка не подписана
 коммерческим сертификатом. «Подробнее» → «Выполнить всё равно».

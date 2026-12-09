@@ -1701,6 +1701,18 @@ check('демо: у связей есть типы', () => {
  instance.destroy();campaign.scenes=old;
 }
 
+/* ---------- отдельная прокрутка списка сцен ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId;
+ campaign.scenes=Array.from({length:100},(_,i)=>st.newScene('Слайд '+(i+1)));
+ const view=document.getElementById('view'),header=document.createElement('header');header.navigate=()=>{};header.params={};
+ const inst=feature.renderScenes(view,header),list=view.querySelector('[aria-label="Список сцен"]');list.scrollTop=1200;
+ list.querySelectorAll('.scene-item')[80].click();
+ check('сцены: отдельный список доступен с клавиатуры и сохраняет прокрутку при выборе',()=>list.tabIndex===0&&list.scrollTop===1200&&list.querySelector('.scene-item.on')?.textContent.includes('Слайд 81'));
+ check('сцены: выбор в длинном списке обновляет рабочую область',()=>view.querySelector('.scene-stage .title')?.textContent==='Слайд 81');
+ inst.destroy();campaign.scenes=oldScenes;campaign.meta.lastSceneId=oldLast;
+}
+
 /* ---------- анимированные GIF в сцене ---------- */
 {
  const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId;
@@ -1719,8 +1731,8 @@ check('демо: у связей есть типы', () => {
 
 /* ---------- импорт презентации PowerPoint ---------- */
 {
- const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId;
- campaign.scenes=[];const view=document.getElementById('view'),header=document.createElement('header');header.navigate=()=>{};header.params={};
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId,oldGroups=campaign.meta.scenePresentations,oldGroupId=campaign.meta.lastScenePresentationId;
+ campaign.scenes=[];campaign.meta.scenePresentations=[];campaign.meta.lastScenePresentationId='';campaign.meta.lastSceneId=null;const view=document.getElementById('view'),header=document.createElement('header');header.navigate=()=>{};header.params={};
  const instance=feature.renderScenes(view,header);[...header.querySelectorAll('button')].find(b=>b.textContent.includes('Импорт PowerPoint')).click();
  const input=document.querySelector('[aria-label="Выбрать презентацию PowerPoint"]');
  const buffer=fs.readFileSync(path.join(ROOT,'tests/fixtures/import-presentation.pptx'));
@@ -1733,7 +1745,33 @@ check('демо: у связей есть типы', () => {
  const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));const sent=projectionSnapshot(campaignSnapshot()).scenes;
  check('PowerPoint: текст и картинка передаются игрокам',()=>sent.length===2&&sent[0].elements.some(e=>e.text==='Тест PowerPoint')&&sent[0].elements.some(e=>e.src?.startsWith('data:image/png')));
  await st.flushAll();const reloaded=new st.Campaign(campaign.id);await reloaded.load();check('PowerPoint: сцены сохраняются после перезагрузки',()=>reloaded.scenes.length===2&&reloaded.scenes[1].name==='Второй слайд');
- document.querySelector('[aria-label="Закрыть"]')?.click();instance?.destroy?.();campaign.scenes=oldScenes;campaign.meta.lastSceneId=oldLast;campaign.saveScenes();campaign.saveMeta();
+ const firstGroup=campaign.meta.scenePresentations[0];
+ check('презентации: импорт создаёт отдельную презентацию с именем файла',()=>firstGroup?.name==='slides'&&campaign.scenes.every(s=>s.presentationId===firstGroup.id)&&view.querySelectorAll('.scene-item').length===2);
+ check('сцены: миниатюра показывает картинки и текст слайда',()=>!!view.querySelector('.scene-thumbnail .el img')&&view.querySelector('.scene-thumbnail').textContent.includes('Тест PowerPoint'));
+ const thumbsBefore=view.querySelector('.scene-thumbnail .el img')?.getAttribute('src');check('сцены: миниатюра использует исходное изображение элемента',()=>thumbsBefore===campaign.scenes[0].elements.find(e=>e.kind==='image').src);
+ document.querySelector('[aria-label="Закрыть"]')?.click();await wait(250);
+ const importBtn=()=>[...header.querySelectorAll('button')].find(b=>b.textContent.includes('Импорт PowerPoint')).click();
+ const load=async(name)=>{const f=document.querySelector('[aria-label="Выбрать презентацию PowerPoint"]');Object.defineProperty(f,'files',{configurable:true,value:[{name,size:buffer.length,arrayBuffer:async()=>buffer.buffer.slice(buffer.byteOffset,buffer.byteOffset+buffer.byteLength)}]});f.dispatchEvent(new window.Event('change'));await wait(100);};
+ importBtn();document.querySelector('[aria-label="Название новой презентации"]').value='Другая';await load('other.pptx');
+ const secondGroup=campaign.meta.scenePresentations[1];
+ check('презентации: второй импорт создаёт отдельную группу',()=>secondGroup?.name==='Другая'&&campaign.scenes.length===4&&view.querySelectorAll('.scene-item').length===2&&campaign.scenes[2].presentationId===secondGroup.id);
+ document.querySelector('[aria-label="Закрыть"]')?.click();await wait(250);importBtn();
+ const mode=document.querySelector('[aria-label="Как импортировать презентацию"]');mode.value='merge';mode.dispatchEvent(new window.Event('change'));const target=document.querySelector('[aria-label="Объединить с презентацией"]');target.value=firstGroup.id;await load('extra.pptx');
+ check('презентации: импорт можно объединить с выбранной',()=>campaign.meta.scenePresentations.length===2&&campaign.scenes.length===6&&campaign.scenes.slice(4).every(s=>s.presentationId===firstGroup.id)&&view.querySelectorAll('.scene-item').length===4);
+ document.querySelector('[aria-label="Закрыть"]')?.click();await wait(250);
+ const switcher=view.querySelector('[aria-label="Выбрать презентацию"]');switcher.value=secondGroup.id;switcher.dispatchEvent(new window.Event('change'));
+ check('презентации: выбор показывает только нужные слайды',()=>view.querySelectorAll('.scene-item').length===2&&campaign.meta.lastScenePresentationId===secondGroup.id);
+ const moved=campaign.scenes[2],move=view.querySelector('[aria-label="Переместить сцену в презентацию"]');move.value=firstGroup.id;move.dispatchEvent(new window.Event('change'));
+ check('презентации: существующий слайд можно перенести в другую',()=>moved.presentationId===firstGroup.id&&campaign.meta.lastScenePresentationId===firstGroup.id&&view.querySelectorAll('.scene-item').length===5);
+ await st.flushAll();const groupedReload=new st.Campaign(campaign.id);await groupedReload.load();check('презентации: группы и перенос сохраняются после перезагрузки',()=>groupedReload.meta.scenePresentations.length===2&&groupedReload.scenes.find(s=>s.id===moved.id)?.presentationId===firstGroup.id);
+ const table=await import(url('js/features/table.js'));const tableHeader=document.createElement('header');tableHeader.params={mode:'scene',id:moved.id};tableHeader.navigate=()=>{};
+ const tableInstance=table.renderTable(view,tableHeader),tableSelect=view.querySelector('[aria-label="Презентация на столе"]');
+ check('стол: слайды разделены по презентациям и имеют миниатюры',()=>tableSelect?.value===firstGroup.id&&view.querySelectorAll('.pv-side .scene-item').length===5&&!!view.querySelector('.pv-side .scene-thumbnail .el img'));
+ tableSelect.value=secondGroup.id;tableSelect.dispatchEvent(new window.Event('change'));
+ check('стол: переключение презентации показывает только её слайды',()=>view.querySelectorAll('.pv-side .scene-item').length===1&&view.querySelector('.scene-stage .title')==null);
+ tableInstance?.destroy?.();
+
+ instance?.destroy?.();campaign.scenes=oldScenes;campaign.meta.lastSceneId=oldLast;campaign.meta.scenePresentations=oldGroups;campaign.meta.lastScenePresentationId=oldGroupId;campaign.saveScenes();campaign.saveMeta();
 }
 
 /* ---------- пасхалка при имени НПС ---------- */

@@ -1,5 +1,5 @@
 import { sceneDrawingLayer } from '../core/drawings.js';
-import { sceneImage, sceneTextStyle } from '../core/scene-image.js';
+import { sceneImage, sceneTextStyle, sceneThumbnail } from '../core/scene-image.js';
 // ============================================================
 // EmberKeeper · «Стол»: экран игроков, живая синхронизация
 // (BroadcastChannel + LAN WebSocket, если сервер запущен)
@@ -9,7 +9,7 @@ import { el, icon, clamp, debounce, throttle } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { dungeonBounds } from '../core/dungeon.js';
 import { publicClocks } from '../core/clocks.js';
-import { btn, toast, toastOk, badge, copy, openModal, field } from '../core/ui.js';
+import { btn, toast, toastOk, badge, copy, openModal, field, select } from '../core/ui.js';
 import { App, bus } from '../core/store.js';
 import { createMapRenderer, keyOf, seesPoint } from './map.js';
 
@@ -115,7 +115,7 @@ function syncToPlayers(selection = {}) {
   const live = liveBus();
   publishStage({
     mode: selection.mode || c.meta.stageMode || 'map',
-    sceneId: selection.sceneId || live.last?.sceneId || c.scenes?.[0]?.id || null,
+    sceneId: Object.hasOwn(selection, 'sceneId') ? selection.sceneId : (live.last?.sceneId || c.scenes?.[0]?.id || null),
     handoutId: selection.handoutId || live.last?.handoutId || (c.meta.handouts || []).find((h) => h.shared)?.id || null,
     mapId: c.activeMap?.id,
     clocks: publicClocks(c.meta),
@@ -157,6 +157,7 @@ export function renderTable(view, header) {
   const mode = header.params?.mode || c.meta.stageMode || 'map';
   const last = liveBus().last || {};
   const state = { mode, sceneId: header.params?.id || last.sceneId || c.scenes[0]?.id || null, handoutId: last.handoutId || c.meta.handouts?.find(h => h.shared)?.id || null };
+  state.presentationId = c.scene(state.sceneId)?.presentationId || '';
   c.meta.stageMode = mode;
 
   const board = el('div', { class: 'pv-board' });
@@ -334,7 +335,7 @@ export function renderTable(view, header) {
 
   // ---------- сцена ----------
   function drawScene() {
-    const s = c.scene(state.sceneId) || c.scenes[0];
+    const s = c.scene(state.sceneId);
     if (!s) { board.append(el('div', { class: 'muted', style: { padding: '24px' } }, 'Нет сцен')); return; }
     const host = el('div', { style: { width: '100%', height: '100%' } }, renderSlideFull(s));
     board.append(host);
@@ -401,6 +402,7 @@ export function renderTable(view, header) {
 
   // ---------- боковая панель ----------
   function drawSide() {
+    const priorScroll=sideHost.querySelector('.scene-list')?.scrollTop || 0;
     // null в replaceChildren превращается в текст «null» — отбрасываем пустые узлы
     const nodes = [
       el('div', { class: 'panel', style: { padding: '12px' } },
@@ -415,10 +417,11 @@ export function renderTable(view, header) {
       ),
       state.mode === 'scene' ? el('div', { class: 'panel', style: { padding: '12px' } },
         el('div', { class: 'kicker' }, 'Сцены'),
-        el('div', { class: 'scene-list' }, ...c.scenes.map(s => el('div', {
+        field('Презентация',select([{value:'',label:'Без презентации'},...(c.meta.scenePresentations || []).map(g=>({value:g.id,label:g.name}))],state.presentationId,{'aria-label':'Презентация на столе',onchange:e=>{state.presentationId=e.target.value;state.sceneId=c.scenes.find(s=>(s.presentationId||'')===state.presentationId)?.id || null;const list=sideHost.querySelector('.scene-list');if(list)list.scrollTop=0;draw();}})),
+        el('div', { class: 'scene-list',tabindex:'0',role:'region','aria-label':'Список сцен на столе' }, ...c.scenes.filter(s=>(s.presentationId||'')===state.presentationId).map(s => el('div', {
           class: 'scene-item' + (s.id === state.sceneId ? ' on' : ''),
           onclick: () => { state.sceneId = s.id; draw(); },
-        }, el('div', { style: { fontSize: '12px', fontWeight: '700' } }, s.name))),
+        }, sceneThumbnail(s),el('div', { style: { fontSize: '12px', fontWeight: '700' } }, s.name))),
         ),
       ) : null,
       state.mode === 'handout' ? el('div', { class: 'panel', style: { padding: '12px' } },
@@ -439,6 +442,7 @@ export function renderTable(view, header) {
       ),
     ];
     sideHost.replaceChildren(...nodes.filter(Boolean));
+    const sceneList=sideHost.querySelector('.scene-list');if(sceneList)sceneList.scrollTop=priorScroll;
   }
 
   function openPlayerWindow() {

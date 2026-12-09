@@ -3,28 +3,43 @@
 // ============================================================
 
 import { el, icon, uid, deepClone, imageToDataURL, isGifSource } from '../core/util.js';
-import { sceneImage, sceneTextStyle } from '../core/scene-image.js';
+import { sceneImage, sceneTextStyle, sceneThumbnail } from '../core/scene-image.js';
 import { importPptx, MAX_PPTX_BYTES } from '../core/pptx-import.js';
 import { SCENE_WIDTH, SCENE_HEIGHT, sceneDrawingLayer, sceneStrokePath, eraseStrokeAt, appendStrokePoint } from '../core/drawings.js';
 import { openSceneCutout } from './scene-cutout.js';
 import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
-import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu, toastErr, toastWarn } from '../core/ui.js';
+import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu, toastErr, toastWarn, promptDialog } from '../core/ui.js';
 import { App, bus, newScene } from '../core/store.js';
 
 export function renderScenes(view, header) {
   const c = App.c;
-  const state = { id: header.params?.id || c.meta.lastSceneId || c.scenes[0]?.id || null, selected: null, drawTool: 'select', drawColor: '#ffcf67', drawWidth: 8 };
+  const groups = () => Array.isArray(c.meta.scenePresentations) ? c.meta.scenePresentations : [];
+  const initialId = header.params?.id || c.meta.lastSceneId || (c.meta.lastScenePresentationId ? null : c.scenes[0]?.id) || null;
+  const initialScene = c.scenes.find(s => s.id === initialId);
+  const state = { id: initialId, presentationId: initialScene ? (initialScene.presentationId || '') : (c.meta.lastScenePresentationId || ''), selected: null, drawTool: 'select', drawColor: '#ffcf67', drawWidth: 8 };
+  if(initialScene && c.meta.lastSceneId!==state.id){c.meta.lastSceneId=state.id;c.saveMeta();}
+  const groupOptions = () => [{value:'',label:'Без презентации'},...groups().map(g=>({value:g.id,label:g.name}))];
+  const visibleScenes = () => c.scenes.filter(s => (s.presentationId || '') === state.presentationId);
+  const setPresentation = (id, sceneId = null) => {
+    state.presentationId = id || '';state.id = sceneId || visibleScenes()[0]?.id || null;state.selected=null;state.drawTool='select';
+    c.meta.lastScenePresentationId=state.presentationId;c.meta.lastSceneId=state.id;c.saveMeta();
+    listHost.scrollTop=0;drawPresentationPicker();drawList();revealSelectedScene();drawStage();drawEditor();
+  };
+  const createPresentation = name => {
+    const group={id:uid('presentation_'),name:name.trim().slice(0,120)};
+    (c.meta.scenePresentations ||= []).push(group);return group;
+  };
 
-  if(c.scenes.some(s=>s.id===state.id) && c.meta.lastSceneId!==state.id){c.meta.lastSceneId=state.id;c.saveMeta();}
-
-  const listHost = el('div', { class: 'scene-list' });
+  const presentationHost = el('div', { class: 'scene-presentation-picker' });
+  const listHost = el('div', { class: 'scene-list', tabindex: '0', role: 'region', 'aria-label': 'Список сцен' });
   const stageHost = el('div', { style: { marginBottom: '12px' } });
   const editorHost = el('div', { class: 'stack-2' });
 
   const page = el('div', { class: 'page' },
     el('div', { class: 'grid scene-workspace' },
       el('div', {},
+        presentationHost,
         el('div', { class: 'row between', style: { marginBottom: '8px' } },
           el('div', { class: 'kicker' }, 'Сцены'),
           btn('＋', { size: 'xs', cls: 'ghost', onClick: () => addScene() }),
@@ -42,7 +57,7 @@ export function renderScenes(view, header) {
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Сцены'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, 'слайды для игроков')),
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
-      ...(assistantEnabled() ? [btn('Чат ИИ', {icon:'sparkles',size:'sm',onClick:()=>openAssistantChat({initialQuestion:'Помоги создать сцену для игроков. Предложи атмосферное описание и подготовь черновик сцены.',onCreated:()=>{drawList();drawStage();drawEditor();}})})] : []),
+      ...(assistantEnabled() ? [btn('Чат ИИ', {icon:'sparkles',size:'sm',onClick:()=>openAssistantChat({initialQuestion:'Помоги создать сцену для игроков. Предложи атмосферное описание и подготовь черновик сцены.',onCreated:type=>{if(type==='scene')setPresentation('',c.scenes.at(-1)?.id);else{drawList();drawStage();drawEditor();}}})})] : []),
       btn('Импорт PowerPoint', { icon: 'upload', size: 'sm', onClick: importPresentation }),
       btn('Стол', { icon: 'screen', size: 'sm', onClick: () => header.navigate('table', { mode: 'scene', id: state.id }) }),
       btn('Показ', { icon: 'play', size: 'sm', cls: 'primary', onClick: () => present() }),
@@ -50,49 +65,81 @@ export function renderScenes(view, header) {
     ),
   );
 
+  function drawPresentationPicker() {
+    const current=groups().find(g=>g.id===state.presentationId);
+    presentationHost.replaceChildren(
+      field('Презентация',select(groupOptions(),state.presentationId,{'aria-label':'Выбрать презентацию',onchange:e=>setPresentation(e.target.value)})),
+      el('div',{class:'row tight scene-presentation-actions'},
+        btn('＋ Презентация',{size:'xs',onClick:async()=>{const name=await promptDialog({title:'Новая презентация',label:'Название',value:'Новая презентация'});if(!name?.trim())return;const group=createPresentation(name);c.saveMeta();setPresentation(group.id);}}),
+        current?iconBtn('edit','Переименовать презентацию',async()=>{const name=await promptDialog({title:'Название презентации',label:'Название',value:current.name});if(!name?.trim())return;current.name=name.trim().slice(0,120);c.saveMeta();drawPresentationPicker();}):null,
+        current?iconBtn('trash','Удалить презентацию',async()=>{if(!await confirmDialog({title:'Удалить презентацию?',text:'Сцены не удалятся: они будут перемещены в «Без презентации».',danger:true,ok:'Удалить'}))return;for(const s of c.scenes)if(s.presentationId===current.id)delete s.presentationId;c.meta.scenePresentations=groups().filter(g=>g.id!==current.id);c.saveScenes();c.saveMeta();setPresentation('');}):null));
+  }
+
   function importPresentation() {
     const fileInput=el('input',{type:'file',accept:'.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation','aria-label':'Выбрать презентацию PowerPoint'});
+    const mode=select([{value:'new',label:'Создать новую презентацию'},{value:'merge',label:'Объединить с существующей'}],'new',{'aria-label':'Как импортировать презентацию'});
+    const name=input('',{'aria-label':'Название новой презентации',placeholder:'Название файла, если не указано'});
+    const target=select(groupOptions(),state.presentationId,{'aria-label':'Объединить с презентацией'});
+    const nameField=field('Название новой презентации',name),targetField=field('Добавить слайды в',target);
+    const changeMode=()=>{nameField.style.display=mode.value==='new'?'':'none';targetField.style.display=mode.value==='merge'?'':'none';};mode.addEventListener('change',changeMode);changeMode();
     const status=el('p',{class:'small muted'},'PPTX до 100 МиБ и 200 слайдов. Каждый слайд станет отдельной сценой. Импорт работает без интернета.');
-    const modal=openModal({title:'Импорт PowerPoint',size:'md',body:el('div',{class:'stack-2'},
-      status,el('p',{class:'small muted'},'Большие презентации требуют много памяти. Данные кампании для передачи по LAN ограничены 8 МиБ; импорт большой презентации может не передаться игрокам.'),el('p',{class:'small muted'},'Текст и изображения можно будет редактировать. Сложное оформление, анимации, видео, диаграммы, шрифты и переходы могут не сохраниться. Старый формат PPT не поддерживается — сохраните файл как PPTX.'),fileInput)});
+    let closed=false;
+    openModal({title:'Импорт PowerPoint',size:'md',onClose:()=>{closed=true;},body:el('div',{class:'stack-2'},
+      field('Что сделать с презентацией?',mode),nameField,targetField,status,el('p',{class:'small muted'},'Большие презентации требуют много памяти. Данные кампании для передачи по LAN ограничены 8 МиБ; импорт большой презентации может не передаться игрокам.'),el('p',{class:'small muted'},'Текст и изображения можно будет редактировать. Сложное оформление, анимации, видео, диаграммы, шрифты и переходы могут не сохраниться. Старый формат PPT не поддерживается — сохраните файл как PPTX.'),fileInput)});
     fileInput.addEventListener('change',async()=>{
       const file=fileInput.files?.[0];if(!file)return;
       if(!/\.pptx$/i.test(file.name) || file.size>MAX_PPTX_BYTES){status.textContent='Нужен файл .pptx размером до 100 МиБ.';fileInput.value='';return;}
-      fileInput.disabled=true;status.textContent='Читаем презентацию…';
+      const importMode=mode.value,importName=name.value.trim(),importTarget=target.value;
+      fileInput.disabled=true;mode.disabled=true;name.disabled=true;target.disabled=true;status.textContent='Читаем презентацию…';
       try {
         const data=await file.arrayBuffer();
         const result=importPptx(new Uint8Array(data),newScene);
+        if(closed)return;
         if(App.c!==c){status.textContent='Кампания сменилась. Откройте импорт заново.';return;}
-        c.scenes.push(...result.scenes);c.saveScenes();state.id=result.scenes[0].id;state.selected=null;state.drawTool='select';c.meta.lastSceneId=state.id;c.saveMeta();
-        drawList();drawStage();drawEditor();
+        const destination=importMode==='new'?createPresentation(importName || file.name.replace(/\.pptx$/i,'') || 'Презентация').id:importTarget;
+        if(destination && !groups().some(g=>g.id===destination))throw new Error('Выбранная презентация больше не существует.');
+        for(const scene of result.scenes)if(destination)scene.presentationId=destination;
+        c.scenes.push(...result.scenes);c.saveScenes();setPresentation(destination,result.scenes[0].id);
         status.textContent=`Импортировано сцен: ${result.scenes.length}. `+result.warnings.join(' ');
         fileInput.remove();
       } catch(error) {status.textContent='Импорт не выполнен: '+(error.message||'не удалось прочитать файл.');toastErr(status.textContent);fileInput.value='';}
-      finally {fileInput.disabled=false;}
+      finally {fileInput.disabled=false;mode.disabled=false;name.disabled=false;target.disabled=false;}
     });
   }
 
-  function cur() { return c.scene(state.id) || c.scenes[0]; }
+  function cur() { return visibleScenes().find(s=>s.id===state.id) || visibleScenes()[0] || null; }
 
   function drawList() {
-    listHost.replaceChildren(...(c.scenes || []).map(s => el('div', {
-      class: 'scene-item' + (cur()?.id === s.id ? ' on' : ''),
+    const scrollTop = listHost.scrollTop;
+    listHost.replaceChildren(...visibleScenes().map(s => el('div', {
+      class: 'scene-item' + (cur()?.id === s.id ? ' on' : ''), 'data-scene-id':s.id,
       onclick: () => { state.id = s.id; c.meta.lastSceneId=s.id; c.saveMeta(); state.selected = null; drawList(); drawStage(); drawEditor(); },
       oncontextmenu: (e) => { e.preventDefault(); sceneMenu(e, s); },
     },
-      el('div', { style: { width: '34px', height: '22px', borderRadius: '4px', overflow: 'hidden', background: 'var(--panel-3)', flex: 'none', backgroundImage: s.image ? `url("${s.image}")` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } }),
+      sceneThumbnail(s),
       el('div', { class: 'grow' }, el('div', { style: { fontSize: '12px', fontWeight: '700', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, s.name), s.subtitle ? el('div', { class: 'tiny muted', style: { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, s.subtitle) : null),
       iconBtn('more', 'Меню', (e) => { e.stopPropagation(); sceneMenu(e, s); }),
     )));
-    if (!c.scenes.length) {
+    if (!visibleScenes().length) {
       listHost.replaceChildren(emptyState({ icon: 'screen', title: 'Нет сцен', text: 'Создайте слайд для игроков.', actions: [btn('＋ Сцена', { cls: 'primary', onClick: () => addScene() })] }));
     }
+    listHost.scrollTop = scrollTop;
+  }
+
+  function revealSelectedScene() {
+    const item = listHost.querySelector('.scene-item.on');
+    if (!item) return;
+    const top = item.offsetTop, bottom = top + item.offsetHeight;
+    if (top < listHost.scrollTop) listHost.scrollTop = top;
+    else if (bottom > listHost.scrollTop + listHost.clientHeight) listHost.scrollTop = bottom - listHost.clientHeight;
   }
 
   function drawStage() {
     const s = cur();
     if (!s) { stageHost.replaceChildren(); return; }
     stageHost.replaceChildren(el('div',{class:'scene-edit-board'},renderSlide(s, { large: true })));
+    const row=Array.from(listHost.querySelectorAll('.scene-item')).find(node=>node.dataset.sceneId===s.id);
+    row?.querySelector('.scene-thumbnail')?.replaceWith(sceneThumbnail(s));
   }
 
   function renderSlide(s, { large = false } = {}) {
@@ -144,7 +191,7 @@ export function renderScenes(view, header) {
         else changed=eraseStrokeAt(s.drawings,p,p,12);redraw();});
       drawing.addEventListener('pointermove',event=>{if(!active||event.pointerId!==pointerId)return;const p=pt(event);
         if(stroke)appendStrokePoint(stroke,p,1);else changed=eraseStrokeAt(s.drawings,last,p,12)||changed;last=p;redraw();});
-      const end=event=>{if(!active||event.pointerId!==pointerId)return;active=false;stroke=null;if(changed)c.saveScenes();changed=false;};
+      const end=event=>{if(!active||event.pointerId!==pointerId)return;active=false;stroke=null;if(changed){c.saveScenes();const row=Array.from(listHost.querySelectorAll('.scene-item')).find(node=>node.dataset.sceneId===s.id);row?.querySelector('.scene-thumbnail')?.replaceWith(sceneThumbnail(s));}changed=false;};
       drawing.addEventListener('pointerup',end);drawing.addEventListener('pointercancel',end);drawing.addEventListener('lostpointercapture',end);
     }
     stage.append(drawing);
@@ -205,13 +252,14 @@ export function renderScenes(view, header) {
       el('div', { class: 'panel', style: { padding: '14px' } },
         el('div', { class: 'stack-2' },
           el('div', { class: 'grid cols-2' }, field('Название сцены (для мастера)', nameI), field('Подзаголовок на экране', subI)),
+          field('Презентация сцены',select(groupOptions(),s.presentationId||'',{'aria-label':'Переместить сцену в презентацию',onchange:e=>{const id=e.target.value;if(id)s.presentationId=id;else delete s.presentationId;c.saveScenes();setPresentation(id,s.id);}})),
           field('Заголовок', titleI),
           field('Текст', textI),
           el('div', { class: 'grid cols-2' }, field('Фон', imgInput), field('Тема', select([{ value: 'ember', label: 'Пепел' }, { value: 'dark', label: 'Тьма' }, { value: 'parchment', label: 'Пергамент' }], s.theme || 'ember', { onchange: (e) => { s.theme = e.target.value; c.saveScenes(); drawStage(); } }))),
           el('div', { class: 'row tight' },
             btn('Элементы', { icon: 'layers', size: 'sm', onClick: () => openElements(s) }),
             btn('Показать игрокам', { icon: 'screen', size: 'sm', cls: 'primary', onClick: () => present() }),
-            btn('Копировать', { icon: 'copy', size: 'sm', onClick: () => { const cp = deepClone(s); cp.id = uid('s_'); cp.name += ' (копия)'; c.scenes.push(cp); c.saveScenes(); state.id = cp.id; drawList(); drawStage(); drawEditor(); } }),
+            btn('Копировать', { icon: 'copy', size: 'sm', onClick: () => { const cp = deepClone(s); cp.id = uid('s_'); cp.name += ' (копия)'; c.scenes.push(cp); c.saveScenes(); state.id = cp.id; drawList(); revealSelectedScene(); drawStage(); drawEditor(); } }),
           ),
         ),
       ),
@@ -258,10 +306,11 @@ export function renderScenes(view, header) {
 
   function addScene() {
     const s = newScene('Сцена ' + (c.scenes.length + 1));
+    if(state.presentationId)s.presentationId=state.presentationId;
     c.scenes.push(s); c.saveScenes();
     state.id = s.id;
     c.meta.lastSceneId=s.id;c.saveMeta();
-    drawList(); drawStage(); drawEditor();
+    drawList(); revealSelectedScene(); drawStage(); drawEditor();
   }
 
   function sceneMenu(e, s) {
@@ -272,7 +321,7 @@ export function renderScenes(view, header) {
       { icon: 'trash', label: 'Удалить', danger: true, onClick: async () => {
         if (await confirmDialog({ title: 'Удалить сцену?', text: s.name, danger: true })) {
           c.scenes = c.scenes.filter(x => x.id !== s.id); c.saveScenes();
-          state.id = c.scenes[0]?.id; drawList(); drawStage(); drawEditor();
+          state.id = visibleScenes()[0]?.id || null; c.meta.lastSceneId=state.id;c.saveMeta(); drawList(); drawStage(); drawEditor();
         }
       } },
     ]);
@@ -288,6 +337,6 @@ export function renderScenes(view, header) {
     header.navigate('table', { mode: 'scene', id: s.id });
   }
 
-  drawList(); drawStage(); drawEditor();
+  drawPresentationPicker(); drawList(); revealSelectedScene(); drawStage(); drawEditor();
   return { destroy() {} };
 }
