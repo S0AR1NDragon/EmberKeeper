@@ -2575,7 +2575,7 @@ export function renderMap(view, header) {
         if (t.type === 'player') {
           linked.hp = t.hp; linked.maxHp = t.maxHp; linked.ac = t.ac; linked.initiative = t.init;
           linked.speed = parseInt(t.speed, 10) || linked.speed;
-          c.saveHeroes();
+          c.saveHeroes(); bus.emit('hero:changed', linked);
         } else {
           linked.hp = t.hp; linked.ac = t.ac; c.saveNpcs();
         }

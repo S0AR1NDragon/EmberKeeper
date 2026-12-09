@@ -2,8 +2,9 @@
 // EmberKeeper · главная: пульт мастера, счётчики, часы, раздатка
 // ============================================================
 
-import { el, icon, artIcon, clamp, uid, fmtDate } from '../core/util.js';
+import { el, icon, artIcon, clamp, uid, fmtDate, chooseFile, imageToDataURL } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
+import { openSceneCutout } from './scene-cutout.js';
 import { allClocks, clockNumbers } from '../core/clocks.js';
 import { publishClockUpdate } from './table.js';
 import { btn, iconBtn, toastWarn, badge, openModal, field, input, select, textarea, confirmDialog, promptDialog } from '../core/ui.js';
@@ -24,7 +25,10 @@ const MODULES = [
   { route: 'settings', icon: 'settings', t: 'Настройки', d: 'Темы, шрифты, экспорт' },
 ];
 
+const homeCleanup = new WeakMap();
+
 export function renderHome(view, header) {
+  homeCleanup.get(view)?.();
   const c = App.c;
   const m = c.meta;
 
@@ -124,8 +128,42 @@ export function renderHome(view, header) {
   };
   drawClock();
 
+  const partyHeroes = c.heroes.filter(h => h.inParty !== false);
+  const demoArt = {'assets/img/demo/serena.jpg':'assets/img/demo/serena-cutout.png','assets/img/demo/tarn.jpg':'assets/img/demo/tarn-cutout.png','assets/img/demo/lyra.jpg':'assets/img/demo/lyra-cutout.png','assets/img/demo/ollie.jpg':'assets/img/demo/ollie-cutout.png'};
+  const artFor = h => h.homeArt || demoArt[h.portrait] || '';
+  let previousStageScene = null;
+  try { previousStageScene = JSON.parse(localStorage.getItem('emberkeeper.stage') || '{}')?.payload?.sceneId || null; } catch {}
+  const scene = (c.scenes || []).find(s => s.id === (m.lastSceneId || previousStageScene)) || null;
+  const outOfHp = h => h.hp != null && String(h.hp).trim() !== '' && Number.isFinite(Number(h.hp)) && Number(h.hp) <= 0;
+  const artStage = el('div', {class:'home-party-art', 'aria-label':'Арт партии', style:scene?.backgroundColor ? {backgroundColor:scene.backgroundColor} : null},
+    scene?.image ? el('img',{class:'home-party-backdrop',src:scene.image,alt:''}) : null,
+    el('div',{class:'home-party-shade','aria-hidden':'true'}),
+    el('div',{class:'home-party-art-list'},...partyHeroes.map(h=>el('div',{class:'home-party-figure'+(h.homeDead || outOfHp(h)?' is-fallen':''),title:(h.name || 'Герой')+(h.homeDead?' — погиб':outOfHp(h)?' — 0 хитов':'')},
+      artFor(h) ? el('img',{class:'home-party-person',src:artFor(h),alt:h.name || 'Герой'}) : el('div',{class:'home-party-placeholder','aria-label':(h.name || 'Герой')+': арт не настроен'},icon('user'),el('span',{},h.name || 'Герой')),
+      h.homeDead || outOfHp(h) ? el('img',{class:'home-party-fallen',src:'assets/img/ui-art/fallen-mark.svg',alt:h.homeDead?'Погиб':'0 хитов'}) : null))),
+    el('div',{class:'home-art-scene-label'},scene?.name ? 'Сцена · '+scene.name : 'Фон последней активной сцены'));
+  function configureArt() {
+    const list=el('div',{class:'home-art-settings-list'});
+    const redraw=()=>list.replaceChildren(...partyHeroes.map(h=>{
+      const save=()=>{c.saveHeroes();renderHome(view,header);};
+      return el('div',{class:'home-art-settings-row'},
+        el('div',{class:'home-art-settings-portrait'},artFor(h)?el('img',{src:artFor(h),alt:''}):icon('user')),
+        el('div',{class:'grow'},el('strong',{},h.name || 'Герой'),el('div',{class:'tiny muted'},artFor(h)?'Арт для главной':'Добавьте арт или вырежьте портрет'),
+          el('label',{class:'check'},el('input',{type:'checkbox',checked:!!h.homeDead,'aria-label':'Погиб: '+(h.name||'Герой'),onchange:e=>{h.homeDead=e.target.checked;save();}}),'Персонаж погиб')),
+        el('div',{class:'row tight home-art-settings-actions'},
+          btn('Загрузить арт',{size:'sm',onClick:async()=>{const f=await chooseFile('image/*');if(!f)return;const src=await imageToDataURL(f,1400,.9);openSceneCutout(src,out=>{h.homeArt=out;h.homeArtOriginal=src;save();redraw();},src);}}),
+          h.portrait ? btn(h.homeArt?'Изменить вырезку':'Вырезать портрет',{size:'sm',onClick:()=>{const original=h.homeArtOriginal || h.portrait;openSceneCutout(h.homeArt || original,out=>{h.homeArt=out;h.homeArtOriginal=original;save();redraw();},original);}}) : null,
+          h.homeArt ? btn('Убрать арт',{size:'sm',cls:'ghost',onClick:()=>{h.homeArt='';h.homeArtOriginal='';save();redraw();}}) : null));
+    }));redraw();
+    openModal({title:'Арт партии',sub:'Изображения и отметки только для главной страницы',size:'lg',body:el('div',{class:'stack-2'},
+      el('p',{class:'small muted'},'Загрузите арт или вырежьте персонажа из портрета. Автоматическое выделение работает офлайн; результат можно поправить кистями. При 0 хитах автоматически появляется знак; гибель можно отметить отдельно. 0 хитов не всегда означает смерть.'),
+      partyHeroes.length?list:el('p',{class:'muted'},'Добавьте героев в партию.'))});
+  }
+
+
   const page = el('div', { class: 'page' },
-    el('section', { class: 'hero' },
+    el('section', { class: 'hero home-hero' },
+      el('div',{class:'home-hero-content'},
       el('div', { class: 'hero-brand' },
         el('span', { class: 'theme-logo', 'aria-hidden': 'true' }),
         el('div', {},
@@ -146,7 +184,8 @@ export function renderHome(view, header) {
         stat(c.scenes.length, 'сцен'),
         stat((c.homebrew || []).length, 'своих монстров'),
         stat(m.sessionLog?.length || 0, 'сессий'),
-      ),
+      )),
+      el('div',{class:'home-art-wrap'},artStage,btn('Настроить арт',{icon:'edit',size:'sm',cls:'home-art-config',onClick:configureArt})),
     ),
 
     el('section', { class: 'party-section', 'aria-labelledby': 'party-title' },
@@ -154,11 +193,11 @@ export function renderHome(view, header) {
         el('div', {},
           el('div', { class: 'kicker' }, 'Ваша кампания'),
           el('h2', { id: 'party-title' }, 'Партия'),
-          el('p', { class: 'party-caption' }, c.heroes.some(h => h.inParty !== false) ? 'Герои, с которыми начинается приключение' : 'Здесь появятся герои вашей кампании'),
+          el('p', { class: 'party-caption' }, partyHeroes.length ? 'Герои, с которыми начинается приключение' : 'Здесь появятся герои вашей кампании'),
         ),
         btn('Все герои', { icon: 'users', size: 'sm', onClick: () => header.navigate('heroes') }),
       ),
-      c.heroes.some(h => h.inParty !== false) ? el('div', { class: 'party-grid' }, ...c.heroes.filter(h => h.inParty !== false).map(h => {
+      partyHeroes.length ? el('div', { class: 'party-grid' + (partyHeroes.length <= 2 ? ' party-grid-small' : ''), style: `--party-count: ${partyHeroes.length}` }, ...partyHeroes.map(h => {
         const name = h.name || 'Без имени';
         const fallback = portraitDataURL(name, { cls: h.klass || '' });
         const image = el('img', { class: 'party-portrait', src: h.portrait || fallback, alt: '', onerror: e => { if (e.currentTarget.getAttribute('src') !== fallback) e.currentTarget.src = fallback; } });
@@ -274,6 +313,28 @@ export function renderHome(view, header) {
 
   view.replaceChildren(page);
 
+  // Изменения хитов из листа, карты и игроков отражаются без повторного открытия пульта.
+  const updateVitals = () => {
+    const figures=page.querySelectorAll('.home-party-figure'), cards=page.querySelectorAll('.party-member');
+    partyHeroes.forEach((h,i)=>{
+      const figure=figures[i],card=cards[i];if(!figure||!card)return;
+      const zero=outOfHp(h),marked=!!h.homeDead||zero;
+      figure.classList.toggle('is-fallen',marked);
+      figure.title=(h.name || 'Герой')+(h.homeDead?' — погиб':zero?' — 0 хитов':'');
+      let mark=figure.querySelector('.home-party-fallen');
+      if(marked&&!mark){mark=el('img',{class:'home-party-fallen',src:'assets/img/ui-art/fallen-mark.svg'});figure.append(mark);}
+      if(marked)mark.alt=h.homeDead?'Погиб':'0 хитов';else mark?.remove();
+      const hp=Number(h.hp),max=Number(h.maxHp),valid=h.hp!=null&&h.maxHp!=null&&Number.isFinite(hp)&&Number.isFinite(max)&&max>0;
+      let health=card.querySelector('.party-health');
+      if(!valid){health?.remove();return;}
+      if(!health){health=el('div',{class:'party-health'},el('div',{class:'party-health-label'},el('span',{},'Хиты'),el('span',{})),el('div',{class:'hp-bar'},el('i')));card.querySelector('.party-info').append(health);}
+      health.querySelector('.party-health-label span:last-child').textContent=`${hp} / ${max}`;
+      health.querySelector('.hp-bar i').style.width=clamp(hp/max*100,0,100)+'%';
+    });
+  };
+  const offVitals=bus.on('hero:changed',updateVitals);
+  homeCleanup.set(view,offVitals);
+
   header.replaceChildren(
     el('div', { class: 'crumb' }, el('span', { class: 'k' }, 'Пульт'), icon('chevron-right', 'i', { width: '12px', height: '12px' }), el('span', { class: 'v' }, m.name || 'Кампания')),
     el('div', { class: 'spacer' }),
@@ -299,7 +360,7 @@ export function renderHome(view, header) {
     });
   }
 
-  return { destroy() {} };
+  return { destroy() { homeCleanup.get(view)?.(); homeCleanup.delete(view); } };
 }
 
 function nextSessionCountdown(rawDate) {

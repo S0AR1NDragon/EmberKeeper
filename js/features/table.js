@@ -223,7 +223,7 @@ export function renderTable(view, header) {
     } else if (state.mode === 'map') drawMap();
     else if (state.mode === 'init') drawInit();
     else if (state.mode === 'heroes') drawParty();
-    else if (state.mode === 'scene') drawScene();
+    else if (state.mode === 'scene') { if(state.sceneId && c.meta.lastSceneId!==state.sceneId){c.meta.lastSceneId=state.sceneId;c.saveMeta();} drawScene(); }
     else if (state.mode === 'handout') drawHandout();
     else if (state.mode === 'relations') drawRelations();
     else drawClock();

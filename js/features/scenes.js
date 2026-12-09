@@ -13,7 +13,9 @@ import { App, bus, newScene } from '../core/store.js';
 
 export function renderScenes(view, header) {
   const c = App.c;
-  const state = { id: header.params?.id || c.scenes[0]?.id || null, selected: null, drawTool: 'select', drawColor: '#ffcf67', drawWidth: 8 };
+  const state = { id: header.params?.id || c.meta.lastSceneId || c.scenes[0]?.id || null, selected: null, drawTool: 'select', drawColor: '#ffcf67', drawWidth: 8 };
+
+  if(c.scenes.some(s=>s.id===state.id) && c.meta.lastSceneId!==state.id){c.meta.lastSceneId=state.id;c.saveMeta();}
 
   const listHost = el('div', { class: 'scene-list' });
   const stageHost = el('div', { style: { marginBottom: '12px' } });
@@ -51,7 +53,7 @@ export function renderScenes(view, header) {
   function drawList() {
     listHost.replaceChildren(...(c.scenes || []).map(s => el('div', {
       class: 'scene-item' + (cur()?.id === s.id ? ' on' : ''),
-      onclick: () => { state.id = s.id; state.selected = null; drawList(); drawStage(); drawEditor(); },
+      onclick: () => { state.id = s.id; c.meta.lastSceneId=s.id; c.saveMeta(); state.selected = null; drawList(); drawStage(); drawEditor(); },
       oncontextmenu: (e) => { e.preventDefault(); sceneMenu(e, s); },
     },
       el('div', { style: { width: '34px', height: '22px', borderRadius: '4px', overflow: 'hidden', background: 'var(--panel-3)', flex: 'none', backgroundImage: s.image ? `url("${s.image}")` : 'none', backgroundSize: 'cover', backgroundPosition: 'center' } }),
@@ -229,6 +231,7 @@ export function renderScenes(view, header) {
     const s = newScene('Сцена ' + (c.scenes.length + 1));
     c.scenes.push(s); c.saveScenes();
     state.id = s.id;
+    c.meta.lastSceneId=s.id;c.saveMeta();
     drawList(); drawStage(); drawEditor();
   }
 
@@ -249,6 +252,7 @@ export function renderScenes(view, header) {
   function present() {
     const s = cur();
     if (!s) return;
+    c.meta.lastSceneId=s.id;
     bus.emit('stage:scene', s);
     c.meta.stageMode = 'scene';
     c.saveMeta();

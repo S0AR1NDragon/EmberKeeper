@@ -1054,11 +1054,12 @@ html[data-appearance="manuscript"] .rail { border-right: 3px double var(--line);
 .party-heading { display: flex; justify-content: space-between; align-items: end; gap: 14px; margin-bottom: 14px; }
 .party-heading h2 { margin: 3px 0 0; font: 700 27px/1.15 var(--font-display); color: var(--ink); }
 .party-caption { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
-.party-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.party-grid { display: grid; grid-template-columns: repeat(var(--party-count), minmax(0, 1fr)); gap: 12px; }
+.party-grid-small { grid-template-columns: repeat(var(--party-count), minmax(0, 200px)); justify-content: center; }
 .party-member { display: flex; flex-direction: column; min-width: 0; padding: 0; text-align: left; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; cursor: pointer; transition: transform .16s, border-color .16s, box-shadow .16s; }
 .party-member:hover { transform: translateY(-3px); border-color: var(--accent); box-shadow: var(--shadow-sm); }
 .party-member:focus-visible { outline-offset: 3px; }
-.party-image { width: 100%; aspect-ratio: 1 / 1; position: relative; background: var(--panel-2); overflow: hidden; }
+.party-image { width: 100%; aspect-ratio: 3 / 4; flex: none; position: relative; background: var(--panel-2); overflow: hidden; }
 .party-portrait { display: block; width: 100%; height: 100%; object-fit: cover; }
 .party-level { position: absolute; right: 8px; bottom: 8px; padding: 4px 8px; border-radius: 7px; background: #111824e8; color: #fff; font-size: 11px; font-weight: 800; }
 .party-info { display: flex; flex-direction: column; gap: 4px; padding: 12px; width: 100%; }
@@ -1075,6 +1076,7 @@ html[data-appearance="manuscript"] .rail { border-right: 3px double var(--line);
 .party-empty .btn { margin-left: auto; flex: none; }
 @media (max-width: 640px) {
   .party-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .party-grid-small { grid-template-columns: repeat(var(--party-count), minmax(0, 200px)); }
   .party-heading { align-items: center; }
   .party-empty { flex-wrap: wrap; }
   .party-empty .btn { margin-left: 0; }
@@ -1475,3 +1477,28 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .token-size-row { align-items:center; margin-bottom:5px; }
 .token-size-row input { width:64px; text-align:center; }
 .token-size-dimension { font-weight:700; white-space:nowrap; }
+
+/* Композиция партии в шапке кампании. */
+.home-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:stretch; }
+.home-hero-content { min-width:0; position:relative; z-index:1; }
+.home-art-wrap { min-width:0; position:relative; min-height:255px; }
+.home-party-art { position:absolute; inset:-26px -28px; overflow:hidden; background:radial-gradient(ellipse at 65% 35%,color-mix(in srgb,var(--accent) 19%,transparent),transparent 70%); }
+.home-party-backdrop { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.7; }
+.home-party-shade { position:absolute; inset:0; background:linear-gradient(90deg,var(--panel-2),transparent 30%),linear-gradient(0deg,color-mix(in srgb,var(--panel) 85%,transparent),transparent 45%); }
+.home-party-art-list { position:absolute; inset:18px 20px 0 25px; display:flex; align-items:end; justify-content:center; }
+.home-party-figure { min-width:0; flex:1 1 0; max-width:180px; height:100%; position:relative; display:flex; align-items:end; justify-content:center; }
+.home-party-person { width:100%; height:100%; object-fit:contain; object-position:center bottom; filter:drop-shadow(0 5px 9px #000a); }
+.home-party-figure.is-fallen .home-party-person { filter:grayscale(.85) brightness(.65) drop-shadow(0 5px 9px #000a); }
+.home-party-fallen { position:absolute; width:min(85%,110px); height:auto; max-height:65%; object-fit:contain; left:50%; top:50%; transform:translate(-50%,-50%); filter:drop-shadow(0 3px 6px #000); }
+.home-party-placeholder { width:85%; height:70%; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; color:var(--ink-2); opacity:.7; text-align:center; font-size:11px; overflow-wrap:anywhere; }
+.home-party-placeholder svg { width:45%; height:auto; opacity:.55; }
+.home-art-scene-label { position:absolute; bottom:10px; left:24px; color:#fff; opacity:.72; font-size:10px; text-shadow:0 1px 4px #000; }
+.home-art-config { position:absolute; right:0; top:0; z-index:2; background:color-mix(in srgb,var(--panel) 85%,transparent); }
+.home-art-settings-list { display:grid; gap:10px; }
+.home-art-settings-row { display:flex; align-items:center; gap:12px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
+.home-art-settings-portrait { width:60px; height:70px; flex:none; display:grid; place-items:center; background:var(--panel); border-radius:8px; overflow:hidden; }
+.home-art-settings-portrait img { width:100%; height:100%; object-fit:contain; }
+.home-art-settings-portrait svg { width:30px; }
+.home-art-settings-actions { flex-wrap:wrap; justify-content:flex-end; }
+@media(max-width:900px) { .home-hero { grid-template-columns:1fr; } .home-art-wrap { min-height:220px; } .home-party-art { inset:0 -28px -26px; } }
+@media(max-width:640px) { .home-party-art { inset:0 -18px -18px; } .home-art-settings-row { flex-wrap:wrap; } .home-art-settings-actions { width:100%; justify-content:flex-start; } }

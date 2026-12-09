@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.35-wall-editor-86';
+const VERSION = 'emberkeeper-v1.11.36-party-hp-89';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -283,6 +283,10 @@ const SHELL_FILES = [
   './assets/img/demo/mira.jpg',
   './assets/img/demo/vayne.jpg',
   './assets/img/demo/nightingale.jpg',
+  './assets/img/demo/serena-cutout.png',
+  './assets/img/demo/tarn-cutout.png',
+  './assets/img/demo/lyra-cutout.png',
+  './assets/img/demo/ollie-cutout.png',
   './assets/img/demo/serena.jpg',
   './assets/img/demo/tarn.jpg',
   './assets/img/demo/lyra.jpg',
@@ -373,6 +377,7 @@ const SHELL_FILES = [
   './assets/img/bestiary/ooze.svg',
   './assets/img/bestiary/plant.jpg',
   './assets/img/bestiary/undead.jpg',
+  './assets/img/ui-art/fallen-mark.svg',
   './assets/img/ui-art/book.png',
   './assets/img/ui-art/chest.png',
   './assets/img/ui-art/clash.png',

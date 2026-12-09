@@ -1145,11 +1145,27 @@ check('демо: у связей есть типы', () => {
   check('партия: пустая кампания предлагает добавить героев', () => !!view.querySelector('.party-empty') && view.querySelectorAll('.party-member').length === 0);
   view.querySelector('.party-empty button').click();
   check('партия: кнопка добавления открывает героев', () => navigation[0] === 'heroes');
+  const oldScenes=c.scenes, oldLastScene=c.meta.lastSceneId;
+  c.scenes=[{id:'old-scene',image:'old.jpg'},{id:'active-scene',name:'Текущая сцена',image:'active.jpg'}];c.meta.lastSceneId='active-scene';
   c.heroes = Array.from({ length: 8 }, (_, i) => ({ id: 'test-' + i, name: 'Герой ' + i, klass: 'Маг', race: 'Эльф', level: i + 1, hp: i, maxHp: 12, portrait: i === 0 ? 'data:image/png;base64,AA==' : '' }));
   renderHome(view, header);
   const cards = view.querySelectorAll('.party-member');
   check('партия: показываются все герои, имя, класс и уровень', () => cards.length === 8 && cards[0].textContent.includes('Герой 0') && cards[0].textContent.includes('Маг') && cards[0].textContent.includes('1 ур.') && cards[0].textContent.includes('0 / 12'));
+  check('партия: сетка учитывает число участников', () => view.querySelector('.party-grid').getAttribute('style').includes('--party-count: 8'));
   check('партия: используется портрет героя и запасная эмблема', () => cards[0].querySelector('img').getAttribute('src') === c.heroes[0].portrait && cards[1].querySelector('img').getAttribute('src').startsWith('data:image/svg+xml'));
+  check('арт партии: фон последней активной сцены',()=>view.querySelector('.home-party-backdrop')?.getAttribute('src')==='active.jpg');
+  check('арт партии: без вырезки не показывается непрозрачный портрет',()=>view.querySelectorAll('.home-party-placeholder').length===8);
+  c.heroes[0].hp=5;bus.emit('hero:changed',c.heroes[0]);
+  [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Настроить арт').click();
+  const fallen=document.querySelector('[aria-label="Погиб: Герой 0"]');fallen.checked=true;fallen.dispatchEvent(new window.Event('change'));
+  check('арт партии: гибель отмечается вручную и отображает знак',()=>c.heroes[0].homeDead===true && !!view.querySelector('.home-party-fallen'));
+  fallen.checked=false;fallen.dispatchEvent(new window.Event('change'));
+  check('арт партии: отметку можно снять',()=>c.heroes[0].homeDead===false && !view.querySelector('.home-party-fallen'));
+  document.querySelector('[aria-label="Закрыть"]')?.click();
+  c.heroes[0].hp=0;bus.emit('hero:changed',c.heroes[0]);
+  check('арт партии: ноль хитов отслеживается автоматически',()=>view.querySelector('.home-party-fallen')?.getAttribute('alt')==='0 хитов' && view.querySelector('.party-health-label')?.textContent.includes('0 / 12'));
+  c.heroes[0].hp=7;bus.emit('hero:changed',c.heroes[0]);
+  check('арт партии: лечение автоматически убирает знак и обновляет хиты',()=>!view.querySelector('.home-party-fallen') && view.querySelector('.party-health-label')?.textContent.includes('7 / 12'));
   cards[3].click();
   check('партия: карточка открывает нужного героя', () => navigation[0] === 'heroes' && navigation[1].id === 'test-3');
   c.heroes[0].inParty = false;
@@ -1157,7 +1173,9 @@ check('демо: у связей есть типы', () => {
   check('партия: персонаж вне партии остаётся в базе, но не показывается в составе', () => c.heroes.length === 8 && view.querySelectorAll('.party-member').length === 7 && !view.querySelector('.party-grid').textContent.includes('Герой 0'));
   const { campaignSnapshot } = await import(url('js/features/live.js'));
   check('партия: вне партии не попадает в список подключения игроков', () => !campaignSnapshot().heroes.some(h => h.id === 'test-0'));
-  c.heroes = oldHeroes;
+  c.heroes = c.heroes.slice(1,3);renderHome(view,header);
+  check('партия: для двух героев используется центрированная сетка',()=>view.querySelector('.party-grid-small')?.getAttribute('style').includes('--party-count: 2'));
+  c.heroes = oldHeroes;c.scenes=oldScenes;c.meta.lastSceneId=oldLastScene;
 }
 
 /* ---------- шкалы кампании ---------- */
@@ -1581,6 +1599,7 @@ check('демо: у связей есть типы', () => {
  const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c;
  const old=campaign.scenes,scene=st.newScene('Тест холста');campaign.scenes=[scene];
  const view=document.getElementById('view'),instance=feature.renderScenes(view,{replaceChildren(){},navigate(){},params:{id:scene.id}});
+ check('сцены: открытая сцена запоминается для фона главной',()=>campaign.meta.lastSceneId===scene.id);
  const button=(label)=>[...view.querySelectorAll('button')].find(b=>b.textContent.trim()===label);
  button('＋ Текст').click();check('сцены: текст добавляется прямо на холст',()=>scene.elements.length===1&&view.querySelector('.scene-edit-element.selected'));
  let stage=view.querySelector('.scene-stage'),item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
