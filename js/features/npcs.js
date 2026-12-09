@@ -7,7 +7,7 @@ import { youtubeEmbedUrl, isYoutubeLink } from '../core/music-links.js';
 import { instantiateComposite } from '../core/composite-npc.js';
 import { openCompositeEditor } from './composite-editor.js';
 import { portraitDataURL } from '../core/fx.js';
-import { btn, iconBtn, toastOk, toastWarn, confirmDialog, field, input, textarea, badge, emptyState, contextMenu, openDrawer } from '../core/ui.js';
+import { btn, iconBtn, toastOk, toastWarn, isZarkanName, zarkanNotice, confirmDialog, field, input, textarea, badge, emptyState, contextMenu, openDrawer } from '../core/ui.js';
 import { App, bus, newNpc, hasMapToken } from '../core/store.js';
 
 
@@ -94,6 +94,7 @@ export function renderNpcs(view, header) {
   }
 
   function createNpc(name) {
+    zarkanNotice(name);
     const n = newNpc(name || 'Новый НПС');
     n.portrait = portraitDataURL(n.name);
     c.npcs.push(n);
@@ -112,7 +113,7 @@ export function renderNpcs(view, header) {
       { sep: true },
       { icon: 'copy', label: 'Дублировать', onClick: () => {
         const cp = deepClone(n); cp.id = uid('n_'); cp.name = n.name + ' (копия)';
-        c.npcs.push(cp); c.saveNpcs(); draw();
+        zarkanNotice(cp.name); c.npcs.push(cp); c.saveNpcs(); draw();
       } },
       { icon: 'download', label: 'Экспорт', onClick: () => downloadNpc(n) },
       { sep: true },
@@ -166,7 +167,7 @@ export function renderNpcs(view, header) {
       const src = n2.portrait || portraitDataURL(n2.name || '?');
       const rows = [];
       const f = (label, key, ph, type = 'text') => {
-        const i = input(n2[key] || '', { placeholder: ph, type, onchange: (e) => { n2[key] = e.target.value; c.saveNpcs(); paintName(); } });
+        const i = input(n2[key] || '', { placeholder: ph, type, onchange: (e) => { if (key === 'name' && !isZarkanName(n2.name)) zarkanNotice(e.target.value); n2[key] = e.target.value; c.saveNpcs(); paintName(); } });
         return el('div', { class: 'field' }, el('label', {}, label), i);
       };
       const ta = (label, key, ph, rows2 = 3) => {

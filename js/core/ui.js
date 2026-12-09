@@ -36,6 +36,28 @@ export const toastOk = (m) => toast(m, { type: 'ok' });
 export const toastErr = (m) => toast(m, { type: 'err', ms: 4200 });
 export const toastWarn = (m) => toast(m, { type: 'warn' });
 
+// Easter egg for spelling variants of the name, without matching unrelated long words.
+export function isZarkanName(name) {
+  const translit = { з:'z', а:'a', р:'r', к:'k', н:'n', с:'s', в:'v', е:'e', и:'i', о:'o', у:'u', х:'h', м:'m', т:'t', л:'l', д:'d', г:'g', я:'ya', й:'i', ц:'ts', ш:'sh', ч:'ch', ё:'yo', ю:'yu', ь:'', ъ:'' };
+  const words = String(name ?? '').toLowerCase().normalize('NFKC').match(/[a-zа-яё]+/gu) || [];
+  return words.some(word => {
+    const value = [...word].map(ch => translit[ch] ?? ch).join('');
+    const target = 'zarkan';
+    if (!value.startsWith('z') || Math.abs(value.length - target.length) > 1) return false;
+    let i=0, j=0, edits=0;
+    while (i<value.length && j<target.length) {
+      if (value[i]===target[j]) { i++; j++; continue; }
+      if (++edits>1) return false;
+      if (value.length>=target.length) i++;
+      if (value.length<=target.length) j++;
+    }
+    return edits + (value.length-i) + (target.length-j) <= 1;
+  });
+}
+export function zarkanNotice(name) {
+  if (isZarkanName(name)) toast('Пошел нахуй Заркан', { type: 'warn', ms: 4200 });
+}
+
 // ---------------- модалки ----------------
 let modalStack = [];
 

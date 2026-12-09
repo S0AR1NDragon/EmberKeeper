@@ -19,6 +19,12 @@ const test = async (name, fn) => {
   catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message).split('\n')[0]); }
 };
 
+const { isZarkanName } = await import(moduleUrl('js/core/ui.js'));
+await test('НПС: Заркан и похожие имена распознаются без совпадений внутри слов',()=>{
+ for(const name of ['Заркан',' ZARKAN ', 'Заркан Великий','Zarkan the Great','Зарканн','Zarkаn','Заркон']) assert.equal(isZarkanName(name),true,name);
+ for(const name of ['Аркан','Маркан','Зарканович','Бальтазар','Новый НПС','']) assert.equal(isZarkanName(name),false,name);
+});
+
 const cutout = await import(moduleUrl('js/core/scene-cutout.js'));
 await test('сцены: палочка удаляет только связанный цвет, сохраняет прозрачность и границы',()=>{
  const pixels=new Uint8ClampedArray([255,255,255,255, 250,250,250,255, 0,0,0,255, 255,255,255,255, 0,0,0,255, 255,255,255,255]);

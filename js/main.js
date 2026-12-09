@@ -5,7 +5,7 @@
 import { el, icon, artIcon, clamp, uid } from './core/util.js';
 import { dimDiagnostics, reportDim } from './core/dim.js';
 import { settings as SettingsStore, db } from './core/db.js';
-import { toast, toastOk, toastErr, openModal, promptDialog, btn, emptyState, input, badge, closeMenus } from './core/ui.js';
+import { toast, toastOk, toastErr, zarkanNotice, openModal, promptDialog, btn, emptyState, input, badge, closeMenus } from './core/ui.js';
 import {
   App, bus, newMap, newScene, newHero, newNpc, newToken, newWall, newProp, newTemplate,
   newLight, createCampaign, flushAll,
@@ -339,6 +339,7 @@ async function makeHero() {
 async function makeNpc() {
   const name = await promptDialog({ title: 'Новый НПС', label: 'Имя', value: 'Новый НПС' });
   if (!name) return;
+  zarkanNotice(name);
   const n = newNpc(name);
   App.c.npcs.push(n); App.c.saveNpcs();
   toastOk('НПС создан');

@@ -68,7 +68,7 @@ export function renderScenes(view, header) {
   function drawStage() {
     const s = cur();
     if (!s) { stageHost.replaceChildren(); return; }
-    stageHost.replaceChildren(renderSlide(s, { large: true }));
+    stageHost.replaceChildren(el('div',{class:'scene-edit-board'},renderSlide(s, { large: true })));
   }
 
   function renderSlide(s, { large = false } = {}) {
@@ -100,11 +100,11 @@ export function renderScenes(view, header) {
         if(!r.width||!r.height)return;
         wrap.setPointerCapture?.(event.pointerId);
         const move=ev=>{const dx=(ev.clientX-startX)*100/r.width,dy=(ev.clientY-startY)*100/r.height;
-          if(resizing){e2.w=Math.max(2,Math.min(100-initial.x,initial.w+dx));e2.h=Math.max(2,Math.min(100-initial.y,initial.h+dy));}
-          else{e2.x=Math.max(0,Math.min(100-initial.w,initial.x+dx));e2.y=Math.max(0,Math.min(100-initial.h,initial.y+dy));}
+          if(resizing){e2.w=Math.max(2,Math.min(400,initial.w+dx));e2.h=Math.max(2,Math.min(400,initial.h+dy));}
+          else{e2.x=Math.max(-400,Math.min(400,initial.x+dx));e2.y=Math.max(-400,Math.min(400,initial.y+dy));}
           Object.assign(wrap.style,{left:e2.x+'%',top:e2.y+'%',width:e2.w+'%',height:e2.h+'%'});
         };
-        const end=()=>{wrap.removeEventListener('pointermove',move);wrap.removeEventListener('pointerup',end);wrap.removeEventListener('pointercancel',end);c.saveScenes();drawStage();};
+        const end=()=>{wrap.removeEventListener('pointermove',move);wrap.removeEventListener('pointerup',end);wrap.removeEventListener('pointercancel',end);c.saveScenes();drawStage();drawEditor();};
         wrap.addEventListener('pointermove',move);wrap.addEventListener('pointerup',end);wrap.addEventListener('pointercancel',end);
       });
       wrap.append(el('span',{class:'scene-resize',title:'Изменить размер'}));
@@ -157,15 +157,18 @@ export function renderScenes(view, header) {
           btn('＋ Текст',{size:'sm',onClick:()=>{const item={kind:'text',x:10,y:35,w:45,h:20,text:'Новый текст',size:4,color:'#f3e8d6'};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';update();drawEditor();}}),
           el('label',{class:'tiny'},'Цвет фона ',el('input',{type:'color',value:s.backgroundColor||'#050403',oninput:e=>{s.backgroundColor=e.target.value;update();}})),
           s.image?btn('Убрать фон',{size:'sm',onClick:()=>{s.image='';update();drawList();drawEditor();}}):null),
-        el('p',{class:'tiny muted'},'Выберите элемент на сцене и перетащите его. Потяните за угол, чтобы изменить размер.'),
+        el('p',{class:'tiny muted'},'Перетащите элемент, в том числе за край кадра. Игрокам видна только часть внутри рамки. Положение можно поправить в настройках выбранного элемента.'),
         selected ? el('div',{class:'stack-2 scene-selected'},
           el('div',{class:'row tight scene-wrap'},el('b',{},selected.kind==='image'?'Картинка':'Текст'),
             btn('Ниже',{size:'sm',onClick:()=>moveLayer(-1)}),btn('Выше',{size:'sm',onClick:()=>moveLayer(1)}),
-            btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(100-copy.w,copy.x+3);copy.y=Math.min(100-copy.h,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
+            btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(400,copy.x+3);copy.y=Math.min(400,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
             btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{s.elements.splice(s.elements.indexOf(selected),1);state.selected=null;update();drawEditor();}}),
             selected.kind==='image'&&selected.originalSrc?btn('Вернуть оригинал',{size:'sm',onClick:()=>{selected.src=selected.originalSrc;delete selected.originalSrc;update();drawEditor();}}):null,
             selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src)}):null),
           selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
+          el('div',{class:'row tight scene-wrap'},
+            ...[['x','X, %'],['y','Y, %'],['w','Ширина, %'],['h','Высота, %']].map(([key,label])=>field(label,input(String(selected[key] ?? 0),{type:'number',step:'1','aria-label':label,onchange:e=>{const n=Number(e.target.value);if(Number.isFinite(n)){selected[key]=key==='w'||key==='h'?Math.max(2,Math.min(400,n)):Math.max(-400,Math.min(400,n));e.target.value=String(selected[key]);update();}}}))),
+          ),
           el('div',{class:'row tight scene-wrap'},
             selected.kind==='image'?el('label',{class:'tiny'},'Цвет обводки ',el('input',{type:'color',value:selected.outlineColor||'#ffffff','aria-label':'Цвет обводки',oninput:e=>{selected.outlineColor=e.target.value;update();}})):null,
             selected.kind==='image'?field('Обводка',input(String(selected.outlineWidth||0),{type:'number',min:'0',max:'20',step:'1','aria-label':'Толщина обводки',onchange:e=>{selected.outlineWidth=Math.max(0,Math.min(20,Number(e.target.value)||0));update();}})):null,
@@ -198,6 +201,7 @@ export function renderScenes(view, header) {
         ...(s.elements || []).map((e2, i) => el('div', { class: 'sub-card', style: { padding: '10px' } },
           el('div', { class: 'row between' },
             el('b', {}, (e2.kind === 'image' ? 'Картинка' : 'Текст') + ' #' + (i + 1)),
+            btn('Выбрать',{size:'sm',onClick:()=>{state.selected=e2;state.drawTool='select';drawStage();drawEditor();m.close();}}),
             iconBtn('trash', 'Удалить', () => { s.elements.splice(i, 1); c.saveScenes(); drawStage(); draw(); }, 'ghost'),
           ),
           el('div', { class: 'grid cols-4', style: { gap: '5px', marginTop: '6px' } },

@@ -1,6 +1,6 @@
 // Optional DM assistant: campaign data is selected and reviewed before each request.
 import { el, icon, uid, todayISO } from '../core/util.js';
-import { btn, field, input, select, textarea, openModal, confirmDialog, toastOk, toastWarn } from '../core/ui.js';
+import { btn, field, input, select, textarea, openModal, confirmDialog, toastOk, toastWarn, zarkanNotice } from '../core/ui.js';
 import { App, bus, newNpc, newScene } from '../core/store.js';
 import { assistantConfig, saveAssistantConfig, getAssistantKey, setAssistantKey, loadAssistantHistory, saveAssistantHistory, clearAssistantHistory } from '../core/assistant-state.js';
 import { Router } from '../core/router.js';
@@ -145,7 +145,7 @@ export function renderAssistant(view, header, options={}) {
         if(!name || !text){toastWarn('Заполните название и текст.');return;}
         const ok=await confirmDialog({title:draft.type==='npc'?'Создать нового НПС?':draft.type==='scene'?'Создать новую сцену?':'Создать запись сессии?',text:`${name}\n\n${text.slice(0,1200)}${text.length>1200?'…':''}`,ok:'Создать'});
         if(!ok || applied || destroyed || App.c?.id!==campaign.id)return;
-        if(draft.type==='npc'){const n=newNpc(name);n.notes=text;campaign.npcs.push(n);campaign.saveNpcs();bus.emit('npc:changed',n);}
+        if(draft.type==='npc'){zarkanNotice(name);const n=newNpc(name);n.notes=text;campaign.npcs.push(n);campaign.saveNpcs();bus.emit('npc:changed',n);}
         else if(draft.type==='scene'){const scene=newScene(name);scene.title=name;scene.text=text;campaign.scenes.push(scene);campaign.saveScenes();bus.emit('scene:changed',scene);}
         else {const log=campaign.meta.sessionLog || (campaign.meta.sessionLog=[]);log.push({id:uid('s_'),no:Math.max(0,...log.map(s=>Number(s.no)||0))+1,title:name,date:todayISO(),notes:text,xp:0,loot:'',lootGold:0});campaign.saveMeta();bus.emit('meta:changed');}
         applied=true;toastOk('Запись создана');drawResult();options.onCreated?.(draft.type);

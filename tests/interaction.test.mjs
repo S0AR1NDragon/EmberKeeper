@@ -490,6 +490,17 @@ if (xp1 > xp0) {
   const before=testMap.walls.length;fire('pointerdown',(wall.x1+wall.x2)/2,(wall.y1+wall.y2)/2);fire('pointerup',(wall.x1+wall.x2)/2,(wall.y1+wall.y2)/2);
   [...view.querySelectorAll('button')].find(b=>b.textContent==='Удалить стену')?.click();
   check('стены: удаление выделенной стены',()=>testMap.walls.length===before-1&&!testMap.walls.includes(wall));
+  pr.x=.25;pr.y=6;pr.cells=1;pr.snapToGrid=false;
+  fire('pointerdown',.75,6.5);fire('pointermove',-.1,6.5);fire('pointerup',-.1,6.5);
+  check('объекты карты: можно вынести часть объекта за край',()=>pr.x<0 && pr.x+pr.cells>0);
+  fire('pointerdown',pr.x+.5,pr.y+.5);fire('pointerup',pr.x+.5,pr.y+.5);
+  check('объекты карты: за край можно повторно выбрать',()=>!!view.querySelector('[aria-label="Привязка объекта к сетке"]'));
+  const originalX=pr.x;[...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='+')?.click();
+  check('объекты карты: изменение размера не возвращает к границе',()=>pr.x<0 && pr.x<originalX);
+  const {buildExposure:exposeOutside}=await import(url('server-room.mjs'));const outside=exposeOutside({maps:[testMap]}).maps[0].props.find(x=>x.id===pr.id);
+  check('объекты карты: положение за краем передаётся по LAN',()=>outside?.x===pr.x && outside?.cells===pr.cells);
+  await st.flushAll();const savedMap=new st.Campaign(c.id);await savedMap.load();
+  check('объекты карты: положение за краем сохраняется',()=>savedMap.maps.find(x=>x.id===testMap.id)?.props.find(x=>x.id===pr.id)?.x===pr.x);
   inst?.destroy?.();c.maps=c.maps.filter(x=>x!==testMap);
 }
 
@@ -1640,11 +1651,21 @@ check('демо: у связей есть типы', () => {
  stage=view.querySelector('.scene-stage');item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
  item.querySelector('.scene-resize').dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:0,clientY:0}));item.dispatchEvent(new window.MouseEvent('pointermove',{bubbles:true,clientX:100,clientY:50}));item.dispatchEvent(new window.MouseEvent('pointerup',{bubbles:true}));
  check('сцены: изменение размера на холсте',()=>scene.elements[0].w===55&&scene.elements[0].h===30);
+ stage=view.querySelector('.scene-stage');item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
+ item.dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:200,clientY:150}));item.dispatchEvent(new window.MouseEvent('pointermove',{bubbles:true,clientX:-100,clientY:-150}));item.dispatchEvent(new window.MouseEvent('pointerup',{bubbles:true}));
+ check('сцены: элемент может выходить за левую и верхнюю границу',()=>scene.elements[0].x===-10&&scene.elements[0].y===-15&&view.querySelector('.scene-edit-board'));
+ check('сцены: координаты видны после перетаскивания',()=>view.querySelector('[aria-label="X, %"]')?.value==='-10');
+ let xInput=view.querySelector('[aria-label="X, %"]'),yInput=view.querySelector('[aria-label="Y, %"]');xInput.value='20';xInput.dispatchEvent(new window.Event('change'));yInput.value='45';yInput.dispatchEvent(new window.Event('change'));
+ stage=view.querySelector('.scene-stage');item=stage.querySelector('.scene-edit-element');stage.getBoundingClientRect=()=>({left:0,top:0,width:1000,height:500});
+ item.querySelector('.scene-resize').dispatchEvent(new window.MouseEvent('pointerdown',{bubbles:true,button:0,clientX:0,clientY:0}));item.dispatchEvent(new window.MouseEvent('pointermove',{bubbles:true,clientX:800,clientY:0}));item.dispatchEvent(new window.MouseEvent('pointerup',{bubbles:true}));
+ check('сцены: элемент можно увеличить за правый край',()=>scene.elements[0].w===135);
+ const widthInput=view.querySelector('[aria-label="Ширина, %"]');widthInput.value='55';widthInput.dispatchEvent(new window.Event('change'));
  button('Дублировать').click();button('Ниже').click();check('сцены: копирование и порядок слоёв',()=>scene.elements.length===2&&scene.elements[0].x===23);
+ scene.elements[0].x=-8;scene.elements[0].y=104;campaign.saveScenes();
  const color=view.querySelector('.scene-toolbar input[type=color]');color.value='#123456';color.dispatchEvent(new window.Event('input',{bubbles:true}));
  scene.elements[0].originalSrc='private source';const live=await import(url('js/features/live.js'));const sent=live.campaignSnapshot().scenes[0];
- check('сцены: цвет фона передаётся, исходник вырезки не рассылается',()=>sent.backgroundColor==='#123456'&&!JSON.stringify(sent).includes('private source'));
- await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('сцены: правки сохраняются после перезагрузки',()=>restored.scenes[0].backgroundColor==='#123456'&&restored.scenes[0].elements.length===2);
+ check('сцены: цвет и положение за кадром передаются, исходник вырезки не рассылается',()=>sent.backgroundColor==='#123456'&&sent.elements[0].x===-8&&sent.elements[0].y===104&&!JSON.stringify(sent).includes('private source'));
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('сцены: правки сохраняются после перезагрузки',()=>restored.scenes[0].backgroundColor==='#123456'&&restored.scenes[0].elements.length===2&&restored.scenes[0].elements[0].x===-8);
  // Два штриха и ластик, который удаляет только пересечённую линию.
  button('Рисовать').click();stage=view.querySelector('.scene-stage');stage.getBoundingClientRect=()=>({left:0,top:0,width:1600,height:900});let svg=stage.querySelector('.scene-drawing-layer');
  const draw=(type,x,y)=>svg.dispatchEvent(new window.MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y}));
@@ -1662,6 +1683,21 @@ check('демо: у связей есть типы', () => {
 
  await st.flushAll();const drawnReload=new st.Campaign(campaign.id);await drawnReload.load();check('сцены: рисунок сохраняется после перезагрузки',()=>drawnReload.scenes[0].drawings.length===1);
  instance.destroy();campaign.scenes=old;
+}
+
+/* ---------- пасхалка при имени НПС ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/npcs.js')),campaign=st.App.c;
+ const previous=campaign.npcs;campaign.npcs=[];
+ const view=document.getElementById('view'),instance=feature.renderNpcs(view,{replaceChildren(){},navigate(){},params:{}});
+ [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Создать НПС')).click();
+ const npc=campaign.npcs[0],drawer=[...document.querySelectorAll('.drawer')].at(-1),name=drawer.querySelector('input[placeholder="Имя НПС"]');
+ document.getElementById('layer-toasts').replaceChildren();name.value='Заркан';name.dispatchEvent(new window.Event('change',{bubbles:true}));
+ check('НПС: плашка появляется при вводе имени, персонаж создан',()=>npc.name==='Заркан'&&campaign.npcs.includes(npc)&&document.getElementById('layer-toasts').textContent.includes('Пошел нахуй Заркан'));
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('НПС: Заркан сохраняется',()=>restored.npcs.some(n=>n.id===npc.id&&n.name==='Заркан'));
+ document.getElementById('layer-toasts').replaceChildren();name.value='Zarkan';name.dispatchEvent(new window.Event('change',{bubbles:true}));
+ check('НПС: повторная смена похожего имени не дублирует плашку',()=>!document.getElementById('layer-toasts').textContent.includes('Пошел нахуй Заркан'));
+ instance?.destroy?.();document.querySelectorAll('.drawer').forEach(d=>d.remove());campaign.npcs=previous;campaign.saveNpcs();
 }
 
 /* ---------- YouTube в карточке НПС ---------- */

@@ -2171,14 +2171,14 @@ export function renderMap(view, header) {
     if (S.drag?.propResize) {
       const pr=S.drag.propResize;
       const wanted=Math.round(Math.max(p.x-pr.x,p.y-pr.y)*2)/2;
-      pr.cells=clamp(wanted,.5,Math.min(8,map.cols-pr.x,map.rows-pr.y));
+      pr.cells=clamp(wanted,.5,8);
       renderer.paint();emitPlayerThrottled();return;
     }
     if (S.drag?.prop) {
       const pr = S.drag.prop;
       let nx = p.x - S.drag.dx, ny = p.y - S.drag.dy;
       if (propSnaps(pr)) { nx = Math.round(nx); ny = Math.round(ny); }
-      pr.x = clamp(nx, 0, Math.max(0, map.cols - (pr.cells || 1))); pr.y = clamp(ny, 0, Math.max(0, map.rows - (pr.cells || 1)));
+      pr.x = nx; pr.y = ny;
       renderer.paint(); emitPlayerThrottled();
       return;
     }
@@ -2470,7 +2470,7 @@ export function renderMap(view, header) {
     const iconId = S.propKind || 'chest';
     const pr = newProp({ x: 0, y: 0, icon: iconId, name: (PROPS[iconId] || {}).label || 'Объект' });
     pr.objectKind=S.propType === 'auto' ? objectKind(pr) : S.propType;
-    const snap=propSnaps(pr);pr.x=clamp(snap?Math.floor(p.x):p.x-pr.cells/2,0,Math.max(0,map.cols-pr.cells));pr.y=clamp(snap?Math.floor(p.y):p.y-pr.cells/2,0,Math.max(0,map.rows-pr.cells));
+    const snap=propSnaps(pr);pr.x=snap?Math.floor(p.x):p.x-pr.cells/2;pr.y=snap?Math.floor(p.y):p.y-pr.cells/2;
     map.props.push(pr);
     S.sel = { type: 'prop', id: pr.id };
     renderer.setSel(S.sel);
@@ -2883,7 +2883,7 @@ export function renderMap(view, header) {
       const pr=map.props.find(p=>p.id===sel.id);
       const update=()=>{scheduleSave();renderer.paint();emitPlayerThrottled();};
       const rotate=n=>{pr.rotation=((Number(pr.rotation)||0)+n+360)%360;update();};
-      const resize=n=>{ const centerX=pr.x+pr.cells/2,centerY=pr.y+pr.cells/2;pr.cells=clamp(Math.round((pr.cells+n)*2)/2,.5,Math.min(8,map.cols,map.rows));pr.x=clamp(centerX-pr.cells/2,0,Math.max(0,map.cols-pr.cells));pr.y=clamp(centerY-pr.cells/2,0,Math.max(0,map.rows-pr.cells));update();};
+      const resize=n=>{ const centerX=pr.x+pr.cells/2,centerY=pr.y+pr.cells/2;pr.cells=clamp(Math.round((pr.cells+n)*2)/2,.5,8);pr.x=centerX-pr.cells/2;pr.y=centerY-pr.cells/2;update();};
       sections.push(el('section',{},el('div',{class:'kicker'},pr.name || 'Объект'),
         el('label',{class:'check'},el('input',{type:'checkbox',checked:propSnaps(pr),'aria-label':'Привязка объекта к сетке',onchange:e=>{pr.snapToGrid=e.target.checked;update();}}),'Привязывать объект к сетке'),
         el('div',{class:'tiny muted'},'Перетащите объект или потяните за угол. Двойной щелчок или ПКМ — все настройки.'),
@@ -3207,7 +3207,7 @@ export function renderMap(view, header) {
   function propInspector(pr) {
     if (!pr) return layersSection();
     const nameI = input(pr.name, { onchange: (e) => { pr.name = e.target.value; scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
-    const sizeI = input(String(pr.cells), { type: 'number', min: 0.5, max: 8, step: 0.5, onchange: (e) => { pr.cells = clamp(Number(e.target.value) || 1, 0.5, Math.min(8, map.cols, map.rows)); pr.x = Math.min(pr.x, map.cols - pr.cells); pr.y = Math.min(pr.y, map.rows - pr.cells); e.target.value = String(pr.cells); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
+    const sizeI = input(String(pr.cells), { type: 'number', min: 0.5, max: 8, step: 0.5, onchange: (e) => { pr.cells = clamp(Number(e.target.value) || 1, 0.5, 8); e.target.value = String(pr.cells); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } });
     const iconsHost = el('details', {class:'prop-replace'}, el('summary', {}, 'Заменить объект', icon('chevron-down')),
       makePropPicker({selected:pr.icon, onChoose:id=>{const oldLabel=PROPS[pr.icon]?.label; pr.icon=id; if(pr.name===oldLabel){pr.name=PROPS[id].label;nameI.value=pr.name;} scheduleSave();renderer.paint();emitPlayerThrottled();}}));
     const upload = el('input', { type: 'file', accept: 'image/*', 'aria-label': 'Изображение объекта', style: { display: 'none' }, onchange: async e => {

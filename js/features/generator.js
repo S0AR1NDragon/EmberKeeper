@@ -8,7 +8,7 @@ import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
 import { ENCOUNTER_TERRAINS, ENCOUNTER_FORMATIONS, planEncounterMap, mapFromEncounter } from '../core/encounter-map.js';
 import { portraitDataURL } from '../core/fx.js';
-import { btn, iconBtn, toastOk, toastWarn, input, select, field, openModal, badge, emptyState } from '../core/ui.js';
+import { btn, iconBtn, toastOk, toastWarn, zarkanNotice, input, select, field, openModal, badge, emptyState } from '../core/ui.js';
 import { App, bus, flush } from '../core/store.js';
 import { xpForCr, monsterImage } from './library.js';
 
@@ -311,6 +311,7 @@ const GENERATORS = [
 function saveNpcFromGen(name, race, role, klass) {
   const c = App.c;
   if (!c) return toastWarn('Нет активной кампании');
+  zarkanNotice(name);
   const n = {
     id: uid('n_'), name, race, klass, role, hp: randInt(8, 30), ac: randInt(10, 15),
     level: randInt(1, 5), faction: '', city: '', org: '', location: '', tags: ['сгенерирован'],
