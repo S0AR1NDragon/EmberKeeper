@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { zipSync, strToU8 } from '../assets/vendor/fflate/fflate.js';
-import { importPptx } from '../js/core/pptx-import.js';
+import { zipSync, unzipSync, strToU8 } from '../assets/vendor/fflate/fflate.js';
+import { importPptx, MAX_PPTX_BYTES } from '../js/core/pptx-import.js';
 
 globalThis.DOMParser = new JSDOM().window.DOMParser;
 const source=readFileSync(new URL('./fixtures/import-presentation.pptx',import.meta.url));
@@ -23,4 +23,13 @@ test('PPTX rejects invalid, unsafe and missing presentations without returning p
  assert.throws(()=>importPptx(zipSync({'../evil.xml':strToU8('bad')}),create),/структура/);
  assert.throws(()=>importPptx(zipSync({'ppt/presentation.xml':strToU8('<!DOCTYPE x><x/>')}),create),/XML/);
  assert.throws(()=>importPptx(zipSync({'other':strToU8('x')}),create),/отсутствует/);
+});
+
+
+test('PPTX permits files above the old 40 MiB limit and rejects files above 100 MiB',()=>{
+ const files=unzipSync(source);files['ppt/media/unused-padding.bin']=new Uint8Array(41*1024*1024);
+ const large=zipSync(files,{level:0});assert.ok(large.length>40*1024*1024);assert.equal(importPptx(large,create).scenes.length,2);
+ assert.equal(MAX_PPTX_BYTES,100*1024*1024);
+ const tooLarge=new Uint8Array(MAX_PPTX_BYTES+1);tooLarge[0]=0x50;tooLarge[1]=0x4b;
+ assert.throws(()=>importPptx(tooLarge,create),/100 МиБ/);
 });

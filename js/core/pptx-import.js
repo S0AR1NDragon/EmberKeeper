@@ -1,7 +1,8 @@
 // Offline, bounded import of the editable subset of Office Open XML presentations.
 import { Unzip, UnzipInflate } from '../../assets/vendor/fflate/fflate.js';
 
-const MAX_FILE = 40 * 1024 * 1024, MAX_ENTRY = 24 * 1024 * 1024, MAX_TOTAL = 100 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_SLIDES = 200;
+export const MAX_PPTX_BYTES = 100 * 1024 * 1024;
+const MAX_ENTRY = 100 * 1024 * 1024, MAX_TOTAL = 300 * 1024 * 1024, MAX_ENTRIES = 2000, MAX_SLIDES = 200;
 const A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
 const R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -11,7 +12,7 @@ const descendants = (node, name, ns) => Array.from(node?.getElementsByTagNameNS(
 const attr = (node, name) => node?.getAttribute(name) || '';
 
 function readArchive(bytes) {
-  if (!(bytes instanceof Uint8Array) || bytes.length < 22 || bytes.length > MAX_FILE || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('Выберите файл PPTX размером до 40 МБ.');
+  if (!(bytes instanceof Uint8Array) || bytes.length < 22 || bytes.length > MAX_PPTX_BYTES || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new Error('Выберите файл PPTX размером до 100 МиБ.');
   const files = new Map(); let total = 0, entries = 0, failure;
   const zip = new Unzip(file => {
     if (++entries > MAX_ENTRIES) throw new Error('Слишком много файлов в презентации.');
@@ -21,7 +22,7 @@ function readArchive(bytes) {
     file.ondata = (err, data, final) => {
       if (err) { failure = err; return; }
       size += data.length; total += data.length;
-      if (size > MAX_ENTRY || total > MAX_TOTAL) throw new Error('Распакованная презентация слишком велика.');
+      if (size > MAX_ENTRY || total > MAX_TOTAL) throw new Error('Распакованная презентация слишком велика: не более 100 МиБ на файл и 300 МиБ всего.');
       chunks.push(data);
       if (final) { const result = new Uint8Array(size); let offset=0; for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.length;} files.set(name,result);chunks=[]; }
     };

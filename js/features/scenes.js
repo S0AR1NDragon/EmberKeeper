@@ -4,7 +4,7 @@
 
 import { el, icon, uid, deepClone, imageToDataURL, isGifSource } from '../core/util.js';
 import { sceneImage, sceneTextStyle } from '../core/scene-image.js';
-import { importPptx } from '../core/pptx-import.js';
+import { importPptx, MAX_PPTX_BYTES } from '../core/pptx-import.js';
 import { SCENE_WIDTH, SCENE_HEIGHT, sceneDrawingLayer, sceneStrokePath, eraseStrokeAt, appendStrokePoint } from '../core/drawings.js';
 import { openSceneCutout } from './scene-cutout.js';
 import { assistantEnabled } from '../core/assistant-state.js';
@@ -52,12 +52,12 @@ export function renderScenes(view, header) {
 
   function importPresentation() {
     const fileInput=el('input',{type:'file',accept:'.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation','aria-label':'Выбрать презентацию PowerPoint'});
-    const status=el('p',{class:'small muted'},'PPTX до 40 МБ и 200 слайдов. Каждый слайд станет отдельной сценой. Импорт работает без интернета.');
+    const status=el('p',{class:'small muted'},'PPTX до 100 МиБ и 200 слайдов. Каждый слайд станет отдельной сценой. Импорт работает без интернета.');
     const modal=openModal({title:'Импорт PowerPoint',size:'md',body:el('div',{class:'stack-2'},
-      status,el('p',{class:'small muted'},'Текст и изображения можно будет редактировать. Сложное оформление, анимации, видео, диаграммы, шрифты и переходы могут не сохраниться. Старый формат PPT не поддерживается — сохраните файл как PPTX.'),fileInput)});
+      status,el('p',{class:'small muted'},'Большие презентации требуют много памяти. Данные кампании для передачи по LAN ограничены 8 МиБ; импорт большой презентации может не передаться игрокам.'),el('p',{class:'small muted'},'Текст и изображения можно будет редактировать. Сложное оформление, анимации, видео, диаграммы, шрифты и переходы могут не сохраниться. Старый формат PPT не поддерживается — сохраните файл как PPTX.'),fileInput)});
     fileInput.addEventListener('change',async()=>{
       const file=fileInput.files?.[0];if(!file)return;
-      if(!/\.pptx$/i.test(file.name) || file.size>40*1024*1024){status.textContent='Нужен файл .pptx размером до 40 МБ.';fileInput.value='';return;}
+      if(!/\.pptx$/i.test(file.name) || file.size>MAX_PPTX_BYTES){status.textContent='Нужен файл .pptx размером до 100 МиБ.';fileInput.value='';return;}
       fileInput.disabled=true;status.textContent='Читаем презентацию…';
       try {
         const data=await file.arrayBuffer();

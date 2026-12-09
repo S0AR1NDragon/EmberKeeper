@@ -1724,7 +1724,9 @@ check('демо: у связей есть типы', () => {
  const instance=feature.renderScenes(view,header);[...header.querySelectorAll('button')].find(b=>b.textContent.includes('Импорт PowerPoint')).click();
  const input=document.querySelector('[aria-label="Выбрать презентацию PowerPoint"]');
  const buffer=fs.readFileSync(path.join(ROOT,'tests/fixtures/import-presentation.pptx'));
- Object.defineProperty(input,'files',{configurable:true,value:[{name:'slides.pptx',size:buffer.length,arrayBuffer:async()=>buffer.buffer.slice(buffer.byteOffset,buffer.byteOffset+buffer.byteLength)}]});
+ let readOversize=false;Object.defineProperty(input,'files',{configurable:true,value:[{name:'too-large.pptx',size:100*1024*1024+1,arrayBuffer:async()=>{readOversize=true;return new ArrayBuffer(0);}}]});input.dispatchEvent(new window.Event('change'));await wait(10);
+ check('PowerPoint: файл больше 100 МиБ отклоняется до чтения',()=>!readOversize&&campaign.scenes.length===0&&document.querySelector('.modal')?.textContent.includes('100 МиБ'));
+ Object.defineProperty(input,'files',{configurable:true,value:[{name:'slides.pptx',size:41*1024*1024,arrayBuffer:async()=>buffer.buffer.slice(buffer.byteOffset,buffer.byteOffset+buffer.byteLength)}]});
  input.dispatchEvent(new window.Event('change'));await wait(100);
  check('PowerPoint: каждый слайд импортируется как редактируемая сцена',()=>campaign.scenes.length===2&&campaign.scenes[0].elements.some(e=>e.kind==='text'&&e.text==='Тест PowerPoint')&&campaign.scenes[0].elements.some(e=>e.kind==='image')&&view.querySelector('.scene-edit-element'));
  check('PowerPoint: показано предупреждение об ограничениях',()=>document.querySelector('.modal')?.textContent.includes('Импортировано сцен: 2')&&document.querySelector('.modal')?.textContent.includes('анимации'));
