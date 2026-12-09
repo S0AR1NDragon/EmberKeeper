@@ -1435,6 +1435,14 @@ await test('зрение: у края токен виден «краешком»
   assert.equal(out.any, false, 'вне зрения');
 });
 
+await test('зрение: маленькие токены проверяются по своему фактическому центру', () => {
+  for(const cells of [.25,.5]) {
+    const t={x:4+(1-cells)/2,y:3+(1-cells)/2,cells};
+    const coverage=mapMod.sightCoverage(t,[],(x,y)=>Math.abs(x-4.5)<.3&&Math.abs(y-3.5)<.3);
+    assert.equal(coverage.covered,1,`размер ${cells} полностью внутри обзора`);
+  }
+});
+
 await test('зрение: скрытый токен не становится наблюдателем', () => {
   const src = fs.readFileSync(path.join(ROOT, 'js/features/map.js'), 'utf8');
   const fn = src.slice(src.indexOf('function sightPolygons'), src.indexOf('function sightToScreen'));
@@ -1761,6 +1769,26 @@ await test('фон карты масштабируется вместе с се�
     assert.deepEqual(calls.at(-1).slice(1), [74, -108, 400, 200]);
     renderer.destroy();
   } finally { Object.assign(globalThis, old); }
+});
+
+await test('карта: неизменные стены и сетка кэшируются, а правки сразу перерисовываются', async () => {
+  const old={window:globalThis.window,document:globalThis.document,ResizeObserver:globalThis.ResizeObserver,Image:globalThis.Image,getComputedStyle:globalThis.getComputedStyle};
+  try {
+    const ops=[];
+    const context=label=>new Proxy({}, {get:(o,k)=>k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>{if(label==='base')ops.push([k,...args]);},set:(o,k,v)=>(o[k]=v,true)});
+    const main=context('main'),base=context('base');
+    globalThis.window={devicePixelRatio:1};globalThis.document={documentElement:{},createElement:()=>({width:0,height:0,getContext:()=>base})};
+    globalThis.ResizeObserver=class{observe(){} disconnect(){}};globalThis.Image=class{};globalThis.getComputedStyle=()=>({getPropertyValue:()=>''});
+    const canvas={getContext:()=>main,getBoundingClientRect:()=>({width:800,height:600})};
+    const doc={id:'cache',cols:10,rows:10,gridSize:64,feetPerCell:5,gridVisible:true,fogOn:false,layers:{},tokens:[],walls:[{x1:2,y1:1,x2:2,y2:4,kind:'door',open:false}],props:[],templates:[],lights:[]};
+    const view={zoom:1,ox:0,oy:0};const {createMapRenderer}=await import('../js/features/map.js');const r=createMapRenderer(canvas,{doc,view,master:true});
+    ops.length=0;r.paint();assert.equal(ops.length,0,'повторный кадр использует кэш');
+    doc.walls[0].open=true;r.paint();assert.ok(ops.length>0,'дверь инвалидирует кэш');
+    ops.length=0;doc.gridVisible=false;r.paint();assert.ok(ops.length>0,'переключение сетки инвалидирует кэш');
+    ops.length=0;view.ox=30;r.paint();assert.ok(ops.length>0,'перемещение камеры инвалидирует кэш');
+    ops.length=0;r.paint();assert.equal(ops.length,0,'последующие кадры снова используют кэш');
+    r.destroy();
+  } finally {Object.assign(globalThis,old);}
 });
 
 await test('зрение вырезается из слоя тумана, а не из карты; обычный герой видит на 30 футов', async () => {

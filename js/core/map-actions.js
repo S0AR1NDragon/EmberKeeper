@@ -213,9 +213,10 @@ export function isBeyondCastRange(source,target,range) {
 }
 export const TELEPORT_DURATION = 1900;
 const effectImages=new Map(),effectTints=new Map();
-let auraArtPrimed=false;
+let auraArtPrimed=false,effectArtPrimed=false;
 export function primeEffectArt() {
-  if(typeof Image==='undefined')return;
+  if(typeof Image==='undefined'||effectArtPrimed)return;
+  effectArtPrimed=true;
   if(!auraArtPrimed){auraArtPrimed=true;primeAuraStyles(['fire','frost','storm','poison','darkness','radiance','barrier','tentacles','mist','nature','magic']);}
   for(const [id,src] of Object.entries(EFFECT_ART)){
     if(effectImages.has(id))continue;
@@ -223,9 +224,10 @@ export function primeEffectArt() {
     img.onload=()=>{entry.ready=true;};img.onerror=()=>{entry.failed=true;};img.src=src;
   }
 }
+const UNTINTED_EFFECT_ART = new Set(['flowers','fire','frost','death','smoke','petal','projectile','sword','spear','hammer','arrow','boltFire','boltFrost','boltStorm','iceShard','boltAcid','boltPoison','boltNecrotic','acidDroplet','poisonVapor','necroticWisp','boltRadiant','boltForce','boltPsychic','boltThunder','radiantFeather','forceShard','psychicWisp','thunderWave','boltBludgeoning','boltPiercing','boltSlashing','boltHealing','boltMagic','stoneFragment','metalFragment','healingLeaf','arcaneFragment','cubeFire','cubeFrost','coneFire','coneFrost','coneArcane','teleportMistDetail','teleportShadowDetail','teleportStarlightDetail','layerEmbers','layerCrystals','lineLightning','lineFire','lineFrost','lineToxic','linePhysical','coneVolumeFire','coneVolumeIce','coneLayerFlames','coneLayerFrost','coneDustDetail','coneToxicDetail','coneLightning','coneThunder','coneAcid','conePoison','coneNecrotic','coneRadiant','coneForce','conePsychic','coneBludgeoning','conePiercing','coneSlashing','coneHealing']);
 function effectArt(id,color) {
   primeEffectArt();const e=effectImages.get(id);if(!e?.ready)return null;
-  if(!color||['flowers','fire','frost','death','smoke','petal','projectile','sword','spear','hammer','arrow','boltFire','boltFrost','boltStorm','iceShard','boltAcid','boltPoison','boltNecrotic','acidDroplet','poisonVapor','necroticWisp','boltRadiant','boltForce','boltPsychic','boltThunder','radiantFeather','forceShard','psychicWisp','thunderWave','boltBludgeoning','boltPiercing','boltSlashing','boltHealing','boltMagic','stoneFragment','metalFragment','healingLeaf','arcaneFragment','cubeFire','cubeFrost','coneFire','coneFrost','coneArcane','teleportMistDetail','teleportShadowDetail','teleportStarlightDetail','layerEmbers','layerCrystals','lineLightning','lineFire','lineFrost','lineToxic','linePhysical','coneVolumeFire','coneVolumeIce','coneLayerFlames','coneLayerFrost','coneDustDetail','coneToxicDetail','coneLightning','coneThunder','coneAcid','conePoison','coneNecrotic','coneRadiant','coneForce','conePsychic','coneBludgeoning','conePiercing','coneSlashing','coneHealing'].includes(id)||typeof document==='undefined')return e.image;
+  if(!color||UNTINTED_EFFECT_ART.has(id)||typeof document==='undefined')return e.image;
   const key=id+':'+color;if(effectTints.has(key))return effectTints.get(key);
   const canvas=document.createElement('canvas'),w=e.image.naturalWidth||e.image.width,h=e.image.naturalHeight||e.image.height;
   if(!w||!h)return e.image;canvas.width=w;canvas.height=h;const c=canvas.getContext('2d');if(!c)return e.image;

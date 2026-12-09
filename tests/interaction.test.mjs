@@ -595,6 +595,32 @@ if (xp1 > xp0) {
   await wait(500);await flushObjects();const sizeRestored=new ObjectCampaign(c.id);await sizeRestored.load();
   check('размер токена: сохраняется в кампании',()=>sizeRestored.maps.find(x=>x.id===m.id)?.tokens.find(t=>t.id===tok.id)?.cells===3);
   sizeField().value='1';sizeField().dispatchEvent(new window.Event('change'));
+  const oldSnap=m.snap;m.snap=true;
+  const centerBefore={x:tok.x+.5,y:tok.y+.5};
+  sizeField().value='0.5';sizeField().dispatchEvent(new window.Event('change'));
+  check('малый токен: половина клетки находится по центру',()=>tok.cells===.5&&tok.x===Math.floor(centerBefore.x)+.25&&tok.y===Math.floor(centerBefore.y)+.25);
+  view.querySelector('[aria-label="Уменьшить размер токена"]').click();
+  check('малый токен: кнопка выбирает четверть клетки по центру',()=>tok.cells===.25&&tok.x%1===.375&&tok.y%1===.375&&view.querySelector('.token-size-dimension').textContent==='0,25 × 0,25');
+  sizeField().value='0.75';sizeField().dispatchEvent(new window.Event('change'));
+  check('малый токен: неподдерживаемая дробь не меняет размер',()=>tok.cells===.25&&sizeField().value==='0.25');
+  const oldCell={x:Math.floor(tok.x),y:Math.floor(tok.y)},[sx,sy]=scr(tok.x+.125,tok.y+.125),[ex,ey]=scr(tok.x-.875,tok.y+.125);
+  fire('pointerdown',sx,sy);fire('pointermove',ex,ey);fire('pointerup',ex,ey);
+  check('малый токен: перенос сохраняет центр клетки',()=>tok.x===oldCell.x-1+.375 && tok.y===oldCell.y+.375);
+  const smallProjection=projectionSnapshot(campaignSnapshot()).maps.find(x=>x.id===m.id).tokens.find(t=>t.id===tok.id);
+  const {buildExposure:smallExposure}=await import(url('server-room.mjs'));
+  const exposedSmall=smallExposure(campaignSnapshot()).maps.find(x=>x.id===m.id).tokens.find(t=>t.id===tok.id);
+  check('малый токен: размеры и позиция передаются игрокам и по LAN',()=>smallProjection?.cells===.25&&smallProjection.x===tok.x&&exposedSmall?.cells===.25&&exposedSmall.x===tok.x);
+  await wait(500);await flushObjects();const restoredSmall=new ObjectCampaign(c.id);await restoredSmall.load();
+  check('малый токен: дробный размер и положение сохраняются',()=>{const t=restoredSmall.maps.find(x=>x.id===m.id)?.tokens.find(t=>t.id===tok.id);return t?.cells===.25&&t.x===tok.x&&t.y===tok.y;});
+  view.querySelector('[aria-label="Увеличить размер токена"]').click();
+  check('малый токен: увеличение возвращает половину клетки',()=>tok.cells===.5&&tok.x%1===.25);
+  view.querySelector('[aria-label="Увеличить размер токена"]').click();
+  check('малый токен: дальнейшее увеличение возвращает одну клетку',()=>tok.cells===1&&Number.isInteger(tok.x));
+  m.snap=false;const oldCenter={x:tok.x+.5,y:tok.y+.5};sizeField().value='0.5';sizeField().dispatchEvent(new window.Event('change'));
+  check('малый токен: при отключённой привязке центр остаётся прежним',()=>tok.cells===.5&&tok.x+.25===oldCenter.x&&tok.y+.25===oldCenter.y);
+  const [fx,fy]=scr(tok.x+.25,tok.y+.25),[gx,gy]=scr(tok.x-.1,tok.y+.25);fire('pointerdown',fx,fy);fire('pointermove',gx,gy);fire('pointerup',gx,gy);
+  check('малый токен: без привязки перемещение свободное',()=>Math.abs((tok.x+.25)-Math.round(tok.x+.25)-.5)>.05);
+  sizeField().value='1';sizeField().dispatchEvent(new window.Event('change'));m.snap=oldSnap;
   [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Лист токена')?.click();
   check('размер токена: доступен в листе',()=>!!document.querySelector('.modal input[aria-label="Размер токена в клетках"]'));
   document.querySelector('[aria-label="Закрыть"]')?.click();
@@ -757,7 +783,7 @@ if (xp1 > xp0) {
   const canvas=view.querySelector('canvas');canvas.setPointerCapture=()=>{};
   const zoom=Math.min((1200-40)/(m.cols*m.gridSize),(800-40)/(m.rows*m.gridSize));
   const ox=(1200-m.cols*m.gridSize*zoom)/2,oy=(800-m.rows*m.gridSize*zoom)/2;
-  const clickToken=t=>{const ev=new window.Event('pointerdown',{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+(t.x+.5)*m.gridSize*zoom,clientY:oy+(t.y+.5)*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(ev,k,{value:v});canvas.dispatchEvent(ev);};
+  const clickToken=t=>{const ev=new window.Event('pointerdown',{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+(t.x+(t.cells||1)/2)*m.gridSize*zoom,clientY:oy+(t.y+(t.cells||1)/2)*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(ev,k,{value:v});canvas.dispatchEvent(ev);};
   const chooseActor=()=>{const original=[...m.tokens];m.tokens=[...m.tokens.filter(t=>t!==actor),actor];clickToken(actor);m.tokens=original;};
   clickToken(one);
   [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Хиты').click();
@@ -987,6 +1013,12 @@ if (xp1 > xp0) {
   [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Без изменений')).click();
   m.visionMode=false;
 
+  actor.cells=.25;actor.x=12.375;actor.y=10.375;
+  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Действие: магия')).click();chooseActor();
+  const tinyTeleport=document.querySelector('[aria-label="Вид действия"]');tinyTeleport.value='teleport';tinyTeleport.dispatchEvent(new window.Event('change'));
+  [...document.querySelectorAll('.modal-foot button')].find(b=>b.textContent.includes('Выбрать на карте')).click();
+  const tinyDest=new window.Event('pointerdown',{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+14.5*m.gridSize*zoom,clientY:oy+11.5*m.gridSize*zoom,button:0,pointerId:1}))Object.defineProperty(tinyDest,k,{value:v});canvas.dispatchEvent(tinyDest);await wait(2100);
+  check('малый токен: телепортация размещает его по центру клетки',()=>actor.cells===.25&&actor.x===14.375&&actor.y===11.375&&sentEffects.some(e=>e.payload?.kind==='teleport'&&e.payload.effect.cells===.25&&e.payload.effect.destination.x===14.5));
   inst.destroy();m.tokens=saved;c.initiative=savedInit;c.homebrew=savedHomebrew;m.fogOn=savedFog;window.__emberLive=savedLive;
 }
 
