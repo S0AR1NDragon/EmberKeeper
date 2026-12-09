@@ -153,7 +153,12 @@ export function visionSegments(walls) {
   const out = [];
   for (const w of walls || []) {
     if (!wallBlocksVision(w)) continue;
-    out.push({ a: { x: w.x1, y: w.y1 }, b: { x: w.x2, y: w.y2 } });
+    const a={x:w.x1,y:w.y1}, b={x:w.x2,y:w.y2};
+    if(w.kind==='grate') {
+      // Отдельные прутья и просветы: обзор перекрывается частично.
+      const count=Math.max(1,Math.ceil(Math.hypot(b.x-a.x,b.y-a.y)*4));
+      for(let i=0;i<count;i++){const at=t=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});out.push({a:at(i/count),b:at((i+.42)/count)});}
+    } else out.push({a,b,oneWay:w.kind==='elevation',side:w.visionSide===-1?-1:1});
   }
   return out;
 }
@@ -161,6 +166,7 @@ export function visionSegments(walls) {
 /** Пересечение луча (ox,oy)+(dx,dy)*t с отрезком: возвращает t (0..maxT) или null. */
 function rayHitSegment(ox, oy, dx, dy, seg, maxT) {
   const sx = seg.b.x - seg.a.x, sy = seg.b.y - seg.a.y;
+  if(seg.oneWay && (sx*(oy-seg.a.y)-sy*(ox-seg.a.x))*seg.side <= 1e-9) return null;
   // решаем  ox + dx*t = ax + sx*u
   const den = dx * sy - dy * sx;
   if (Math.abs(den) < 1e-9) return null;          // луч параллелен стене
@@ -761,6 +767,10 @@ export function createMapRenderer(canvas, opts = {}) {
         }
         ctx.strokeStyle = '#2a211a'; ctx.lineWidth = Math.max(1, g * 0.04);
         if (!w.open) { ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+      } else if (w.kind === 'elevation' || w.kind === 'grate') {
+        ctx.strokeStyle = w.kind==='elevation' ? '#cc9b58' : '#9db7bd';
+        ctx.lineWidth=Math.max(2,g*.1);ctx.setLineDash(w.kind==='grate'?[Math.max(2,g*.1),Math.max(2,g*.13)]:[]);
+        ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);
       } else if (w.kind === 'window') {
         ctx.strokeStyle = '#6fb0aa';
         ctx.lineWidth = Math.max(1.5, g * 0.08);
@@ -876,7 +886,7 @@ export function createMapRenderer(canvas, opts = {}) {
     const fpc = doc.feetPerCell || 5;
     const walls = [...(doc.walls || []), ...(Array.isArray(doc.visionWalls) ? doc.visionWalls : [...objectVisionWalls(doc.props || []), ...dungeonObjectVisionWalls(doc.dungeon)])];
     // Сами анимации не меняют геометрию зрения: не строим полигоны 60 раз в секунду.
-    const cacheKey = JSON.stringify([doc.id, doc.visionMode, fpc, doc.playerLight, walls.map(w => [w.x1,w.y1,w.x2,w.y2,w.kind,w.open,w.blocksVision]), doc.tokens.map(t => [t.id,t.x,t.y,t.cells,t.hidden,t.dead,t.type,t.lightOn,t.lightFt,t.visionFt])]);
+    const cacheKey = JSON.stringify([doc.id, doc.visionMode, fpc, doc.playerLight, walls.map(w => [w.x1,w.y1,w.x2,w.y2,w.kind,w.open,w.blocksVision,w.visionSide]), doc.tokens.map(t => [t.id,t.x,t.y,t.cells,t.hidden,t.dead,t.type,t.lightOn,t.lightFt,t.visionFt])]);
     if (cacheKey === sightCacheKey) return sightCache;
     const segs = visionSegments(walls);   // один раз на кадр, а не на каждого наблюдателя
     for (const t of doc.tokens) {
@@ -1333,6 +1343,8 @@ export function renderMap(view, header) {
     ] : S.mode==='edit' ? [
       el('button',{class:'btn sm'+(S.tool==='prop'?' on':''),title:'Добавить объект',onclick:()=>setTool('prop')},icon('chest'),'Добавить объект'),
       el('button',{class:'btn sm'+(S.tool==='wall'?' on':''),title:'Стена',onclick:()=>setTool('wall')},icon('wall'),'Стена'),
+      el('label',{class:'check'},el('input',{type:'checkbox',checked:!!map.wallSnap,'aria-label':'Привязка стен к сетке',onchange:e=>{map.wallSnap=e.target.checked;scheduleSave();}}),'Стены к сетке'),
+      el('label',{class:'check'},el('input',{type:'checkbox',checked:!!map.wallJoin,'aria-label':'Привязка к концам стен',onchange:e=>{map.wallJoin=e.target.checked;scheduleSave();}}),'Стыковать стены'),
       el('button',{class:'btn sm'+(S.tool==='door'?' on':''),title:'Дверь',onclick:()=>setTool('door')},icon('door'),'Дверь'),
       el('button',{class:'btn sm'+(S.tool==='light'?' on':''),title:'Источник света',onclick:()=>setTool('light')},icon('sun'),'Свет'),
       el('button',{class:'btn sm ghost',title:'Убрать выбранный объект',disabled:!S.sel || !mapCanEditSelection(S.mode,S.sel.type),onclick:deleteSelected},icon('trash'),'Убрать'),
@@ -1492,6 +1504,13 @@ export function renderMap(view, header) {
       ctx.strokeRect(gridX(x1), gridY(y1), (x2 - x1) * g, (y2 - y1) * g);
       ctx.restore();
     }
+    if(S.mode==='edit' && S.sel?.type==='wall'){
+      const w=map.walls.find(x=>x.id===S.sel.id);
+      if(w){const x1=gridX(w.x1),y1=gridY(w.y1),x2=gridX(w.x2),y2=gridY(w.y2),dx=x2-x1,dy=y2-y1,len=Math.hypot(dx,dy)||1;
+        ctx.save();ctx.strokeStyle='#f0c27b';ctx.lineWidth=3;ctx.setLineDash([6,4]);ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();ctx.setLineDash([]);
+        ctx.fillStyle='#f0c27b';for(const [x,y] of [[x1,y1],[x2,y2]]){ctx.beginPath();ctx.arc(x,y,6,0,Math.PI*2);ctx.fill();}
+        if(w.kind==='elevation'){const side=w.visionSide===-1?-1:1;ctx.beginPath();ctx.arc((x1+x2)/2-dy/len*14*side,(y1+y2)/2+dx/len*14*side,5,0,Math.PI*2);ctx.fill();}ctx.restore();}
+    }
     // стена в процессе рисования
     if (S.wallDraft) {
       const a = S.wallDraft.a, b = S.wallDraft.b;
@@ -1553,6 +1572,14 @@ export function renderMap(view, header) {
     };
   };
   const snapPt = (p) => map.snap ? { x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2 } : p;
+  const wallPoint = (p,exclude=null) => {
+    let pt={x:clamp(p.x,0,map.cols),y:clamp(p.y,0,map.rows)};
+    if(map.wallSnap) pt={x:Math.round(pt.x*2)/2,y:Math.round(pt.y*2)/2};
+    if(map.wallJoin){let best=.35;for(const w of map.walls)if(w!==exclude)for(const q of [{x:w.x1,y:w.y1},{x:w.x2,y:w.y2}]){const d=Math.hypot(p.x-q.x,p.y-q.y);if(d<best){best=d;pt={...q};}}}
+    return pt;
+  };
+  const propSnaps = pr => pr.snapToGrid ?? (objectKind(pr)==='interactive');
+
   const cellPt = (p) => ({ x: Math.floor(p.x), y: Math.floor(p.y) });
 
   function fit() {
@@ -1995,7 +2022,7 @@ export function renderMap(view, header) {
     if (S.tool === 'fog') { paintFog(cellPt(p)); S.fogPainting = true; return; }
     if (S.tool === 'room' || S.tool === 'dungeon-area') { roomDraft = { a: snapPt(p), b: snapPt(p) }; renderer.paint(); return; }
     if (S.tool === 'wall' || S.tool === 'door' || S.tool === 'window') {
-      const start = snapPt(p);
+      const start = wallPoint(p);
       S.wallDraft = { a: start, b: start };
       renderer.paint();
       return;
@@ -2006,6 +2033,16 @@ export function renderMap(view, header) {
     if (S.tool === 'token') { addTokenAt(p); return; }
     if (S.tool === 'pin') { addPinAt(p); return; }
 
+    if(S.tool==='select' && S.mode==='edit' && !hitTest(p)) {
+      const w=wallNear(p);
+      if(w){
+        S.sel={type:'wall',id:w.id};renderer.setSel(S.sel);
+        const tolerance=Math.max(.18,12/(map.gridSize*v.zoom));
+        const endpoint=Math.hypot(p.x-w.x1,p.y-w.y1)<tolerance?1:Math.hypot(p.x-w.x2,p.y-w.y2)<tolerance?2:0;
+        S.drag={wall:w,endpoint,start:{x:p.x,y:p.y},original:{x1:w.x1,y1:w.y1,x2:w.x2,y2:w.y2}};
+        S.showPanel=true;panel.classList.add('open');refreshPanel();ribbon._refresh();renderer.paint();return;
+      }
+    }
     // Сгенерированный декор становится обычным перемещаемым объектом,
     // только когда мастер выбрал его. Исходный элемент больше не рисуется.
     if (S.tool === 'select' && S.mode === 'edit' && !hitTest(p)) {
@@ -2069,11 +2106,19 @@ export function renderMap(view, header) {
     if (S.ruler) { S.ruler.b = { x: p.x, y: p.y }; renderer.paint(); return; }
     if (S.fogPainting) { paintFog(cellPt(p)); return; }
     if (roomDraft) { roomDraft.b = snapPt(p); renderer.paint(); return; }
-    if (S.wallDraft) { S.wallDraft.b = snapPt(p); renderer.paint(); return; }
+    if (S.wallDraft) { S.wallDraft.b = wallPoint(p); renderer.paint(); return; }
+    if(S.drag?.wall){
+      const {wall:w,endpoint,original:o,start}=S.drag;
+      if(endpoint){const q=wallPoint(p,w);w['x'+endpoint]=q.x;w['y'+endpoint]=q.y;}
+      else {let dx=p.x-start.x,dy=p.y-start.y;if(map.wallSnap){dx=Math.round((o.x1+dx)*2)/2-o.x1;dy=Math.round((o.y1+dy)*2)/2-o.y1;}
+        dx=clamp(dx,-Math.min(o.x1,o.x2),map.cols-Math.max(o.x1,o.x2));dy=clamp(dy,-Math.min(o.y1,o.y2),map.rows-Math.max(o.y1,o.y2));
+        w.x1=o.x1+dx;w.x2=o.x2+dx;w.y1=o.y1+dy;w.y2=o.y2+dy;}
+      refreshSightNow();emitPlayerThrottled();return;
+    }
     if (S.drag?.token) {
       const t = S.drag.token;
       let nx = p.x - S.drag.dx, ny = p.y - S.drag.dy;
-      if (map.snap) { nx = Math.round(nx); ny = Math.round(ny); }
+      if (tokenRole(t)==='object' ? t.snapToGrid !== false : map.snap) { nx = Math.round(nx); ny = Math.round(ny); }
       const origins=S.drag.origins||[{token:t,x:t.x,y:t.y,cells:t.cells||1}],start=origins.find(o=>o.token===t)||origins[0];
       const delta=groupTranslation(map,origins,nx-start.x,ny-start.y);
       const moved=origins.some(o=>o.token.x!==o.x+delta.dx||o.token.y!==o.y+delta.dy);
@@ -2101,7 +2146,7 @@ export function renderMap(view, header) {
     if (S.drag?.prop) {
       const pr = S.drag.prop;
       let nx = p.x - S.drag.dx, ny = p.y - S.drag.dy;
-      if (map.snap) { nx = Math.round(nx); ny = Math.round(ny); }
+      if (propSnaps(pr)) { nx = Math.round(nx); ny = Math.round(ny); }
       pr.x = clamp(nx, 0, Math.max(0, map.cols - (pr.cells || 1))); pr.y = clamp(ny, 0, Math.max(0, map.rows - (pr.cells || 1)));
       renderer.paint(); emitPlayerThrottled();
       return;
@@ -2132,16 +2177,7 @@ export function renderMap(view, header) {
       const { a, b } = S.wallDraft;
       S.wallDraft = null;
       if (Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 0.01) {
-        if (S.tool === 'door') {
-          // дверь по центру нарисованного отрезка
-          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
-          const horizontal = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
-          const x1 = horizontal ? Math.round(mx) : Math.round(mx), y1 = horizontal ? Math.round(my) : Math.round(my);
-          const x2 = horizontal ? Math.round(mx) + 1 : Math.round(mx), y2 = horizontal ? Math.round(my) : Math.round(my) + 1;
-          map.walls.push(newWall({ x1, y1, x2, y2, kind: 'door', open: false }));
-        } else {
-          map.walls.push(newWall({ x1: a.x, y1: a.y, x2: b.x, y2: b.y, kind: S.tool === 'window' ? 'window' : 'wall' }));
-        }
+        map.walls.push(newWall({x1:a.x,y1:a.y,x2:b.x,y2:b.y,kind:S.tool==='door'?'door':S.tool==='window'?'window':'wall',open:false}));
         scheduleSave();
         recomputeVis();
       }
@@ -2188,6 +2224,7 @@ export function renderMap(view, header) {
       contextMenu(e.clientX, e.clientY, [
         { icon: 'heart', label: 'Изменить хиты', onClick: () => openQuickHp(t) },
         { icon: 'edit', label: 'Открыть лист токена', onClick: () => openTokenSheet(t) },
+        { icon: 'grid', label: 'Размер токена…', onClick: () => openTokenSize(t) },
         { icon: 'settings', label: 'Настройки токена', onClick: () => openObjectSettings('Токен', () => tokenInspector(t)) },
         { icon: t.hidden ? 'eye' : 'eye-off', label: t.hidden ? 'Показать игрокам' : 'Скрыть от игроков', onClick: () => { t.hidden = !t.hidden; scheduleSave(); recomputeVis(); renderer.paint(); } },
         ...(S.mode!=='play' || t.type === 'player' ? [] : [{ icon: 'copy', label: 'Дублировать', onClick: () => duplicateToken(t) }]),
@@ -2201,6 +2238,7 @@ export function renderMap(view, header) {
       const pr = map.props.find(x => x.id === hit.id);
       contextMenu(e.clientX, e.clientY, [
         { icon: 'edit', label: 'Настроить объект', onClick: () => openObjectSettings('Объект', () => propInspector(pr)) },
+        ...(pr.icon==='door' ? [{icon:'door',label:pr.open?'Закрыть дверь':'Открыть дверь',onClick:()=>{pr.open=!pr.open;scheduleSave();recomputeVis();renderer.paint();emitPlayer();}}] : []),
         { icon: pr.hidden ? 'eye' : 'eye-off', label: pr.hidden ? 'Показать' : 'Скрыть', onClick: () => { pr.hidden = !pr.hidden; scheduleSave(); renderer.paint(); } },
         { icon: 'trash', label: 'Удалить', danger: true, onClick: () => { map.props = map.props.filter(x => x.id !== pr.id); S.sel = null; scheduleSave(); renderer.setSel(null); renderer.paint(); refreshPanel(); } },
       ]);
@@ -2215,7 +2253,7 @@ export function renderMap(view, header) {
     if (hit.type === 'wall' && (S.mode==='play' || S.mode==='edit')) {
       const w = map.walls.find(x => x.id === hit.id);
       contextMenu(e.clientX, e.clientY, [
-        ...(w.kind === 'door' && S.mode==='play' ? [{ icon: 'door', label: w.open ? 'Закрыть дверь' : 'Открыть дверь', onClick: () => { w.open = !w.open; scheduleSave(); recomputeVis(); renderer.paint(); } }] : []),
+        ...(w.kind === 'door' ? [{ icon: 'door', label: w.open ? 'Закрыть дверь' : 'Открыть дверь', onClick: () => { w.open = !w.open; scheduleSave(); recomputeVis(); renderer.paint(); emitPlayer(); } }] : []),
         ...(S.mode==='edit' ? [{ icon: 'trash', label: 'Удалить', danger: true, onClick: () => { map.walls = map.walls.filter(x => x.id !== w.id); scheduleSave(); recomputeVis(); renderer.paint(); } }] : []),
       ]);
     }
@@ -2227,7 +2265,7 @@ export function renderMap(view, header) {
     // клик по двери переключает
     const w = wallNear(p);
     if (w?.kind === 'door' && S.tool === 'select' && S.mode==='play' && !S.action) {
-      w.open = !w.open; scheduleSave(); recomputeVis(); renderer.paint();
+      w.open = !w.open; scheduleSave(); recomputeVis(); renderer.paint(); emitPlayer();
       toast(w.open ? 'Дверь открыта' : 'Дверь закрыта');
     }
     // клик по метке-пину открывает записку
@@ -2398,10 +2436,10 @@ export function renderMap(view, header) {
     scheduleSave(); renderer.paint();
   }
   function addPropAt(p) {
-    const cell = cellPt(p);
     const iconId = S.propKind || 'chest';
-    const pr = newProp({ x: cell.x, y: cell.y, icon: iconId, name: (PROPS[iconId] || {}).label || 'Объект' });
+    const pr = newProp({ x: 0, y: 0, icon: iconId, name: (PROPS[iconId] || {}).label || 'Объект' });
     pr.objectKind=S.propType === 'auto' ? objectKind(pr) : S.propType;
+    const snap=propSnaps(pr);pr.x=clamp(snap?Math.floor(p.x):p.x-pr.cells/2,0,Math.max(0,map.cols-pr.cells));pr.y=clamp(snap?Math.floor(p.y):p.y-pr.cells/2,0,Math.max(0,map.rows-pr.cells));
     map.props.push(pr);
     S.sel = { type: 'prop', id: pr.id };
     renderer.setSel(S.sel);
@@ -2479,6 +2517,37 @@ export function renderMap(view, header) {
   }
 
   // ---------- лист токена ----------
+  // Размер относится к этой фишке на текущей карте, а не к исходному листу существа.
+  function setTokenSize(t, value) {
+    const n=Number(value);
+    if (!Number.isFinite(n) || !Number.isInteger(n)) return false;
+    const max=Math.max(1,Math.min(20,map.cols,map.rows));
+    t.cells=clamp(n,1,max);
+    t.x=clamp(t.x,0,Math.max(0,map.cols-t.cells));
+    t.y=clamp(t.y,0,Math.max(0,map.rows-t.cells));
+    scheduleSave();refreshSightNow();emitPlayer();
+    return true;
+  }
+
+  function tokenSizeControl(t) {
+    const max=Math.max(1,Math.min(20,map.cols,map.rows));
+    const sizeInput=el('input',{class:'input sm',type:'number',min:'1',max:String(max),step:'1',value:String(t.cells || 1),'aria-label':'Размер токена в клетках'});
+    const dimension=el('span',{class:'token-size-dimension'},`${t.cells || 1} × ${t.cells || 1}`);
+    const update=value=>{setTokenSize(t,value);sizeInput.value=String(t.cells || 1);dimension.textContent=`${t.cells || 1} × ${t.cells || 1}`;};
+    sizeInput.addEventListener('change',()=>{if(!sizeInput.value.trim()||!setTokenSize(t,sizeInput.value))sizeInput.value=String(t.cells || 1);else {sizeInput.value=String(t.cells);dimension.textContent=`${t.cells} × ${t.cells}`;}});
+    return el('div',{class:'token-size-control'},
+      el('label',{class:'token-size-label'},'Размер токена · клетки'),
+      el('div',{class:'row tight token-size-row'},
+        el('button',{class:'btn sm',type:'button','aria-label':'Уменьшить размер токена',onclick:()=>update((Number(t.cells)||1)-1)},'−'),
+        sizeInput,el('button',{class:'btn sm',type:'button','aria-label':'Увеличить размер токена',onclick:()=>update((Number(t.cells)||1)+1)},'+'),dimension),
+      el('div',{class:'tiny muted'},'1 = 1×1 клетка, 2 = 2×2. Только для этой фишки на карте.'));
+  }
+
+  function openTokenSize(t) {
+    if(!t)return;
+    const m=openModal({title:'Размер токена',sub:t.name || 'Существо',size:'sm',body:tokenSizeControl(t),foot:[btn('Готово',{cls:'primary',onClick:()=>m.close()})]});
+  }
+
   function openTokenSheet(t) {
     if (!t) return;
     const linked = t.type === 'player' ? c.hero(t.refId) : t.type === 'npc' ? c.npc(t.refId) : null;
@@ -2526,6 +2595,7 @@ export function renderMap(view, header) {
         el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.hidden || null, onchange: (e) => { t.hidden = e.target.checked; onChange(); } }), 'Скрыт от игроков'),
         el('label', { class: 'check' }, el('input', { type: 'checkbox', checked: t.dead || null, onchange: (e) => { t.dead = e.target.checked; onChange(); } }), 'Повержен'),
       ),
+      tokenSizeControl(t),
       field('Заметки', notesI),
       el('div', { class: 'row' },
         btn(t.type === 'player' ? 'Лист героя' : t.type === 'npc' ? 'Карточка НПС' : 'Запись бестиария', { onClick: () => { m.close(); openLinkedSheet(t); } }),
@@ -2762,12 +2832,22 @@ export function renderMap(view, header) {
     else if (sel?.type === 'prop') inspector = propInspector(map.props.find(p => p.id === sel.id));
     else if (sel?.type === 'light') inspector = lightInspector((map.lights || []).find(l => l.id === sel.id));
     else if (sel?.type === 'template') inspector = templateInspector(map.templates.find(t => t.id === sel.id));
+    if(sel?.type==='wall' && S.mode==='edit') {
+      const w=map.walls.find(x=>x.id===sel.id);
+      if(w){const changed=()=>{scheduleSave();recomputeVis();renderer.paint();emitPlayer();};
+        sections.unshift(el('section',{},el('div',{class:'kicker'},w.kind==='door'?'Дверь':'Стена'),
+          el('div',{class:'tiny muted'},'Перетащите стену целиком или её круглые концы. Золотая отметка показывает сторону, с которой возвышенность закрывает обзор.'),
+          w.kind!=='door'?field('Тип стены',select([{value:'wall',label:'Стена — обзор закрыт с двух сторон'},{value:'elevation',label:'Возвышенность — обзор закрыт с одной стороны'},{value:'grate',label:'Решётка — обзор через просветы'}],['wall','elevation','grate'].includes(w.kind)?w.kind:'wall',{'aria-label':'Тип стены',onchange:e=>{w.kind=e.target.value;w.blocksVision=undefined;changed();}})):btn(w.open?'Закрыть дверь':'Открыть дверь',{size:'sm',onClick:()=>{w.open=!w.open;changed();}}),
+          w.kind==='elevation'?btn('Поменять закрытую сторону',{size:'sm',onClick:()=>{w.visionSide=w.visionSide===-1?1:-1;changed();}}):null,
+          btn('Удалить стену',{size:'sm',cls:'danger',onClick:deleteSelected})));}
+    }
     if (S.tool !== 'prop' && sel?.type === 'prop' && map.props.some(p=>p.id===sel.id)) {
       const pr=map.props.find(p=>p.id===sel.id);
       const update=()=>{scheduleSave();renderer.paint();emitPlayerThrottled();};
       const rotate=n=>{pr.rotation=((Number(pr.rotation)||0)+n+360)%360;update();};
       const resize=n=>{ const centerX=pr.x+pr.cells/2,centerY=pr.y+pr.cells/2;pr.cells=clamp(Math.round((pr.cells+n)*2)/2,.5,Math.min(8,map.cols,map.rows));pr.x=clamp(centerX-pr.cells/2,0,Math.max(0,map.cols-pr.cells));pr.y=clamp(centerY-pr.cells/2,0,Math.max(0,map.rows-pr.cells));update();};
       sections.push(el('section',{},el('div',{class:'kicker'},pr.name || 'Объект'),
+        el('label',{class:'check'},el('input',{type:'checkbox',checked:propSnaps(pr),'aria-label':'Привязка объекта к сетке',onchange:e=>{pr.snapToGrid=e.target.checked;update();}}),'Привязывать объект к сетке'),
         el('div',{class:'tiny muted'},'Перетащите объект или потяните за угол. Двойной щелчок или ПКМ — все настройки.'),
         el('div',{class:'row tight'},btn('↶ 45°',{size:'sm',onClick:()=>rotate(-45)}),el('span',{class:'tiny'},`${pr.rotation||0}°`),btn('↷ 45°',{size:'sm',onClick:()=>rotate(45)})),
         el('div',{class:'row tight'},btn('−',{size:'sm',onClick:()=>resize(-.5)}),el('span',{class:'tiny'},`${Math.round(pr.cells*100)/100} клеток`),btn('+',{size:'sm',onClick:()=>resize(.5)})),
@@ -2775,7 +2855,9 @@ export function renderMap(view, header) {
         el('div',{class:'row tight'},btn('Настройки',{size:'sm',onClick:()=>openObjectSettings('Объект',()=>propInspector(pr))}),btn('Ещё объект',{size:'sm',onClick:()=>setTool('prop')}),btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{map.props=map.props.filter(x=>x.id!==pr.id);S.sel=null;renderer.setSel(null);update();}}))));
     } else if (sel?.type === 'token' && S.tool !== 'prop' && S.tool !== 'token' && map.tokens.some(t=>t.id===sel.id)) {
       const t=map.tokens.find(t=>t.id===sel.id);
-      sections.push(el('section',{},el('div',{class:'kicker'},t.name || 'Существо'),
+      sections.unshift(el('section',{},el('div',{class:'kicker'},t.name || 'Существо'),
+        tokenSizeControl(t),
+        tokenRole(t)==='object' ? el('label',{class:'check'},el('input',{type:'checkbox',checked:t.snapToGrid!==false,'aria-label':'Привязка токена объекта к сетке',onchange:e=>{t.snapToGrid=e.target.checked;scheduleSave();}}),'Привязывать токен объекта к сетке') : null,
         el('div',{class:'tiny muted'},'Перетащите фишку. Изменения и оформление — в листе токена.'),
         el('div',{class:'row tight'},btn('Хиты',{icon:'heart',size:'sm',onClick:()=>openQuickHp(t)}),btn('Лист токена',{icon:'edit',size:'sm',onClick:()=>openTokenSheet(t)}),btn('Оформление',{icon:'image',size:'sm',onClick:()=>openTokenDesigner(t)}),btn('Настройки токена',{size:'sm',onClick:()=>openObjectSettings('Токен',()=>tokenInspector(t))})),
         el('div',{class:'row tight'},btn(t.hidden?'Показать игрокам':'Скрыть от игроков',{icon:t.hidden?'eye':'eye-off',size:'sm',onClick:()=>{t.hidden=!t.hidden;scheduleSave();recomputeVis();renderer.paint();emitPlayerThrottled();}}),...(S.mode==='play'?[btn('Убрать с карты',{icon:'trash',size:'sm',cls:'danger',onClick:deleteSelected})]:[]))));
@@ -3002,7 +3084,7 @@ export function renderMap(view, header) {
         el('div', { class: 'attrs' },
           el('div', { class: 'mini' }, el('label', {}, 'КД'), el('input', { class: 'input xs', type: 'number', value: String(t.ac), onchange: (e) => { t.ac = parseInt(e.target.value, 10) || 10; scheduleSave(); syncLinked(t); } })),
           el('div', { class: 'mini' }, el('label', {}, 'Инициатива'), el('input', { class: 'input xs', type: 'number', value: String(t.init), onchange: (e) => { t.init = parseInt(e.target.value, 10) || 0; scheduleSave(); } })),
-          el('div', { class: 'mini' }, el('label', {}, 'Клеток'), el('input', { class: 'input xs', type: 'number', min: 1, max: 6, value: String(t.cells), onchange: (e) => { t.cells = clamp(parseInt(e.target.value, 10) || 1, 1, 6); scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } })),
+          el('div', { class: 'mini' }, el('label', {}, 'Размер токена (клеток)'), el('input', { class: 'input xs', type: 'number', min: 1, max: Math.min(20,map.cols,map.rows), step: 1, value: String(t.cells || 1), 'aria-label': 'Размер токена в настройках', onchange: (e) => { if(!e.target.value.trim() || !setTokenSize(t,e.target.value))e.target.value=String(t.cells || 1); else e.target.value=String(t.cells); } })),
           el('div', { class: 'mini' }, el('label', {}, 'Ночное зрение, фт'), el('input', { class: 'input xs', type: 'number', value: String(t.visionFt || 0), onchange: (e) => { t.visionFt = parseInt(e.target.value, 10) || 0; scheduleSave(); refreshSightNow(); emitPlayerThrottled(); } })),
         ),
         el('div', { class: 'swatch-row' }, ...['#d99b4a', '#7c2a2c', '#70a3a2', '#7fa66e', '#8a6fa8', '#8d7a66', '#c9a227', '#c96a6a', '#6fb0aa', '#7b9dd4'].map(col =>
@@ -3126,6 +3208,7 @@ export function renderMap(view, header) {
       field('Тип объекта', select([{value:'decoration',label:'Декорация — без рамки'},{value:'interactive',label:'Интерактивный — с рамкой и хитами'}], objectKind(pr), {'aria-label':'Тип объекта',onchange:e=>{pr.objectKind=e.target.value;interactiveFields.hidden=pr.objectKind!=='interactive';frameFields.hidden=pr.objectKind!=='interactive';changed();}})),
       interactiveFields,
       field('Размер (клетки)', sizeI),
+      el('label',{class:'check'},el('input',{type:'checkbox',checked:propSnaps(pr),'aria-label':'Привязка объекта к сетке',onchange:e=>{pr.snapToGrid=e.target.checked;changed();}}),'Привязывать объект к сетке'),
       field('Поворот', select(Array.from({length:8},(_,i)=>({value:String(i*45),label:`${i*45}°`})), String(pr.rotation || 0), { 'aria-label':'Поворот объекта', onchange:e=>{ pr.rotation=Number(e.target.value); scheduleSave(); renderer.paint(); emitPlayerThrottled(); } })),
       frameFields,
       el('label', {class:'check'}, el('input', {type:'checkbox',checked:objectBlocksVision(pr), 'aria-label':'Объект закрывает обзор',onchange:e=>{pr.blocksVision=e.target.checked;changed();}}), 'Закрывает обзор'),

@@ -1470,3 +1470,8 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .scene-cutout-canvas.brush-active { cursor:none; }
 .scene-brush-cursor { position:absolute; display:block; border:1px solid white; border-radius:50%; box-shadow:0 0 0 1px #111; transform:translate(-50%,-50%); pointer-events:none; z-index:1; }
 .scene-brush-cursor[hidden] { display:none; }
+.token-size-control { padding:10px; margin:8px 0 12px; border:1px solid var(--line); border-radius:9px; background:var(--panel-2); }
+.token-size-label { display:block; font-weight:700; margin-bottom:7px; }
+.token-size-row { align-items:center; margin-bottom:5px; }
+.token-size-row input { width:64px; text-align:center; }
+.token-size-dimension { font-weight:700; white-space:nowrap; }

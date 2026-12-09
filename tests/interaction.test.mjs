@@ -225,6 +225,14 @@ check('видимость: за стеной — нет', () => !vis.get('4,5'))
 check('видимость: радиус соблюдён (клетка в 9 шагах не видна)', () => !vis.get('1,-4'));
 check('видимость: за пределами карты клеток нет', () => !vis.get('-1,5') && !vis.get('10,5'));
 
+const line={x1:3,y1:1,x2:3,y2:5};
+const sees=(wall,x,y,tx,ty)=>mapMod.seesPoint({x,y,radius:20,segs:mapMod.visionSegments([wall])},tx,ty);
+check('стены: сплошная закрывает обзор с обеих сторон',()=>!sees({...line,kind:'wall'},1,3,5,3)&&!sees({...line,kind:'wall'},5,3,1,3));
+check('возвышенность: обзор закрывается только с выбранной стороны',()=>sees({...line,kind:'elevation'},1,3,5,3)!==sees({...line,kind:'elevation'},5,3,1,3));
+check('возвышенность: сторону можно развернуть',()=>sees({...line,kind:'elevation',visionSide:1},1,3,5,3)!==sees({...line,kind:'elevation',visionSide:-1},1,3,5,3));
+check('решётка: есть прутья и просветы',()=>{const segs=mapMod.visionSegments([{...line,kind:'grate'}]);return segs.length>1 && segs[0].b.y<segs[1].a.y;});
+check('дверь: открывание снимает преграду обзора',()=>!sees({...line,kind:'door',open:false},1,3,5,3)&&sees({...line,kind:'door',open:true},1,3,5,3));
+
 /* ---------- журнал сессий и XP ---------- */
 const xp0 = c.meta.xpTotal || 0;
 sessions.giveXp?.(c, 250);
@@ -452,6 +460,39 @@ if (xp1 > xp0) {
   mapInst?.destroy?.();
 }
 
+/* ---------- редактор стен и свободное размещение ---------- */
+{
+  const st=await import(url('js/core/store.js'));const testMap=st.newMap('Стены тест');c.maps.push(testMap);
+  const view=document.getElementById('view'),inst=mapMod.renderMap(view,{replaceChildren(){},navigate(){},set(){},params:{},_mapId:testMap.id});await wait(100);
+  [...view.querySelectorAll('.map-mode-button')].find(b=>b.textContent==='Редактирование').click();
+  const canvas=view.querySelector('map-canvas, canvas');canvas.setPointerCapture=()=>{};canvas.releasePointerCapture=()=>{};
+  const z=Math.min((1200-40)/(testMap.cols*testMap.gridSize),(800-40)/(testMap.rows*testMap.gridSize)),ox=(1200-testMap.cols*testMap.gridSize*z)/2,oy=(800-testMap.rows*testMap.gridSize*z)/2;
+  const fire=(type,x,y,button=0)=>{const e=new window.Event(type,{bubbles:true,cancelable:true});for(const [k,v] of Object.entries({clientX:ox+x*testMap.gridSize*z,clientY:oy+y*testMap.gridSize*z,button,pointerId:1,buttons:1}))Object.defineProperty(e,k,{value:v});canvas.dispatchEvent(e);};
+  const wall=st.newWall({x1:2.2,y1:2.3,x2:5.2,y2:2.3});testMap.walls.push(wall);
+  fire('pointerdown',3.5,2.3);fire('pointermove',4.2,3);fire('pointerup',4.2,3);
+  check('стены: выделение и свободное перемещение',()=>Math.abs(wall.x1-2.9)<.01&&Math.abs(wall.y1-3)<.01);
+  const type=view.querySelector('[aria-label="Тип стены"]');check('стены: тип выбирается в панели',()=>!!type);
+  type.value='elevation';type.dispatchEvent(new window.Event('change'));
+  check('стены: изменение типа',()=>wall.kind==='elevation');
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Поменять закрытую сторону').click();
+  check('стены: переключение стороны возвышенности',()=>wall.visionSide===-1);
+  const oldX=wall.x1, otherX=wall.x2;fire('pointerdown',wall.x1,wall.y1);fire('pointermove',oldX+.4,wall.y1+.2);fire('pointerup',oldX+.4,wall.y1+.2);
+  check('стены: можно переместить конец',()=>wall.x1>oldX+.15&&wall.x2===otherX);
+  const door=st.newWall({x1:8,y1:2,x2:10,y2:2,kind:'door'});testMap.walls.push(door);fire('contextmenu',9,2,2);
+  const open=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='Открыть дверь');check('двери: меню открывания в редакторе',()=>!!open);open?.click();check('двери: открыта',()=>door.open===true);
+  const pr=st.newProp({x:12,y:5,cells:1,objectKind:'interactive'});testMap.props.push(pr);
+  fire('pointerdown',12.5,5.5);fire('pointerup',12.5,5.5);
+  const snap=view.querySelector('[aria-label="Привязка объекта к сетке"]');
+  check('объекты с рамкой: отдельная настройка привязки включена',()=>!!snap && snap.checked);
+  snap.checked=false;snap.dispatchEvent(new window.Event('change'));
+  fire('pointerdown',12.5,5.5);fire('pointermove',12.85,5.85);fire('pointerup',12.85,5.85);
+  check('объекты: можно перемещать без привязки',()=>pr.snapToGrid===false && Math.abs(pr.x-Math.round(pr.x))>.05);
+  const before=testMap.walls.length;fire('pointerdown',(wall.x1+wall.x2)/2,(wall.y1+wall.y2)/2);fire('pointerup',(wall.x1+wall.x2)/2,(wall.y1+wall.y2)/2);
+  [...view.querySelectorAll('button')].find(b=>b.textContent==='Удалить стену')?.click();
+  check('стены: удаление выделенной стены',()=>testMap.walls.length===before-1&&!testMap.walls.includes(wall));
+  inst?.destroy?.();c.maps=c.maps.filter(x=>x!==testMap);
+}
+
 /* ---------- карта: перетаскивание токенов мышью ---------- */
 {
   const view = window.document.getElementById('view');
@@ -541,6 +582,22 @@ if (xp1 > xp0) {
   c.maps=c.maps.filter(x=>x!==destination);c.meta.activeMapId=m.id;
   m.props=m.props.filter(x=>x!==prop);
   const [tx,ty]=scr(tok.x+.5,tok.y+.5);fire('pointerdown',tx,ty);fire('pointerup',tx,ty);
+
+  const sizeField=()=>view.querySelector('input[aria-label="Размер токена в клетках"]');
+  check('размер токена: виден сразу в панели выбранной фишки',()=>!!sizeField() && view.textContent.includes('Размер токена · клетки'));
+  sizeField().value='2';sizeField().dispatchEvent(new window.Event('change'));
+  check('размер токена: изменение отображает размер 2×2',()=>tok.cells===2 && view.querySelector('.token-size-dimension')?.textContent==='2 × 2');
+  tok.x=m.cols-1;tok.y=m.rows-1;
+  view.querySelector('[aria-label="Увеличить размер токена"]').click();
+  check('размер токена: увеличение удерживает фишку в пределах карты',()=>tok.cells===3 && tok.x+tok.cells<=m.cols && tok.y+tok.cells<=m.rows);
+  const sizeProjection=projectionSnapshot(campaignSnapshot()).maps.find(x=>x.id===m.id).tokens.find(t=>t.id===tok.id);
+  check('размер токена: передаётся игрокам',()=>sizeProjection?.cells===3);
+  await wait(500);await flushObjects();const sizeRestored=new ObjectCampaign(c.id);await sizeRestored.load();
+  check('размер токена: сохраняется в кампании',()=>sizeRestored.maps.find(x=>x.id===m.id)?.tokens.find(t=>t.id===tok.id)?.cells===3);
+  sizeField().value='1';sizeField().dispatchEvent(new window.Event('change'));
+  [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Лист токена')?.click();
+  check('размер токена: доступен в листе',()=>!!document.querySelector('.modal input[aria-label="Размер токена в клетках"]'));
+  document.querySelector('[aria-label="Закрыть"]')?.click();
 
   tok.type = 'mob'; tok.role = 'enemy';
   [...view.querySelectorAll('button')].find(b => b.textContent.trim() === 'Настройки токена')?.click();
