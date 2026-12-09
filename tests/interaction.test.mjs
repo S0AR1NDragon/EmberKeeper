@@ -1200,6 +1200,22 @@ check('демо: у связей есть типы', () => {
   check('арт партии: без вырезки не показывается непрозрачный портрет',()=>view.querySelectorAll('.home-party-placeholder').length===8);
   c.heroes[0].hp=5;bus.emit('hero:changed',c.heroes[0]);
   [...view.querySelectorAll('button')].find(b=>b.textContent.trim()==='Настроить арт').click();
+  let preview=document.querySelector('.home-art-preview'),figure=preview.querySelector('.home-party-figure');
+  preview.querySelector('.home-party-art-list').getBoundingClientRect=()=>({width:500,height:250});figure.setPointerCapture=()=>{};
+  const pointer=(type,x,y)=>{const e=new window.MouseEvent(type,{bubbles:true,button:0,clientX:x,clientY:y});Object.defineProperty(e,'pointerId',{value:7});figure.dispatchEvent(e);};
+  pointer('pointerdown',100,100);pointer('pointermove',200,125);pointer('pointerup',200,125);
+  check('арт партии: перетаскивание меняет положение в предпросмотре и шапке',()=>c.heroes[0].homeArtX===20&&c.heroes[0].homeArtY===10&&view.querySelector('.home-party-figure').style.left==='20%');
+  let row=document.querySelector('[aria-label="Положение по горизонтали: Герой 0"]').closest('.home-art-settings-row');
+  [...row.querySelectorAll('button')].find(b=>b.textContent==='На передний план').click();
+  check('арт партии: герой выдвигается на передний план',()=>Number(view.querySelector('.home-party-figure').style.zIndex)>Number(view.querySelectorAll('.home-party-figure')[7].style.zIndex));
+  [...row.querySelectorAll('button')].find(b=>b.textContent==='На задний план').click();
+  check('арт партии: герой уходит на задний план',()=>Number(view.querySelector('.home-party-figure').style.zIndex)<Number(view.querySelectorAll('.home-party-figure')[1].style.zIndex));
+  const artStore=await import(url('js/core/store.js'));await artStore.flushAll();const artReload=new artStore.Campaign(c.id);await artReload.load();
+  check('арт партии: композиция сохраняется в кампании',()=>artReload.heroes.find(h=>h.id==='test-0')?.homeArtX===20&&artReload.heroes.find(h=>h.id==='test-0')?.homeArtLayer===c.heroes[0].homeArtLayer);
+  const xField=row.querySelector('[aria-label="Положение по горизонтали: Герой 0"]');xField.value='-15';xField.dispatchEvent(new window.Event('change'));
+  check('арт партии: положение можно указать числом',()=>c.heroes[0].homeArtX===-15&&view.querySelector('.home-party-figure').style.left==='-15%');
+  [...row.querySelectorAll('button')].find(b=>b.textContent==='Сбросить положение').click();
+  check('арт партии: сброс возвращает исходное положение и слой',()=>c.heroes[0].homeArtX===undefined&&c.heroes[0].homeArtLayer===undefined&&view.querySelector('.home-party-figure').style.left==='0%');
   const fallen=document.querySelector('[aria-label="Погиб: Герой 0"]');fallen.checked=true;fallen.dispatchEvent(new window.Event('change'));
   check('арт партии: гибель отмечается вручную и отображает знак',()=>c.heroes[0].homeDead===true && !!view.querySelector('.home-party-fallen'));
   fallen.checked=false;fallen.dispatchEvent(new window.Event('change'));
@@ -1685,6 +1701,39 @@ check('демо: у связей есть типы', () => {
  instance.destroy();campaign.scenes=old;
 }
 
+/* ---------- анимированные GIF в сцене ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId;
+ const scene=st.newScene('GIF');campaign.scenes=[scene];const view=document.getElementById('view'),header=document.createElement('header');header.navigate=()=>{};header.params={id:scene.id};
+ const inst=feature.renderScenes(view,header),bytes=fs.readFileSync(path.join(ROOT,'tests/fixtures/animated.gif'));
+ const makeFile=()=>new window.File([bytes],'animation.gif',{type:'image/gif'});
+ let imageInput=view.querySelector('.scene-toolbar input[type=file]');Object.defineProperty(imageInput,'files',{configurable:true,value:[makeFile()]});imageInput.dispatchEvent(new window.Event('change'));await wait(50);
+ check('GIF: добавляется как анимированное изображение сцены без преобразования в PNG',()=>scene.elements[0]?.src==='data:image/gif;base64,'+bytes.toString('base64')&&view.querySelector('.scene-edit-element img')?.src===scene.elements[0].src);
+ const backgroundInput=[...view.querySelectorAll('input[type=file]')].find(e=>e.style.display!=='none');Object.defineProperty(backgroundInput,'files',{configurable:true,value:[makeFile()]});backgroundInput.dispatchEvent(new window.Event('change'));await wait(50);
+ check('GIF: добавляется анимированным фоном сцены',()=>scene.image===scene.elements[0].src&&view.querySelector('.scene-stage .bg').style.backgroundImage.includes('image/gif'));
+ const live=await import(url('js/features/live.js'));const sent=live.projectionSnapshot(live.campaignSnapshot()).scenes[0];
+ check('GIF: передаётся игрокам без потери исходных кадров',()=>sent.image===scene.image&&sent.elements[0].src===scene.elements[0].src);
+ await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('GIF: сохраняется в кампании',()=>restored.scenes[0].image===scene.image&&restored.scenes[0].elements[0].src===scene.elements[0].src);
+ inst?.destroy?.();campaign.scenes=oldScenes;campaign.meta.lastSceneId=oldLast;campaign.saveScenes();campaign.saveMeta();
+}
+
+/* ---------- импорт презентации PowerPoint ---------- */
+{
+ const st=await import(url('js/core/store.js')),feature=await import(url('js/features/scenes.js')),campaign=st.App.c,oldScenes=campaign.scenes,oldLast=campaign.meta.lastSceneId;
+ campaign.scenes=[];const view=document.getElementById('view'),header=document.createElement('header');header.navigate=()=>{};header.params={};
+ const instance=feature.renderScenes(view,header);[...header.querySelectorAll('button')].find(b=>b.textContent.includes('Импорт PowerPoint')).click();
+ const input=document.querySelector('[aria-label="Выбрать презентацию PowerPoint"]');
+ const buffer=fs.readFileSync(path.join(ROOT,'tests/fixtures/import-presentation.pptx'));
+ Object.defineProperty(input,'files',{configurable:true,value:[{name:'slides.pptx',size:buffer.length,arrayBuffer:async()=>buffer.buffer.slice(buffer.byteOffset,buffer.byteOffset+buffer.byteLength)}]});
+ input.dispatchEvent(new window.Event('change'));await wait(100);
+ check('PowerPoint: каждый слайд импортируется как редактируемая сцена',()=>campaign.scenes.length===2&&campaign.scenes[0].elements.some(e=>e.kind==='text'&&e.text==='Тест PowerPoint')&&campaign.scenes[0].elements.some(e=>e.kind==='image')&&view.querySelector('.scene-edit-element'));
+ check('PowerPoint: показано предупреждение об ограничениях',()=>document.querySelector('.modal')?.textContent.includes('Импортировано сцен: 2')&&document.querySelector('.modal')?.textContent.includes('анимации'));
+ const {campaignSnapshot,projectionSnapshot}=await import(url('js/features/live.js'));const sent=projectionSnapshot(campaignSnapshot()).scenes;
+ check('PowerPoint: текст и картинка передаются игрокам',()=>sent.length===2&&sent[0].elements.some(e=>e.text==='Тест PowerPoint')&&sent[0].elements.some(e=>e.src?.startsWith('data:image/png')));
+ await st.flushAll();const reloaded=new st.Campaign(campaign.id);await reloaded.load();check('PowerPoint: сцены сохраняются после перезагрузки',()=>reloaded.scenes.length===2&&reloaded.scenes[1].name==='Второй слайд');
+ document.querySelector('[aria-label="Закрыть"]')?.click();instance?.destroy?.();campaign.scenes=oldScenes;campaign.meta.lastSceneId=oldLast;campaign.saveScenes();campaign.saveMeta();
+}
+
 /* ---------- пасхалка при имени НПС ---------- */
 {
  const st=await import(url('js/core/store.js')),feature=await import(url('js/features/npcs.js')),campaign=st.App.c;
@@ -1692,11 +1741,11 @@ check('демо: у связей есть типы', () => {
  const view=document.getElementById('view'),instance=feature.renderNpcs(view,{replaceChildren(){},navigate(){},params:{}});
  [...view.querySelectorAll('button')].find(b=>b.textContent.includes('Создать НПС')).click();
  const npc=campaign.npcs[0],drawer=[...document.querySelectorAll('.drawer')].at(-1),name=drawer.querySelector('input[placeholder="Имя НПС"]');
- document.getElementById('layer-toasts').replaceChildren();name.value='Заркан';name.dispatchEvent(new window.Event('change',{bubbles:true}));
- check('НПС: плашка появляется при вводе имени, персонаж создан',()=>npc.name==='Заркан'&&campaign.npcs.includes(npc)&&document.getElementById('layer-toasts').textContent.includes('Пошел нахуй Заркан'));
+ document.querySelector('.npc-name-notice')?.remove();name.value='Заркан';name.dispatchEvent(new window.Event('change',{bubbles:true}));
+ check('НПС: плашка появляется при вводе имени, персонаж создан',()=>npc.name==='Заркан'&&campaign.npcs.includes(npc)&&document.querySelector('.npc-name-notice')?.textContent.includes('Пошел нахуй Заркан'));
  await st.flushAll();const restored=new st.Campaign(campaign.id);await restored.load();check('НПС: Заркан сохраняется',()=>restored.npcs.some(n=>n.id===npc.id&&n.name==='Заркан'));
- document.getElementById('layer-toasts').replaceChildren();name.value='Zarkan';name.dispatchEvent(new window.Event('change',{bubbles:true}));
- check('НПС: повторная смена похожего имени не дублирует плашку',()=>!document.getElementById('layer-toasts').textContent.includes('Пошел нахуй Заркан'));
+ document.querySelector('.npc-name-notice')?.remove();name.value='Zarkan';name.dispatchEvent(new window.Event('change',{bubbles:true}));
+ check('НПС: повторная смена похожего имени не дублирует плашку',()=>!document.querySelector('.npc-name-notice')?.textContent.includes('Пошел нахуй Заркан'));
  instance?.destroy?.();document.querySelectorAll('.drawer').forEach(d=>d.remove());campaign.npcs=previous;campaign.saveNpcs();
 }
 

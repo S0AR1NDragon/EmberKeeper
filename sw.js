@@ -6,7 +6,7 @@
 //  · data/library.json — 19 МБ: грузим по сети, кладём в отдельный кэш
 // ============================================================
 
-const VERSION = 'emberkeeper-v1.11.38';
+const VERSION = 'emberkeeper-v1.11.39';
 const SHELL = `${VERSION}-shell`;
 const MEDIA = `${VERSION}-media`;
 const DATA = `${VERSION}-data`;
@@ -33,6 +33,10 @@ const SHELL_FILES = [
   './js/core/scene-cutout.js',
   './js/core/drawings.js',
   './js/core/scene-image.js',
+  './js/core/pptx-import.js',
+  './js/core/gif-player.js',
+  './assets/vendor/gifuct/gifuct.js',
+  './assets/vendor/fflate/fflate.js',
   './js/core/composite-npc.js',
   './js/features/composite-editor.js',
   './js/core/spellbook.js',

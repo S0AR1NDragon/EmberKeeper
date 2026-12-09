@@ -55,7 +55,12 @@ export function isZarkanName(name) {
   });
 }
 export function zarkanNotice(name) {
-  if (isZarkanName(name)) toast('Пошел нахуй Заркан', { type: 'warn', ms: 4200 });
+  if (!isZarkanName(name) || !document.body) return;
+  document.querySelector('.npc-name-notice')?.remove();
+  const notice = el('div', { class: 'npc-name-notice', role: 'status', 'aria-live': 'assertive' },
+    el('div', { class: 'npc-name-notice-card' }, 'Пошел нахуй Заркан'));
+  document.body.append(notice);
+  setTimeout(() => notice.remove(), 5000);
 }
 
 // ---------------- модалки ----------------

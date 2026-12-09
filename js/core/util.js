@@ -206,6 +206,11 @@ export function fileToDataURL(file) {
   });
 }
 
+// GIFs must remain intact: a canvas conversion would flatten their animation.
+export function isGifSource(src) {
+  return typeof src === 'string' && (/^data:image\/gif(?:;|,)/i.test(src) || /\.gif(?:[?#]|$)/i.test(src));
+}
+
 /**
  * Картинка → dataURL, уменьшенная до maxDim по большей стороне.
  * Портреты и фоны попадают в IndexedDB и в экспорт кампании:
@@ -214,6 +219,8 @@ export function fileToDataURL(file) {
  */
 export async function imageToDataURL(file, maxDim = 720, quality = 0.82) {
   const raw = await fileToDataURL(file);
+  if (/^data:[^,]*;base64,R0lGOD(?:dh|lh)/i.test(raw)) return raw.replace(/^data:[^,]*/i, 'data:image/gif;base64');
+  if (isGifSource(raw)) return raw;
   if (!/^data:image\//.test(raw)) return raw;
   try {
     // декодирование может не дать ни onload, ни onerror (битый файл, отмена) —

@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import { zipSync, strToU8 } from '../assets/vendor/fflate/fflate.js';
+import { importPptx } from '../js/core/pptx-import.js';
+
+globalThis.DOMParser = new JSDOM().window.DOMParser;
+const source=readFileSync(new URL('./fixtures/import-presentation.pptx',import.meta.url));
+const create=name=>({name,elements:[],drawings:[]});
+
+test('PPTX imports slides in order, background, editable text and picture, including inherited placeholder positions',()=>{
+ const {scenes,warnings}=importPptx(source,create);
+ assert.equal(scenes.length,2);assert.equal(scenes[0].name,'Тест PowerPoint');assert.equal(scenes[0].backgroundColor,'#172D43');
+ const [text,picture]=scenes[0].elements;assert.equal(text.text,'Тест PowerPoint');assert.equal(text.x,12.5);assert.equal(text.w,37.5);assert.equal(text.color,'#FF6414');assert.equal(text.fontWeight,'700');
+ assert.equal(picture.kind,'image');assert.ok(picture.src.startsWith('data:image/png;base64,'));assert.equal(picture.x,56.25);
+ assert.equal(scenes[1].name,'Второй слайд');assert.ok(scenes[1].elements.some(e=>e.text==='Описание'&&e.w>0));
+ assert.ok(warnings.some(s=>s.includes('анимации')));
+});
+
+test('PPTX rejects invalid, unsafe and missing presentations without returning partial scenes',()=>{
+ assert.throws(()=>importPptx(new Uint8Array([1,2,3]),create));
+ assert.throws(()=>importPptx(zipSync({'../evil.xml':strToU8('bad')}),create),/структура/);
+ assert.throws(()=>importPptx(zipSync({'ppt/presentation.xml':strToU8('<!DOCTYPE x><x/>')}),create),/XML/);
+ assert.throws(()=>importPptx(zipSync({'other':strToU8('x')}),create),/отсутствует/);
+});

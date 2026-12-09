@@ -2,13 +2,14 @@
 // EmberKeeper · сцены: слайды, заголовки, элементы, показ игрокам
 // ============================================================
 
-import { el, icon, uid, deepClone, imageToDataURL } from '../core/util.js';
-import { sceneImage } from '../core/scene-image.js';
+import { el, icon, uid, deepClone, imageToDataURL, isGifSource } from '../core/util.js';
+import { sceneImage, sceneTextStyle } from '../core/scene-image.js';
+import { importPptx } from '../core/pptx-import.js';
 import { SCENE_WIDTH, SCENE_HEIGHT, sceneDrawingLayer, sceneStrokePath, eraseStrokeAt, appendStrokePoint } from '../core/drawings.js';
 import { openSceneCutout } from './scene-cutout.js';
 import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
-import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu } from '../core/ui.js';
+import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu, toastErr, toastWarn } from '../core/ui.js';
 import { App, bus, newScene } from '../core/store.js';
 
 export function renderScenes(view, header) {
@@ -42,11 +43,34 @@ export function renderScenes(view, header) {
     el('div', { class: 'spacer' }),
     el('div', { class: 'tools' },
       ...(assistantEnabled() ? [btn('Чат ИИ', {icon:'sparkles',size:'sm',onClick:()=>openAssistantChat({initialQuestion:'Помоги создать сцену для игроков. Предложи атмосферное описание и подготовь черновик сцены.',onCreated:()=>{drawList();drawStage();drawEditor();}})})] : []),
+      btn('Импорт PowerPoint', { icon: 'upload', size: 'sm', onClick: importPresentation }),
       btn('Стол', { icon: 'screen', size: 'sm', onClick: () => header.navigate('table', { mode: 'scene', id: state.id }) }),
       btn('Показ', { icon: 'play', size: 'sm', cls: 'primary', onClick: () => present() }),
       btn('＋ Сцена', { icon: 'plus', size: 'sm', onClick: () => addScene() }),
     ),
   );
+
+  function importPresentation() {
+    const fileInput=el('input',{type:'file',accept:'.pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation','aria-label':'Выбрать презентацию PowerPoint'});
+    const status=el('p',{class:'small muted'},'PPTX до 40 МБ и 200 слайдов. Каждый слайд станет отдельной сценой. Импорт работает без интернета.');
+    const modal=openModal({title:'Импорт PowerPoint',size:'md',body:el('div',{class:'stack-2'},
+      status,el('p',{class:'small muted'},'Текст и изображения можно будет редактировать. Сложное оформление, анимации, видео, диаграммы, шрифты и переходы могут не сохраниться. Старый формат PPT не поддерживается — сохраните файл как PPTX.'),fileInput)});
+    fileInput.addEventListener('change',async()=>{
+      const file=fileInput.files?.[0];if(!file)return;
+      if(!/\.pptx$/i.test(file.name) || file.size>40*1024*1024){status.textContent='Нужен файл .pptx размером до 40 МБ.';fileInput.value='';return;}
+      fileInput.disabled=true;status.textContent='Читаем презентацию…';
+      try {
+        const data=await file.arrayBuffer();
+        const result=importPptx(new Uint8Array(data),newScene);
+        if(App.c!==c){status.textContent='Кампания сменилась. Откройте импорт заново.';return;}
+        c.scenes.push(...result.scenes);c.saveScenes();state.id=result.scenes[0].id;state.selected=null;state.drawTool='select';c.meta.lastSceneId=state.id;c.saveMeta();
+        drawList();drawStage();drawEditor();
+        status.textContent=`Импортировано сцен: ${result.scenes.length}. `+result.warnings.join(' ');
+        fileInput.remove();
+      } catch(error) {status.textContent='Импорт не выполнен: '+(error.message||'не удалось прочитать файл.');toastErr(status.textContent);fileInput.value='';}
+      finally {fileInput.disabled=false;}
+    });
+  }
 
   function cur() { return c.scene(state.id) || c.scenes[0]; }
 
@@ -86,7 +110,7 @@ export function renderScenes(view, header) {
         },
       });
       if (e2.kind === 'image' && e2.src) wrap.append(...sceneImage(e2));
-      else if (e2.kind === 'text') wrap.append(el('div', { style: { fontFamily: e2.font === 'display' ? 'var(--font-display)' : 'var(--font-body)', fontSize: (e2.size || 4) + 'cqw', color: e2.color || '#f3e8d6', fontWeight: '600', whiteSpace: 'pre-wrap' } }, e2.text || ''));
+      else if (e2.kind === 'text') wrap.append(el('div', { style: sceneTextStyle(e2) }, e2.text || ''));
       wrap.classList.add('scene-edit-element');
       wrap.classList.toggle('selected', state.selected === e2);
       wrap.setAttribute('tabindex','0'); wrap.setAttribute('aria-label',e2.kind==='image'?'Картинка сцены':'Текст сцены');
@@ -140,11 +164,12 @@ export function renderScenes(view, header) {
       const f = imgInput.files?.[0];
       if (!f) return;
       s.image = await imageToDataURL(f, 1600, 0.85);
+      if(isGifSource(s.image) && f.size>3*1024*1024)toastWarn('Большой GIF может замедлить передачу игрокам; размер всей кампании для LAN ограничен.');
       c.saveScenes(); drawStage(); drawList();
     });
 
     const selected=state.selected && (s.elements||[]).includes(state.selected) ? state.selected : null;
-    const addImage=el('input',{type:'file',accept:'image/*',style:{display:'none'},onchange:async ev=>{const f=ev.target.files?.[0];if(!f)return;const src=await imageToDataURL(f,1400,0.85);const item={kind:'image',x:30,y:25,w:40,h:50,src};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';c.saveScenes();drawStage();drawEditor();}});
+    const addImage=el('input',{type:'file',accept:'image/*',style:{display:'none'},onchange:async ev=>{const f=ev.target.files?.[0];if(!f)return;const src=await imageToDataURL(f,1400,0.85);if(isGifSource(src)&&f.size>3*1024*1024)toastWarn('Большой GIF может замедлить передачу игрокам; размер всей кампании для LAN ограничен.');const item={kind:'image',x:30,y:25,w:40,h:50,src};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';c.saveScenes();drawStage();drawEditor();}});
     const update=()=>{c.saveScenes();drawStage();};
     const moveLayer=delta=>{const arr=s.elements,i=arr.indexOf(selected),j=i+delta;if(j<0||j>=arr.length)return;[arr[i],arr[j]]=[arr[j],arr[i]];update();drawEditor();};
     editorHost.replaceChildren(
@@ -164,7 +189,7 @@ export function renderScenes(view, header) {
             btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(400,copy.x+3);copy.y=Math.min(400,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
             btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{s.elements.splice(s.elements.indexOf(selected),1);state.selected=null;update();drawEditor();}}),
             selected.kind==='image'&&selected.originalSrc?btn('Вернуть оригинал',{size:'sm',onClick:()=>{selected.src=selected.originalSrc;delete selected.originalSrc;update();drawEditor();}}):null,
-            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:()=>openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src)}):null),
+            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:async()=>{if(isGifSource(selected.src) && !await confirmDialog({title:'Удалить фон GIF?',text:'Вырезка сохранит только один кадр. Оригинальный GIF можно будет вернуть.',ok:'Продолжить'}))return;openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src);}}):null),
           selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
           el('div',{class:'row tight scene-wrap'},
             ...[['x','X, %'],['y','Y, %'],['w','Ширина, %'],['h','Высота, %']].map(([key,label])=>field(label,input(String(selected[key] ?? 0),{type:'number',step:'1','aria-label':label,onchange:e=>{const n=Number(e.target.value);if(Number.isFinite(n)){selected[key]=key==='w'||key==='h'?Math.max(2,Math.min(400,n)):Math.max(-400,Math.min(400,n));e.target.value=String(selected[key]);update();}}}))),

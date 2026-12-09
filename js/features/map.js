@@ -3,7 +3,8 @@ import { drawMapStrokes, appendStrokePoint, eraseStrokeAt } from '../core/drawin
 // EmberKeeper · карта: сетка, туман, свет, стены, токены, шаблоны
 // ============================================================
 
-import { el, icon, clamp, uid, debounce, throttle, deepClone, initials, imageToDataURL } from '../core/util.js';
+import { createGifPlayer } from '../core/gif-player.js';
+import { el, icon, clamp, uid, debounce, throttle, deepClone, initials, imageToDataURL, isGifSource } from '../core/util.js';
 import { portraitDataURL, drawPropIcon, PROPS, PROP_GROUPS, PROP_ART, DUNGEON_PROP_ART, propImageSrc } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
 import { tokenRole, tokenShape, tokenPath, tokenFrame, linkedTokenImage, heroFrameSettings, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, specialFrameVisualScale, remainsStyle, REMAINS_STYLES, remainsRotation, REMAINS_ROTATIONS, remainsFlip, REMAINS_FLIPS } from '../core/token-art.js';
@@ -338,7 +339,7 @@ export function createMapRenderer(canvas, opts = {}) {
   primeEffectArt();
   let fogCanvas = null, baseCanvas = null, baseKey = '', baseVersion = 0;
   let sightCacheKey = '', sightCache = [], visionWallKey = '', visionWallsCache = [];
-  const dungeonTextures = new Map();
+  const dungeonTextures = new Map(), gifPlayers = new Map();
   let animationTimer = null;
   let sharedFrame = 0, sharedEffect = null, sharedPreview = null, sharedRange = null;
   let destroyed = false;
@@ -374,9 +375,20 @@ export function createMapRenderer(canvas, opts = {}) {
     img.src = src;
   }
 
+  function gifFrame(src) {
+    if(!isGifSource(src))return null;
+    if(!gifPlayers.has(src)) {
+      gifPlayers.set(src,null);
+      createGifPlayer(src).then(player=>{if(!destroyed){gifPlayers.set(src,player);paint();}}).catch(()=>{gifPlayers.set(src,false);});
+    }
+    const player=gifPlayers.get(src);
+    try{return player?.frame?.() || null;}catch {gifPlayers.set(src,false);return null;}
+  }
+
   function tokenImage(token) {
     const src = linkedTokenImage(token, App.c);
     if (!src) return null;
+    const animatedImage=gifFrame(src);if(animatedImage)return animatedImage;
     if (state.tokenImages.has(src)) {
       const v = state.tokenImages.get(src);
       return v instanceof Image ? (v.complete && v.naturalWidth > 0 && v.naturalHeight > 0 ? v : null) : null;
@@ -412,7 +424,7 @@ export function createMapRenderer(canvas, opts = {}) {
     // ауры, существа, туман и заклинания всегда рисуются отдельно поверх.
     const dungeonKey = doc.dungeon ? JSON.stringify(doc.dungeon) : '';
     const nextBaseKey = JSON.stringify([doc.id,W,H,dpr,g,ox,oy,cols,rows,doc.gridVisible,doc.gridShape,doc.bgScale,doc.bgCellPx,doc.bgOffsetX,doc.bgOffsetY,doc.layers?.walls,!!opts.master,doc.walls,dungeonKey,baseVersion]);
-    const cacheBase = W * H <= 16000000 && typeof document.createElement === 'function';
+    const cacheBase = !isGifSource(doc.background) && W * H <= 16000000 && typeof document.createElement === 'function';
     const mainCtx = ctx;
     const rebuildBase = !cacheBase || !baseCanvas || baseKey !== nextBaseKey;
     if (cacheBase && rebuildBase) {
@@ -431,12 +443,13 @@ export function createMapRenderer(canvas, opts = {}) {
     // bgScale = 0 значит «подогнать»: картинка ужимается так, чтобы шаг её
     // собственной клетки стал равен шагу сетки. Если шаг картинки не задан,
     // вписываем её в поле (старое поведение для квадратных артов).
-    if (state.bgImage) {
+    const backgroundImage = gifFrame(doc.background) || state.bgImage;
+    if (backgroundImage) {
       const cellPx = doc.bgCellPx > 0 ? doc.bgCellPx : 0;
       const scale = doc.bgScale > 0
         ? doc.bgScale * view.zoom
-        : (cellPx ? g / cellPx : Math.min((cols * g) / state.bgImage.width, (rows * g) / state.bgImage.height));
-      const bw = state.bgImage.width * scale, bh = state.bgImage.height * scale;
+        : (cellPx ? g / cellPx : Math.min((cols * g) / backgroundImage.width, (rows * g) / backgroundImage.height));
+      const bw = backgroundImage.width * scale, bh = backgroundImage.height * scale;
       // Сдвиг сохранён в клетках, как и в предыдущих версиях.
       const bx = ox + (doc.bgOffsetX || 0) * g, by = oy + (doc.bgOffsetY || 0) * g;
       ctx.save();
@@ -446,7 +459,7 @@ export function createMapRenderer(canvas, opts = {}) {
       ctx.clip();
       ctx.globalAlpha = 0.96;
       ctx.imageSmoothingEnabled = true;
-      ctx.drawImage(state.bgImage, bx, by, bw, bh);
+      ctx.drawImage(backgroundImage, bx, by, bw, bh);
       ctx.restore();
     } else {
       ctx.fillStyle = '#1a1410';
@@ -736,7 +749,8 @@ export function createMapRenderer(canvas, opts = {}) {
 
     // линейка / сборка стены / выделение
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
-    const animated = ((opts.master || doc.layers?.tokens !== false) && doc.tokens.some(t => t.auraOn && !isDeadCreature(t) && t.auraAnimated !== false && t.auraOpacity !== 0 && !(opts.asPlayer && t.hidden))) || (doc.lingeringEffects||[]).some(e=>e.enabled!==false&&(opts.master||!e.hidden)) || ((opts.master || doc.layers?.tokens !== false) && doc.tokens.some(t=>!isDeadCreature(t) && !(opts.asPlayer&&t.hidden) && tokenConditions(t).length));
+    const gifAnimated = isGifSource(doc.background) || (doc.props || []).some(p=>isGifSource(p.image)) || (doc.tokens || []).some(t=>isGifSource(linkedTokenImage(t,App.c)));
+    const animated = gifAnimated || ((opts.master || doc.layers?.tokens !== false) && doc.tokens.some(t => t.auraOn && !isDeadCreature(t) && t.auraAnimated !== false && t.auraOpacity !== 0 && !(opts.asPlayer && t.hidden))) || (doc.lingeringEffects||[]).some(e=>e.enabled!==false&&(opts.master||!e.hidden)) || ((opts.master || doc.layers?.tokens !== false) && doc.tokens.some(t=>!isDeadCreature(t) && !(opts.asPlayer&&t.hidden) && tokenConditions(t).length));
     const reducedMotion = !!SettingsStore.get('honorMotion') || !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     if (animated && !animationTimer && !destroyed && !reducedMotion && !sharedEffect && !opts.isActionAnimating?.()) {
       animationTimer = setTimeout(() => { animationTimer = null; if (!destroyed) paint(); }, document.hidden ? 1000 : 60);
@@ -1294,7 +1308,7 @@ export function createMapRenderer(canvas, opts = {}) {
     },
     setSel(sel) { state.sel = sel; paint(); },
     setHover(h) { state.hover = h; },
-    destroy() { destroyed = true; baseCanvas=null; fogCanvas=null; visionWallsCache=[]; sightCache=[]; if(sharedFrame)cancelAnimationFrame(sharedFrame);sharedEffect=null;sharedRange=null; if (animationTimer) clearTimeout(animationTimer); animationTimer = null; ro.disconnect(); },
+    destroy() { destroyed = true; gifPlayers.clear(); baseCanvas=null; fogCanvas=null; visionWallsCache=[]; sightCache=[]; if(sharedFrame)cancelAnimationFrame(sharedFrame);sharedEffect=null;sharedRange=null; if (animationTimer) clearTimeout(animationTimer); animationTimer = null; ro.disconnect(); },
     tokenImage, portraitCache,
   };
 }
@@ -3410,6 +3424,12 @@ export function renderMap(view, header) {
       if (!file) return;
       const { imageToDataURL } = await import('../core/util.js');
       const data = await imageToDataURL(file, 2000, 0.85);
+      if (isGifSource(data)) {
+        m.background=data; m.bgScale=0; m.bgCellPx=0; m.bgOffsetX=0; m.bgOffsetY=0;
+        c.saveMaps(); renderer.loadBg(); renderer.paint();
+        if(file.size>3*1024*1024)toast('Большой GIF может замедлить карту и передачу игрокам.',{type:'warn'});
+        return;
+      }
       // сжимаем большие фоны
       const img = new Image();
       img.onload = () => {

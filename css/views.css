@@ -1485,7 +1485,7 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .home-hero { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; align-items:stretch; }
 .home-hero-content { min-width:0; position:relative; z-index:1; }
 .home-art-wrap { min-width:0; position:relative; min-height:255px; }
-.home-party-art { position:absolute; inset:-26px -28px; overflow:hidden; background:radial-gradient(ellipse at 65% 35%,color-mix(in srgb,var(--accent) 19%,transparent),transparent 70%); }
+.home-party-art { position:absolute; z-index:0; inset:-26px -28px; overflow:hidden; background:radial-gradient(ellipse at 65% 35%,color-mix(in srgb,var(--accent) 19%,transparent),transparent 70%); }
 .home-party-backdrop { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:.7; }
 .home-party-shade { position:absolute; inset:0; background:linear-gradient(90deg,var(--panel-2),transparent 30%),linear-gradient(0deg,color-mix(in srgb,var(--panel) 85%,transparent),transparent 45%); }
 .home-party-art-list { position:absolute; inset:18px 20px 0 25px; display:flex; align-items:end; justify-content:center; }
@@ -1497,6 +1497,13 @@ body.player-mode .player-full .pv-board { border:0; border-radius:0; }
 .home-party-placeholder svg { width:45%; height:auto; opacity:.55; }
 .home-art-scene-label { position:absolute; bottom:10px; left:24px; color:#fff; opacity:.72; font-size:10px; text-shadow:0 1px 4px #000; }
 .home-art-config { position:absolute; right:0; top:0; z-index:2; background:color-mix(in srgb,var(--panel) 85%,transparent); }
+.home-art-preview { position:relative; inset:auto; width:100%; height:clamp(200px, 32vw, 320px); border:1px solid var(--line); border-radius:12px; }
+.home-art-preview .home-party-figure { cursor:grab; touch-action:none; }
+.home-art-preview .home-party-figure:active { cursor:grabbing; }
+.home-art-preview .home-party-figure.is-selected::after { content:""; position:absolute; bottom:3px; width:65%; height:3px; border-radius:4px; background:var(--accent); pointer-events:none; }
+.home-art-position-controls { display:flex; flex-wrap:wrap; gap:6px; align-items:end; margin-top:8px; }
+.home-art-position-controls .field { width:115px; margin:0; }
+.home-art-position-controls input { width:100%; }
 .home-art-settings-list { display:grid; gap:10px; }
 .home-art-settings-row { display:flex; align-items:center; gap:12px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel-2); }
 .home-art-settings-portrait { width:60px; height:70px; flex:none; display:grid; place-items:center; background:var(--panel); border-radius:8px; overflow:hidden; }

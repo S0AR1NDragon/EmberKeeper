@@ -174,6 +174,14 @@ await ta('рендер страницы с эмодзи в именах', async 
 });
 
 /* ---------- сжатие картинок ---------- */
+await ta('imageToDataURL: большой GIF сохраняет все исходные байты и MIME даже без типа файла', async () => {
+  const gif=fs.readFileSync(path.join(ROOT,'tests/fixtures/animated.gif'));
+  const padded=Buffer.concat([gif,Buffer.alloc(310000)]);
+  const file=new window.File([padded],'animation.gif',{type:''});
+  const out=await util.imageToDataURL(file,1);
+  return out==='data:image/gif;base64,'+padded.toString('base64') && util.isGifSource(out);
+});
+
 await ta('imageToDataURL: битая картинка не виснет', async () => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
   const file = new window.File([png], 'dot.png', { type: 'image/png' });

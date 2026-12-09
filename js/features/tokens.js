@@ -2,7 +2,7 @@
 // EmberKeeper · оформление токена: портрет, рамки, ауры, свет
 // ============================================================
 
-import { el, icon, clamp, fileToDataURL } from '../core/util.js';
+import { el, icon, clamp, imageToDataURL, isGifSource } from '../core/util.js';
 import { portraitDataURL } from '../core/fx.js';
 import { tokenShape, tokenPath, tokenFrame, linkedTokenImage, FRAME_STYLES, AURA_STYLES, AURA_COLORS, drawTokenAura, auraSuggestedColor, specialFrameOptions, drawSpecialFrame, specialFramePortraitRadius, specialFrameVisualScale, REMAINS_STYLES, REMAINS_ROTATIONS, REMAINS_FLIPS, tokenRole } from '../core/token-art.js';
 import { App } from '../core/store.js';
@@ -103,7 +103,13 @@ export function openTokenDesigner(t, { map, renderer, onSave } = {}) {
   fileInput.addEventListener('change', async () => {
     const f = fileInput.files?.[0];
     if (!f) return;
-    let url = await fileToDataURL(f);
+    const url = await imageToDataURL(f,512);
+    if (isGifSource(url)) {
+      customImg=url; t.image=url; imageCache.src=url; imageCache.img.src=url;
+      imagePrev.replaceChildren(el('img', {src:url,style:{width:'100%',height:'100%',objectFit:'cover'}}));
+      if(f.size>3*1024*1024)toast('Большой GIF может замедлить передачу игрокам.',{type:'warn'});
+      return;
+    }
     // сжимаем до 512px
     const img = new Image();
     img.onload = () => {
