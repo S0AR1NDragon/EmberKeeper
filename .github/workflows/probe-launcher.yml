@@ -1,0 +1,96 @@
+name: probe launcher
+# ============================================================
+# Диагностика Windows-лаунчера: собирает EmberKeeper.exe, кладёт
+# рядом файлы приложения и node.exe, запускает с --console и
+# печатает всё, что лаунчер и сервер успели сказать.
+# Нужен, чтобы отлаживать запуск без Windows под рукой.
+# ============================================================
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [arena/31ed79ae-emberkeeper]
+    paths:
+      - 'packaging/launcher/**'
+      - 'server.mjs'
+      - 'server-room.mjs'
+      - '.github/workflows/probe-launcher.yml'
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  probe:
+    name: Запуск лаунчера
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Собрать лаунчер
+        shell: pwsh
+        run: |
+          dotnet publish packaging/launcher/EmberKeeperLauncher.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/probe | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw "лаунчер не собрался" }
+          Get-ChildItem dist/probe | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      - name: Разложить приложение
+        shell: pwsh
+        run: |
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','css','js','assets','data')) {
+            Copy-Item $item dist/probe -Recurse -Force
+          }
+          Copy-Item (Get-Command node).Source dist/probe/node.exe -Force
+          Write-Host "node.exe: $((Get-Command node).Source)"
+          & dist/probe/node.exe --version
+          Get-ChildItem dist/probe | Select-Object Name | Format-Table | Out-String | Write-Host
+
+      - name: Запустить лаунчер в консольном режиме
+        shell: pwsh
+        run: |
+          $env:TEMP_KEEP = $env:TEMP
+          $p = Start-Process -FilePath 'dist/probe/EmberKeeper.exe' -ArgumentList '--console' -PassThru -NoNewWindow `
+               -RedirectStandardOutput 'dist/probe-out.txt' -RedirectStandardError 'dist/probe-err.txt'
+          Write-Host "pid: $($p.Id)"
+          Start-Sleep -Seconds 8
+          Write-Host "=== STDOUT ==="
+          Get-Content 'dist/probe-out.txt' -ErrorAction SilentlyContinue | Out-String | Write-Host
+          Write-Host "=== STDERR ==="
+          Get-Content 'dist/probe-err.txt' -ErrorAction SilentlyContinue | Out-String | Write-Host
+          Write-Host "=== журнал запуска ==="
+          Get-Content "$env:TEMP/emberkeeper-launch.log" -ErrorAction SilentlyContinue | Out-String | Write-Host
+          Write-Host "=== лог сервера ==="
+          Get-Content "$env:TEMP/emberkeeper-server.log" -ErrorAction SilentlyContinue | Out-String | Write-Host
+          Write-Host "=== отвечает ли сервер ==="
+          foreach ($port in 8080..8084) {
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/info" -UseBasicParsing -TimeoutSec 2
+              Write-Host "порт ${port}: $($r.StatusCode) $($r.Content)"
+            } catch { Write-Host "порт ${port}: нет ответа" }
+          }
+          try { Stop-Process -Id $p.Id -Force } catch {}
+          Copy-Item "$env:TEMP/emberkeeper-launch.log" 'dist/' -ErrorAction SilentlyContinue
+          Copy-Item "$env:TEMP/emberkeeper-server.log" 'dist/' -ErrorAction SilentlyContinue
+
+      - name: Итог
+        if: always()
+        shell: pwsh
+        run: Get-ChildItem dist -File | Select-Object Name, Length | Format-Table | Out-String | Write-Host
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: launcher-probe
+          path: |
+            dist/*.txt
+            dist/*.log
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,20 @@
+name: Revocation real-browser integration
+on:
+  push:
+    branches: ['arena/31ed79ae-emberkeeper']
+    paths: ['tests/revocation-browser.test.mjs', '.github/workflows/revocation-browser.yml', 'js/core/license.js', 'js/core/revocation.js']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-edge:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-audit --no-fund playwright@1.57.0
+      - name: Activate and revoke while app is open
+        run: node tests/revocation-browser.test.mjs

@@ -1,0 +1,44 @@
+name: License manager (private owner tool)
+
+on:
+  push:
+    branches: ['arena/31ed79ae-emberkeeper']
+    paths:
+      - 'tools/license-manager/**'
+      - '.github/workflows/license-manager.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows license manager
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: tools/license-manager
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install build tools
+        run: npm install --no-audit --no-fund
+      - name: Build portable Windows application
+        run: npm run dist:win
+      - name: Verify output
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem ../../dist/license-manager -Filter 'EmberKeeper-License-Manager-*.exe'
+          if ($files.Count -ne 1) { throw 'Expected exactly one portable EXE' }
+          Get-FileHash $files[0].FullName -Algorithm SHA256 | Format-List
+      - name: Upload application
+        uses: actions/upload-artifact@v4
+        with:
+          name: EmberKeeper-License-Manager-Windows
+          path: dist/license-manager/EmberKeeper-License-Manager-*.exe
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

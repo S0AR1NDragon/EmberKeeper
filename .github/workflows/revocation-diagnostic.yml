@@ -1,0 +1,19 @@
+name: Check revocation delivery (latest)
+on:
+  push:
+    branches: ['arena/31ed79ae-emberkeeper']
+    paths: ['.github/workflows/revocation-diagnostic.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Compare GitHub contents and public download
+        run: |
+          node --input-type=module -e "import fs from 'node:fs';import {REVOCATION_URL,verifyRevocationList} from './js/core/revocation.js'; const a=verifyRevocationList(fs.readFileSync('license-revocations.json','utf8'));const r=await fetch(REVOCATION_URL+'?v='+Date.now(),{cache:'no-store',headers:{Origin:'https://localhost'}});const b=verifyRevocationList(await r.text()); const same=JSON.stringify(a?.revoked)===JSON.stringify(b?.revoked);console.log('::notice::'+JSON.stringify({http:r.status,cors:r.headers.get('access-control-allow-origin'),expectedCount:a?.revoked.length,expectedIssuedAt:a?.issuedAt,receivedCount:b?.revoked.length,receivedIssuedAt:b?.issuedAt,identical:same}));if(!a||!b||!same)process.exit(1);"

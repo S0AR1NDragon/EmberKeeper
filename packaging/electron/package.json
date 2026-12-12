@@ -1,0 +1,83 @@
+{
+  "name": "emberkeeper-desktop",
+  "productName": "EmberKeeper",
+  "version": "1.11.41",
+  "description": "EmberKeeper — компаньон мастера D&D 5e",
+  "author": "EmberKeeper",
+  "license": "MIT",
+  "main": "main.cjs",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist:win": "electron-builder --win nsis --x64 --publish never",
+    "dist:linux": "electron-builder --linux AppImage --x64 --publish never",
+    "dist:mac": "electron-builder --mac dmg --x64 --arm64 --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.4.11",
+    "electron-builder": "26.0.12"
+  },
+  "build": {
+    "appId": "app.emberkeeper.dm",
+    "productName": "EmberKeeper",
+    "copyright": "EmberKeeper",
+    "directories": {
+      "output": "../../dist/electron",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "../../index.html", "to": "index.html" },
+      { "from": "../../player.html", "to": "player.html" },
+      { "from": "../../app.html", "to": "app.html" },
+      { "from": "../../manifest-player.json", "to": "manifest-player.json" },
+      { "from": "../../manifest.json", "to": "manifest.json" },
+      { "from": "../../sw.js", "to": "sw.js" },
+      { "from": "../../server.mjs", "to": "server.mjs" },
+      { "from": "../../server-room.mjs", "to": "server-room.mjs" },
+      { "from": "../../assistant-gateway.mjs", "to": "assistant-gateway.mjs" },
+      { "from": "../../image-ai-gateway.mjs", "to": "image-ai-gateway.mjs" },
+      { "from": "../../image-model-setup.mjs", "to": "image-model-setup.mjs" },
+      { "from": "../../map-model-installer.mjs", "to": "map-model-installer.mjs" },
+      { "from": "../../map-model-conversion.mjs", "to": "map-model-conversion.mjs" },
+      { "from": "../../map-diffusion-runtime.mjs", "to": "map-diffusion-runtime.mjs" },
+      { "from": "../../package.json", "to": "package.json" },
+      { "from": "../../css", "to": "css" },
+      { "from": "../../js", "to": "js" },
+      { "from": "../../assets", "to": "assets" },
+      { "from": "../../data", "to": "data" }
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "../../assets/img/logo.ico",
+      "artifactName": "EmberKeeper-${version}-Electron-Setup-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EmberKeeper",
+      "installerIcon": "../../assets/img/logo.ico",
+      "uninstallerIcon": "../../assets/img/logo.ico",
+      "deleteAppDataOnUninstall": false,
+      "runAfterFinish": true
+    },
+    "linux": {
+      "target": ["AppImage"],
+      "category": "Game",
+      "icon": "../../assets/img",
+      "artifactName": "EmberKeeper-${version}-${arch}.${ext}"
+    },
+    "mac": {
+      "target": ["dmg"],
+      "category": "public.app-category.games",
+      "icon": "../../assets/img",
+      "artifactName": "EmberKeeper-${version}-${arch}.${ext}"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+Dice sounds
+
+The wooden dice sound recordings are by Wuzzy and dedicated to the public
+domain under the CC0 1.0 Universal Public Domain Dedication.
+
+Source: https://opengameart.org/content/wooden-dice-on-wodden-table-roll
+
+Converted to PCM WAV without altering the recordings for browser compatibility.

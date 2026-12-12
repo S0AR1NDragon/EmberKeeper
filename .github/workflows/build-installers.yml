@@ -1,0 +1,451 @@
+name: build installers
+
+# Собирает установщики EmberKeeper и складывает их в артефакты workflow:
+#   EmberKeeper-Setup-x64        — EmberKeeper-1.0.0-Setup-x64.exe (лаунчер + WebView2)
+#   EmberKeeper-portable         — портативный zip (работает без установки)
+#   EmberKeeper-Android-APK      — arm64 + универсальный APK (Capacitor)
+#   EmberKeeper-Electron         — NSIS-установщик Electron (альтернатива)
+#
+# Готовые файлы также попадают в релиз при пуше тега v*.
+
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['license-revocations.json']
+    tags: ['v*', 'emberkeeper-v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Версия (например 1.0.0)'
+        required: false
+        default: '1.11.41'
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: ${{ github.event.inputs.version || '1.11.41' }}
+
+jobs:
+  # ---------------------------------------------------------------- Windows
+  windows-setup:
+    name: Установщик Windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Зависимости тестов
+        run: npm ci --no-audit --no-fund
+
+      - name: Проверки
+        shell: pwsh
+        run: |
+          foreach ($script in @('scripts/audit.mjs','scripts/scopecheck.mjs','tests/core.test.mjs')) {
+            Write-Host "---- $script"
+            node $script
+            if ($LASTEXITCODE -ne 0) { throw "Проверка $script завершилась с кодом $LASTEXITCODE" }
+          }
+
+      - name: Проверить окружение .NET
+        shell: pwsh
+        run: |
+          dotnet --info | Select-Object -First 12
+          Get-ChildItem "packaging/windows" | Select-Object Name
+
+      - name: Лаунчер компилируется и поднимает сервер
+        shell: pwsh
+        run: |
+          # публикуем в отдельную папку (single-file exe без соседних dll не запускается)
+          dotnet publish packaging/launcher/EmberKeeperLauncher.csproj -c Release -r win-x64 --self-contained true -p:DebugType=none -o dist/launcher-probe --nologo
+          if ($LASTEXITCODE -ne 0) { throw "лаунчер не компилируется" }
+          if (-not (Test-Path 'dist/launcher-probe/EmberKeeper.exe')) { throw "нет EmberKeeper.exe" }
+
+          # раскладываем приложение и node.exe — как это сделает установщик
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
+            Copy-Item $item dist/launcher-probe -Recurse -Force
+          }
+          Copy-Item (Get-Command node).Source dist/launcher-probe/node.exe -Force
+
+          $p = Start-Process -FilePath 'dist/launcher-probe/EmberKeeper.exe' -ArgumentList '--console' -PassThru -NoNewWindow -RedirectStandardOutput 'dist/launcher-out.txt' -RedirectStandardError 'dist/launcher-err.txt'
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 500
+            foreach ($port in 8080..8084) {
+              try {
+                $r = Invoke-WebRequest -Uri "http://127.0.0.1:$port/api/info" -UseBasicParsing -TimeoutSec 1
+                if ($r.StatusCode -eq 200 -and $r.Content -match 'emberkeeper') { $ok = $true; $foundPort = $port; Write-Host "порт ${port}: $($r.Content)"; break }
+              } catch { }
+            }
+            if ($ok) { break }
+          }
+          Write-Host '=== stdout:'; Get-Content 'dist/launcher-out.txt' -ErrorAction SilentlyContinue
+          Write-Host '=== stderr:'; Get-Content 'dist/launcher-err.txt' -ErrorAction SilentlyContinue
+          Write-Host '=== журнал:'; Get-Content "$env:TEMP/emberkeeper-launch.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          Write-Host '=== сервер:'; Get-Content "$env:TEMP/emberkeeper-server.log" -ErrorAction SilentlyContinue | Select-Object -Last 15
+          if ($ok) {
+            $device = Invoke-RestMethod -Uri "http://127.0.0.1:$foundPort/api/license-device" -UseBasicParsing -TimeoutSec 8
+            if ($device.kind -ne 'windows' -or $device.code -notmatch '^EK1-W-[0-9A-F]{32}$') { throw 'Не получен код Windows из API лицензирования' }
+            Write-Host 'OK: локальный API выдаёт код Windows'
+          }
+          try { Stop-Process -Id $p.Id -Force } catch {}
+          Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "лаунчер не поднял сервер (подробности выше)" }
+          Write-Host 'OK: лаунчер поднял сервер'
+
+      - name: Версии согласованы
+        shell: pwsh
+        run: |
+          $root = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          Write-Host "package.json: $root · APP_VERSION: $env:APP_VERSION"
+          if ($root -ne $env:APP_VERSION) { throw "версия package.json ($root) не совпадает с APP_VERSION ($env:APP_VERSION)" }
+
+      - name: Портативная версия
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
+            Copy-Item $item dist/stage/ -Recurse -Force
+          }
+          Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
+          Compress-Archive -Path dist/stage/* -DestinationPath "dist/EmberKeeper-$env:APP_VERSION-portable.zip" -CompressionLevel Optimal
+          Get-ChildItem dist -File | Select-Object Name, Length
+
+      - name: Собрать лаунчер (WinForms + WebView2)
+        shell: pwsh
+        run: |
+          dotnet publish packaging/launcher/EmberKeeperLauncher.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/win-stage
+          if ($LASTEXITCODE -ne 0) { throw "лаунчер не собрался" }
+          Get-ChildItem dist/win-stage -Filter EmberKeeper.exe | Select-Object Name, Length
+          if (-not (Test-Path dist/win-stage/EmberKeeper.exe)) { throw "нет EmberKeeper.exe после публикации" }
+
+      - name: Собрать установщик (payload + C# setup)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          trap { Write-Host ("ОШИБКА: " + $_); Write-Host $_.ScriptStackTrace; exit 1 }
+          Write-Host "шаг: упаковка payload"
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
+            Copy-Item $item dist/win-stage/ -Recurse -Force
+          }
+          Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force
+          Write-Host 'шаг: проверка запуска сервера из собранной папки'
+          # 3) проверяем, что сервер запускается из собранной папки, а не только в репозитории
+          # node.exe кладём ДО проверки: без него проверять нечего
+          $node = (Get-Command node).Source
+          Copy-Item $node dist/win-stage/node.exe -Force
+          Write-Host "node.exe: $node"
+          & dist/win-stage/node.exe --version
+          $p = Start-Process -FilePath "dist/win-stage/node.exe" -ArgumentList "dist/win-stage/server.mjs","--port","18099","--quiet" -PassThru -NoNewWindow -RedirectStandardOutput "dist/health.txt" -RedirectStandardError "dist/health-err.txt"
+          $ok = $false
+          for ($i = 0; $i -lt 60; $i++) {
+            Start-Sleep -Milliseconds 250
+            try {
+              $r = Invoke-WebRequest -Uri "http://127.0.0.1:18099/api/info" -TimeoutSec 2 -UseBasicParsing
+              if ($r.StatusCode -eq 200) { $ok = $true; break }
+            } catch { if ($p.HasExited) { break } }
+          }
+          if (-not $ok) {
+            Write-Host "STDOUT:"; Get-Content dist/health.txt -ErrorAction SilentlyContinue
+            Write-Host "STDERR:"; Get-Content dist/health-err.txt -ErrorAction SilentlyContinue
+            try { Stop-Process -Id $p.Id -Force } catch {}
+            throw "сервер не поднимается из собранной папки — установленное приложение не запустится"
+          }
+          Write-Host "OK: сервер из собранной папки отвечает на /api/info"
+          try { Stop-Process -Id $p.Id -Force } catch {}
+          Write-Host 'шаг: упаковка payload.zip'
+          # вложенный node.exe уже скопирован выше — проверяем состав сборки
+          $missing = @()
+          foreach ($need in @('node.exe','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','index.html','app.html','js\player-app.js','css\player-app.css','data\library.json')) {
+            if (-not (Test-Path (Join-Path 'dist/win-stage' $need))) { Write-Host "НЕТ $need"; $missing += $need }
+          }
+          if ($missing.Count -gt 0) { throw ("в сборке нет: " + ($missing -join ', ')) }
+          Compress-Archive -Path dist/win-stage/* -DestinationPath packaging/windows/payload.zip -CompressionLevel Optimal
+          Get-Item packaging/windows/payload.zip | Select-Object Name, Length
+          dotnet publish packaging/windows/EmberKeeperSetup.csproj -c Release -r win-x64 --self-contained true -p:Version=$env:APP_VERSION -p:DebugType=none -o dist/setup
+          if ($LASTEXITCODE -ne 0) { throw "установщик не собрался" }
+          Move-Item dist/setup/EmberKeeperSetup.exe "dist/EmberKeeper-$env:APP_VERSION-Setup-x64.exe" -Force
+          Get-ChildItem dist -File | Select-Object Name, Length
+
+      - name: Что получилось
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Format-Table Name, @{n='МБ';e={[math]::Round($_.Length/1MB,1)}}
+          $setup = Get-ChildItem dist -Filter 'EmberKeeper-*-Setup-x64.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'нет собранного установщика' }
+          $hash = (Get-FileHash $setup.FullName -Algorithm SHA256).Hash.ToLower()
+          Write-Host "sha256 $($setup.Name): $hash"
+          # файл рядом с установщиком: его читает релиз и может сверить любой желающий
+          "$hash  $($setup.Name)" | Out-File -FilePath "dist/$($setup.BaseName).sha256" -Encoding ascii
+          $line = 'sha256 ' + $setup.Name + ' = ' + $hash
+          $line | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EmberKeeper-Setup-x64
+          path: |
+            dist/EmberKeeper-*-Setup-x64.exe
+            dist/EmberKeeper-*-Setup-x64.sha256
+            dist/EmberKeeper-*-portable.zip
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EmberKeeper-portable
+          path: dist/EmberKeeper-*-portable.zip
+          if-no-files-found: warn
+          retention-days: 30
+          compression-level: 0
+
+  # ---------------------------------------------------------------- Android
+  android-apk:
+    name: APK для Android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+          accept-android-sdk-licenses: 'true'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Проверить Android SDK
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls -d "$ANDROID_HOME" 2>/dev/null || echo "нет ANDROID_HOME"
+          which sdkmanager || true
+          sdkmanager --version || true
+
+      - name: Оболочка Capacitor
+        run: |
+          bash packaging/android/make-shell.sh
+          # версия APK = версия релиза, чтобы «Настройки → О приложении» не врали
+          node -e "const f='packaging/android/shell/package.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.version=process.env.APP_VERSION;fs.writeFileSync(f,JSON.stringify(p,null,2))" 
+
+      - name: Собрать APK
+        working-directory: packaging/android/shell
+        run: |
+          set -o pipefail
+          npm install --no-audit --no-fund
+          npx cap add android || true
+          npx cap sync android
+          cd android
+          chmod +x gradlew
+          # Gradle и SDK качают зависимости из сети: три попытки вместо одной
+          for attempt in 1 2 3; do
+            echo "== попытка $attempt"
+            if ./gradlew assembleDebug --no-daemon --console=plain --stacktrace; then
+              echo "== собрано с попытки $attempt"
+              exit 0
+            fi
+            sleep $((attempt * 15))
+          done
+          echo "::error::APK не собрался за три попытки"
+          exit 1
+
+      - name: Проверить содержимое APK
+        run: |
+          python3 packaging/android/check-apk.py \
+            packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk
+          # отдельно убеждаемся, что APK несёт приложение игрока, а не только экран мастера
+          python3 packaging/android/check-apk.py \
+            packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk --player
+
+      - name: Переименовать
+        run: |
+          mkdir -p dist
+          cp packaging/android/shell/android/app/build/outputs/apk/debug/app-debug.apk \
+             "dist/EmberKeeper-${APP_VERSION}-debug.apk"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EmberKeeper-Android-APK
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  # ---------------------------------------------------------------- Electron
+  electron:
+    name: Electron-установщик (NSIS)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Собрать NSIS-установщик
+        shell: pwsh
+        working-directory: packaging/electron
+        run: |
+          # имя файла берётся из version в package.json — держим его равным APP_VERSION
+          node -e "const f='package.json',fs=require('fs'),p=JSON.parse(fs.readFileSync(f));p.version=process.env.APP_VERSION || p.version;fs.writeFileSync(f,JSON.stringify(p,null,2))"
+          npm install --no-audit --no-fund
+          npm run dist:win
+
+      - name: Найти артефакты
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path ../../dist/electron) {
+            Get-ChildItem ../../dist/electron -Recurse -Include *.exe | Select-Object FullName, Length
+          } else {
+            Write-Host "каталог ../../dist/electron отсутствует"
+            Get-ChildItem ../.. -Directory | Select-Object Name
+          }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: EmberKeeper-Electron
+          path: dist/electron/**/*.exe
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+  # ---------------------------------------------------------------- релиз
+  release:
+    name: Прикрепить к релизу
+    # релиз собираем при теге v*, а также вручную
+    if: startsWith(github.ref, 'refs/tags/emberkeeper-v') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [windows-setup, android-apk, electron]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Показать файлы
+        run: find artifacts -type f -printf '%p  %s байт\n' | head -20
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/emberkeeper-v') && github.ref_name || format('emberkeeper-v{0}', env.APP_VERSION) }}
+          name: EmberKeeper ${{ env.APP_VERSION }}
+          target_commitish: ${{ github.sha }}
+          draft: false
+          body: |
+            ## EmberKeeper ${{ env.APP_VERSION }} — установщики
+
+            ### Что нового
+            - Сцены разделены по презентациям: можно создавать и выбирать презентации, переносить сцены, выбирать презентацию на «Столе». Прежние сцены остаются в разделе «Без презентации».
+            - При импорте PowerPoint можно создать новую презентацию или добавить слайды к существующей.
+            - Миниатюры сцен показывают изображения, текст и рисунки; длинный список прокручивается отдельно от рабочей области.
+            - Лимит файла PowerPoint при импорте в сцены увеличен до 100 МиБ; распакованные данные ограничены 100 МиБ на файл и 300 МиБ суммарно. Большим презентациям требуется больше памяти.
+            - Лимит сообщения с кампанией по LAN остаётся 8 МиБ; крупный импорт может не передаться игрокам.
+            - Импорт PowerPoint `.pptx` в сцены работает офлайн: слайды превращаются в сцены с редактируемыми текстом и изображениями. Сложное оформление, шрифты, анимации, диаграммы и видео могут отличаться или не перенестись; `.ppt` не поддерживается.
+            - Анимированные GIF доступны в сценах и на карте. Большие GIF увеличивают размер кампании и могут замедлять работу или превысить ограничение передачи по LAN; вырезка фона сохраняет один кадр с возможностью вернуть оригинал.
+            - На главной можно перетаскивать персонажей на арте партии, задавать смещение и менять порядок перекрытия.
+            - Арты персонажей в шапке кампании увеличены и могут перекрываться.
+            - Объекты на карте можно размещать и увеличивать с выходом за её границы.
+            - В редакторе презентаций элементы можно перемещать и увеличивать за границы кадра; добавлены рабочая область, список элементов и численные координаты. Игрокам показывается содержимое кадра.
+            - Оптимизирована отрисовка карты и заклинаний: кэширование неизменных слоёв и сокращение повторной подготовки эффектов.
+            - Добавлены размеры токенов 0,5 и 0,25 клетки, с центрированием при привязке к сетке и передачей игрокам.
+            - Карточки партии занимают ширину страницы, портреты представлены в формате 3:4.
+            - Арт партии в шапке кампании с фоном последней активной сцены, вырезкой персонажей и ручной отметкой гибели.
+            - Автоматическое обновление хитов на главной: при 0 хитах появляется знак, после лечения он исчезает; отметка гибели хранится отдельно.
+            - Размер выбранного токена доступен прямо в панели, листе и контекстном меню.
+            - Редактор стен: выделение и перемещение, настройка концов, односторонние возвышенности и решётки с просветами; двери открываются через контекстное меню.
+            - Свободное размещение стен и объектов, отдельные настройки привязки к сетке и стыковки стен.
+            - Рисование на сценах и картах с выбором цвета и толщины; ластик удаляет целый штрих. На карте инструменты находятся в режиме «Игра».
+            - Обводка изображений на сценах по прозрачному контуру с настройкой толщины и цвета; рисунки и обводка сохраняются и показываются игрокам.
+            - Удаление фона: переключение между оригиналом и результатом без потери правок; оригинал и восстановление деталей доступны после повторного открытия.
+            - Кисти стирания и восстановления показывают круг их реального размера с учётом масштаба.
+            - Визуальный редактор сцен: фон, картинки и текст, перемещение, размер, поворот, прозрачность и слои.
+            - Автоматическое удаление фона на устройстве с ручной коррекцией, отменой и восстановлением оригинала; сложные детали могут потребовать ручной доработки. Модель увеличивает размер приложения примерно на 56 МБ.
+            - В карточке НПС можно сохранить ссылку YouTube и воспроизводить видео у мастера; LAN-трансляция звука не предусмотрена.
+            - Книга быстрых заклинаний, анимированная «Волшебная стрела» и выбор исполнителя прямо на карте.
+            - Быстрое изменение хитов, совместное перемещение фишек, сохранённые группы и общий ход группы в инициативе.
+            - Редактор составных НПС: отдельные части, основная фишка, режимы хитов и правила урона областью и гибели.
+            - Генерация добычи в инвентаре объектов по ценности и создание отдельной демо-кампании из настроек.
+            - Анимированные состояния фишек синхронизируются между картой, листом героя, инициативой и LAN.
+            - Интерактивные объекты карты: здоровье, инвентарь, препятствия обзора и переходы между картами без автоматического переноса фишек.
+            - Улучшения эффектов заклинаний, видимости карты, рамок героев, настроек и автообновления.
+            - Действия на карте: многослойные анимации заклинаний, конусов, областей, оружия и телепортации; устное согласование контура и ручное подтверждение последствий.
+            - Снаряды достигают целей в зависимости от расстояния; дальность заклинания можно указать числом или на карте, показать игрокам и подтвердить выход за её пределы. Длительные эффекты сохраняются в кампании.
+            - Генератор карт стычек и улучшения помощника: локальная история диалога по кампаниям и ключ внешнего API только в памяти приложения.
+            - Установка Ollama на Windows прямо из раздела помощника: проверка подключения, загрузка официального установщика с проверкой SHA-256 и последующая установка модели. Перед загрузкой показаны требования и общий размер около 5 ГБ.
+            - Необязательный ИИ-помощник: выключен, локально через отдельно установленную Ollama или внешний совместимый API с собственным ключом. Выбранные данные показываются до отправки, черновики применяются только после подтверждения. Модель скачивается отдельно.
+            - Раздел «Связи»: раскрываемая иерархия государств, организаций, групп и персонажей, с сохранением прежнего графа.
+            - Модульные подземелья: комнаты сложной формы, полы, стены, проходы, декорации, безопасные комнаты и управляемая генерация существ и сундуков.
+            - Библиотека предметов разделена на группы; размещение, перемещение, поворот и размер настраиваются вручную. Квадратную сетку можно подогнать по фону мышью.
+            - Фишки существ связаны с Героями, НПС и Бестиарием кампании. Старые непривязанные фишки получают записи при загрузке; библиотечных монстров сначала добавляют в Бестиарий.
+            - Мастер видит всю карту; видимость игроков настраивается отдельно, доступен предпросмотр. Настройки объектов вынесены в контекстное меню и листы токенов.
+            - Объёмные кубики с физическими столкновениями, звуком и подсветкой выпавших значений. Мастер выбирает публичный или скрытый бросок; публичные броски синхронизируются с игроками.
+            - Три формы с собственными шрифтами, материалы, цвет и восемь текстур; цифры выполнены геометрическими выемками.
+            - Преимущество и помеха выделяют выбранное значение зелёным или красным, d100 показан двумя десятигранниками.
+            - Иллюстрированные анимированные ауры с настройкой цвета, радиуса, прозрачности, независимой пунктирной границы и отключением анимации; изображения и настройки передаются игрокам.
+            - Формы токенов по роли, перекрашиваемые материалы и особые рамки боссов и союзников. Полноценные изображения предметов карты и возможность загрузить своё.
+            - У поверженных неигровых персонажей появляются варианты останков по размеру; можно выбрать вид, поворот и отражение или оставить автоматический вариант.
+            - Тематические портреты существ в бестиарии, персональные изображения, демо-портреты и обновлённый логотип.
+            - Иллюстрированные значки в меню, библиотеке и генераторах; в настройках можно переключиться на переработанные минималистичные значки. Выбор доступен и игрокам.
+            - Выбор кампании над поиском; исправлены создание, переключение, импорт и сохранение. В настройках можно найти пропавшие из списка кампании, если их данные остались в хранилище.
+            - Меню прокручивается при небольшой высоте окна; можно выбрать боковое, верхнее или компактное меню, цвета, шрифты и оформление.
+            - На главной странице показана партия с крупными портретами. Несколько шкал кампании можно группировать, настраивать (1–40 точек) и показывать игрокам по отдельности.
+            - Добавлена активация для мастера и игроков, в том числе на Android. Код устройства передаётся владельцу, который выдаёт ключ.
+            - Добавлен отзыв ключей с автоматической проверкой подписанного списка. Возможна задержка получения отзыва; клиенты проверяют список при запуске и во время работы.
+            - После последней успешной проверки можно работать без сети до 72 часов. Первая проверка требует интернет; затем при недоступности GitHub более трёх суток потребуется восстановить подключение.
+            - В настройках показаны сведения о лицензии; удалить активацию можно без удаления кампаний.
+
+            **Перед обновлением сделайте резервную копию кампаний и данных.** Версия требует активации на каждом устройстве. Ранее выпущенные версии не проверяют отзыв. Это не неустранимая защита: клиентские файлы и часы устройства можно изменить.
+
+            | Файл | Что это |
+            |---|---|
+            | `EmberKeeper-*-Setup-x64.exe` | Установщик Windows: ставит приложение, ярлыки и деинсталлятор в «Программы и компоненты». Node.js не нужен — он внутри. |
+            | `EmberKeeper-*-portable.zip` | Портативная версия: распаковать и открыть `index.html` (без LAN-стола) или запустить `node server.mjs`. |
+            | `EmberKeeper-*-debug.apk` | Android: приложение **игрока** — лист героя, кости, библиотека, живой стол и чат с мастером. Установить APK (разрешить установку из этого источника). |
+            | `EmberKeeper-*-Electron-Setup-x64.exe` | Альтернативный установщик на Electron (тяжелее, со встроенным Chromium). |
+
+            **Android:** APK подписан тестовым ключом; при другой подписи предыдущей сборки обновление поверх неё может не установиться. Перед переустановкой сохраните резервную копию.
+
+            **Windows:** SmartScreen покажет «Неизвестный издатель» — сборка без подписи.
+            Нажмите «Подробнее» → «Выполнить всё равно».
+
+            **Обновление:** начиная с этой версии EmberKeeper сам проверяет обновления при
+            запуске — «Настройки» → «Обновления» или значок обновления внизу меню слева.
+            Скачивать установщик заново вручную больше не нужно.
+
+            Рядом с установщиком лежит `EmberKeeper-…-Setup-x64.sha256` — контрольная сумма,
+            по которой приложение проверяет скачанный файл. Сверить вручную в PowerShell:
+            `(Get-FileHash .\EmberKeeper-…-Setup-x64.exe -Algorithm SHA256).Hash.ToLower()`.
+
+            **Android:** это тестово подписанный debug APK; из-за другой подписи он может не установиться поверх предыдущей версии. Не удаляйте старое приложение до резервного копирования данных. Для активации и периодической проверки нужен интернет. Лист, кости и библиотека доступны офлайн в течение указанного срока. Чтобы подключиться к столу мастера, откройте «Стол» на
+            компьютере, запустите `node server.mjs`, введите на телефоне адрес и код
+            приглашения и выберите своего героя.
+          overwrite_files: true
+          files: |
+            artifacts/EmberKeeper-Setup-x64/*.exe
+            artifacts/EmberKeeper-Setup-x64/*.sha256
+            artifacts/EmberKeeper-portable/*.zip
+            artifacts/EmberKeeper-Android-APK/*.apk
+            artifacts/EmberKeeper-Electron/*.exe
+          generate_release_notes: false
+          fail_on_unmatched_files: true

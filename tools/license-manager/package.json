@@ -1,0 +1,16 @@
+{
+  "name": "emberkeeper-license-manager",
+  "version": "1.1.2",
+  "private": true,
+  "main": "main.cjs",
+  "description": "Личный менеджер лицензий EmberKeeper",
+  "scripts": {"start": "electron .", "dist:win": "electron-builder --win portable --x64 --publish never"},
+  "devDependencies": {"electron": "33.4.11", "electron-builder": "26.0.12"},
+  "build": {
+    "appId": "app.emberkeeper.licenses",
+    "productName": "EmberKeeper Licenses",
+    "directories": {"output": "../../dist/license-manager"},
+    "files": ["main.cjs", "preload.cjs", "index.html", "package.json"],
+    "win": {"target": "portable", "icon": "../../assets/img/logo.ico", "artifactName": "EmberKeeper-License-Manager-${version}.${ext}"}
+  }
+}
