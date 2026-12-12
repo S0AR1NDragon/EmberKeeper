@@ -9,6 +9,6 @@ if(names.some(key=>!options[key]) || options.output===options.engine || options.
 await mkdir(path.dirname(options.output),{recursive:true});
 const runtime=createMapDiffusionRuntime({executable:options.engine,model:options.model,timeoutMs:30*60*1000});
 const started=Date.now();
-const result=await runtime.generate({prompt:'top-down orthographic fantasy tabletop battle map, medieval stone dungeon room, stone walls, wooden tables, crates, detailed painted map, no characters, no text',width:256,height:256,steps:20,seed:42});
+const result=await runtime.generate({prompt:'top-down orthographic fantasy tabletop battle map, medieval stone dungeon room, stone walls, wooden tables, crates, detailed painted map, no characters, no text',width:512,height:512,steps:25,seed:42});
 await writeFile(options.output,result,{flag:'wx'});
 console.log(`Generation produced a validated PNG in ${((Date.now()-started)/1000).toFixed(1)} seconds. Diagnostic only; not a performance benchmark.`);

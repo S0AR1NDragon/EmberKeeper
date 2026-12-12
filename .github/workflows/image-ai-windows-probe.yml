@@ -1,11 +1,7 @@
 name: Image AI Windows compatibility probe
 
-# Isolated experiment: never packages or publishes weights. This temporary
-# branch push trigger runs the text-to-image probe; manual runs can request both.
+# Isolated manual experiment: never packages or publishes model weights.
 on:
-  push:
-    branches: ['arena/31ed79ae-emberkeeper']
-    paths: ['.github/workflows/image-ai-windows-probe.yml']
   workflow_dispatch:
     inputs:
       real_model:
@@ -112,7 +108,7 @@ jobs:
 
   windows-generation-probe:
     name: Windows text-to-image model experiment
-    if: ${{ github.event_name == 'push' || inputs.real_model }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_model }}
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
@@ -150,15 +146,16 @@ jobs:
             node tools/image-ai-generation-probe.mjs --engine $enginePath --model $model --output "$dir/result.png"
             if ($LASTEXITCODE -ne 0) { throw "Text-to-image inference failed ($LASTEXITCODE)" }
           } finally { Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue }
-      - name: Publish small diagnostic preview in check annotations
+      - name: Encode diagnostic preview for restricted environments
         run: |
-          $ErrorActionPreference = 'Stop'
           Add-Type -AssemblyName System.Drawing
           $dir=(Resolve-Path 'dist/generation-probe').Path
           $image=[System.Drawing.Image]::FromFile((Join-Path $dir 'result.png'))
-          try { $image.Save((Join-Path $dir 'result.jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg) } finally { $image.Dispose() }
-          $encoded=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $dir 'result.jpg')))
-          if ($encoded.Length -gt 60000) { throw 'Diagnostic preview exceeds annotation budget' }
+          try {
+            $thumbnail=New-Object System.Drawing.Bitmap($image, 256, 256)
+            try { $thumbnail.Save((Join-Path $dir 'preview.jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg) } finally { $thumbnail.Dispose() }
+          } finally { $image.Dispose() }
+          $encoded=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $dir 'preview.jpg')))
           $sequence=0
           for($offset=0;$offset -lt $encoded.Length;$offset+=3000) {
             $part=$encoded.Substring($offset,[Math]::Min(3000,$encoded.Length-$offset))
