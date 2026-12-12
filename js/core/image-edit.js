@@ -62,3 +62,10 @@ export function createImageEditPreview({ read, write, exists = () => true }) {
     cancel() { candidate = null; closed = true; },
   };
 }
+
+// Convert drag coordinates from the displayed editing canvas to the original
+// image. The preview is clipped at the image edge, never wrapped or scaled.
+export function imageMoveOffset({dx,dy,displayWidth,displayHeight,originalWidth,originalHeight}) {
+  if (![dx,dy,displayWidth,displayHeight,originalWidth,originalHeight].every(Number.isFinite) || [displayWidth,displayHeight,originalWidth,originalHeight].some(n=>n<=0)) throw new Error('Некорректное перемещение.');
+  return {x:Math.round(dx*originalWidth/displayWidth),y:Math.round(dy*originalHeight/displayHeight)};
+}

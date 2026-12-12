@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { compositeImageEdit, createImageEditPreview, imageEditRegion } from '../js/core/image-edit.js';
+import { compositeImageEdit, createImageEditPreview, imageEditRegion, imageMoveOffset } from '../js/core/image-edit.js';
 
 const image = (data, width=2, height=1) => ({width,height,data:new Uint8ClampedArray(data)});
 
@@ -94,4 +94,13 @@ test('загрузка модели обрабатывает прогресс и
     globalThis.fetch=async()=>new Response('x'.repeat(65537));
     await assert.rejects(downloadImageAiModel(),/Некорректный ответ/);
   } finally {globalThis.fetch=original;}
+});
+
+
+test('перемещение переводится из координат предпросмотра в координаты оригинала', () => {
+  const dimensions={displayWidth:512,displayHeight:256,originalWidth:2048,originalHeight:512};
+  assert.deepEqual(imageMoveOffset({...dimensions,dx:10,dy:-5}),{x:40,y:-10});
+  assert.deepEqual(imageMoveOffset({...dimensions,dx:0,dy:0}),{x:0,y:0});
+  assert.throws(()=>imageMoveOffset({...dimensions,dx:NaN,dy:0}),/перемещение/i);
+  assert.throws(()=>imageMoveOffset({...dimensions,displayWidth:0,dx:1,dy:0}),/перемещение/i);
 });
