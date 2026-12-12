@@ -71,7 +71,7 @@ jobs:
           if (-not (Test-Path 'dist/launcher-probe/EmberKeeper.exe')) { throw "нет EmberKeeper.exe" }
 
           # раскладываем приложение и node.exe — как это сделает установщик
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/launcher-probe -Recurse -Force
           }
           Copy-Item (Get-Command node).Source dist/launcher-probe/node.exe -Force
@@ -113,7 +113,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/stage/ -Recurse -Force
           }
           Copy-Item packaging/portable-README.txt dist/stage/'КАК ЗАПУСТИТЬ.txt' -Force
@@ -134,7 +134,7 @@ jobs:
           $ErrorActionPreference = 'Continue'
           trap { Write-Host ("ОШИБКА: " + $_); Write-Host $_.ScriptStackTrace; exit 1 }
           Write-Host "шаг: упаковка payload"
-          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','css','js','assets','data')) {
+          foreach ($item in @('index.html','player.html','app.html','manifest.json','manifest-player.json','sw.js','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','css','js','assets','data')) {
             Copy-Item $item dist/win-stage/ -Recurse -Force
           }
           Copy-Item assets/img/logo.ico dist/win-stage/app.ico -Force
@@ -165,7 +165,7 @@ jobs:
           Write-Host 'шаг: упаковка payload.zip'
           # вложенный node.exe уже скопирован выше — проверяем состав сборки
           $missing = @()
-          foreach ($need in @('node.exe','server.mjs','server-room.mjs','assistant-gateway.mjs','package.json','index.html','app.html','js\player-app.js','css\player-app.css','data\library.json')) {
+          foreach ($need in @('node.exe','server.mjs','server-room.mjs','assistant-gateway.mjs','image-ai-gateway.mjs','image-model-setup.mjs','map-model-installer.mjs','map-model-conversion.mjs','map-diffusion-runtime.mjs','package.json','index.html','app.html','js\player-app.js','css\player-app.css','data\library.json')) {
             if (-not (Test-Path (Join-Path 'dist/win-stage' $need))) { Write-Host "НЕТ $need"; $missing += $need }
           }
           if ($missing.Count -gt 0) { throw ("в сборке нет: " + ($missing -join ', ')) }

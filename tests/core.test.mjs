@@ -1797,6 +1797,30 @@ await test('карта: неизменные стены и сетка кэшир
   } finally {Object.assign(globalThis,old);}
 });
 
+await test('туман мастера полупрозрачен, под всеми токенами и не меняет туман игроков', async () => {
+  const old={window:globalThis.window,document:globalThis.document,ResizeObserver:globalThis.ResizeObserver,Image:globalThis.Image,getComputedStyle:globalThis.getComputedStyle};
+  try {
+    const mainOps=[],layerOps=[];let id=0;
+    function context(ops) {return new Proxy({}, {get:(o,k)=>k in o?o[k]:k==='measureText'?()=>({width:20}):k==='createRadialGradient'||k==='createLinearGradient'?()=>({addColorStop(){}}):(...args)=>ops.push([k,...args]),set:(o,k,v)=>(o[k]=v,ops.push(['set',k,v]),true)});}
+    const main=context(mainOps);
+    globalThis.window={devicePixelRatio:1,matchMedia:()=>({matches:true})};
+    globalThis.document={documentElement:{},createElement:()=>{const ops=[];layerOps.push(ops);const ctx=context(ops);return {id:++id,width:0,height:0,getContext:()=>ctx};}};
+    globalThis.ResizeObserver=class{observe(){} disconnect(){}};globalThis.Image=class{};globalThis.getComputedStyle=()=>({getPropertyValue:()=>''});
+    const canvas={getContext:()=>main,getBoundingClientRect:()=>({width:800,height:600})};
+    const doc={id:'fog-master',cols:6,rows:4,gridSize:64,feetPerCell:5,gridVisible:false,fogOn:true,visionMode:false,fog:{'0,0':true},explored:{},layers:{},tokens:[{id:'secret',name:'Скрытый враг',type:'npc',hidden:true,x:4,y:1,cells:1}],walls:[],props:[],templates:[],lights:[]};
+    const {createMapRenderer}=await import('../js/features/map.js');const r=createMapRenderer(canvas,{doc,view:{zoom:1,ox:0,oy:0},master:true});
+    mainOps.length=0;r.paint();const tint=mainOps.findIndex(x=>x[0]==='set'&&x[1]==='globalAlpha'&&x[2]===0.45),token=mainOps.findIndex(x=>x[0]==='fillText'&&x[1]==='Скрытый враг');
+    assert.ok(tint>=0&&token>tint,'полупрозрачный туман рисуется перед скрытым токеном мастера');
+    doc.fogOn=false;mainOps.length=0;r.paint();assert.ok(!mainOps.some(x=>x[0]==='set'&&x[1]==='globalAlpha'&&x[2]===0.45),'нет тумана при выключенном режиме');
+    doc.fogOn=true;doc.visionMode=true;doc.tokens.push({id:'hero',name:'Герой',type:'player',x:1,y:1,cells:1,visionFt:5});mainOps.length=0;r.paint();
+    assert.ok(layerOps.some(ops=>ops.some(x=>x[0]==='set'&&x[1]==='globalCompositeOperation'&&x[2]==='destination-out')),'границы зрения вырезаны из отдельного слоя тумана');
+    assert.ok(!mainOps.some(x=>x[0]==='set'&&x[1]==='globalCompositeOperation'&&x[2]==='destination-out'),'основной холст не вырезается');
+    r.destroy();mainOps.length=0;const player=createMapRenderer(canvas,{doc,view:{zoom:1,ox:0,oy:0},asPlayer:true});mainOps.length=0;player.paint();
+    assert.ok(!mainOps.some(x=>x[0]==='set'&&x[1]==='globalAlpha'&&x[2]===0.45),'прозрачность мастера не применяется игрокам');
+    assert.ok(!mainOps.some(x=>x[0]==='fillText'&&x[1]==='Скрытый враг'),'скрытый токен не показан игрокам');player.destroy();
+  } finally {Object.assign(globalThis,old);}
+});
+
 await test('зрение вырезается из слоя тумана, а не из карты; обычный герой видит на 30 футов', async () => {
   const old = { window: globalThis.window, document: globalThis.document, ResizeObserver: globalThis.ResizeObserver, Image: globalThis.Image, getComputedStyle: globalThis.getComputedStyle };
   try {

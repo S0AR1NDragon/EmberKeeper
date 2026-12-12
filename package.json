@@ -12,7 +12,7 @@
     "start": "node server.mjs",
     "serve": "node server.mjs",
     "check": "node scripts/audit.mjs && node scripts/scopecheck.mjs",
-    "test": "node --test tests/pptx-import.test.mjs tests/scene-cutout-worker.test.mjs tests/license.test.mjs tests/license-manager.test.mjs tests/revocation.test.mjs tests/assistant-gateway.test.mjs && node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs && node tests/edge.test.mjs && node tests/table.test.mjs && node tests/player-app.test.mjs",
+    "test": "node --test tests/image-ai-gateway.test.mjs tests/image-edit.test.mjs tests/map-model-installer.test.mjs tests/image-model-setup.test.mjs tests/map-model-conversion.test.mjs tests/map-diffusion-runtime.test.mjs tests/pptx-import.test.mjs tests/scene-cutout-worker.test.mjs tests/license.test.mjs tests/license-manager.test.mjs tests/revocation.test.mjs tests/assistant-gateway.test.mjs && node tests/core.test.mjs && node tests/interaction.test.mjs && node tests/lan.test.mjs && node tests/edge.test.mjs && node tests/table.test.mjs && node tests/player-app.test.mjs",
     "smoke": "node scripts/smoke.mjs",
     "icons": "python3 scripts/make-icons.py",
     "library": "node scripts/build-library.mjs",

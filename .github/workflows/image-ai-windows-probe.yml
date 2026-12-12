@@ -1,0 +1,111 @@
+name: Image AI Windows compatibility probe
+
+# Manual, isolated experiment: never packages or publishes weights. The
+# optional 2.13 GB download happens only when explicitly requested by a human.
+on:
+  push:
+    branches: ['arena/31ed79ae-emberkeeper']
+    paths: ['.github/workflows/image-ai-windows-probe.yml']
+  workflow_dispatch:
+    inputs:
+      real_model:
+        description: 'Download 2.13 GB and run real inpainting on a sample map'
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  windows-cpu-probe:
+    name: Windows CPU engine and adapter checks
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install test dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Test model preparation and local API
+        run: |
+          node --test tests/map-model-conversion.test.mjs tests/map-model-installer.test.mjs tests/image-model-setup.test.mjs tests/map-diffusion-runtime.test.mjs tests/image-ai-gateway.test.mjs tests/image-edit.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw "Image AI tests failed ($LASTEXITCODE)" }
+      - name: Download pinned CPU engine and verify SHA-256
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/image-ai-probe -Force | Out-Null
+          $archive = 'sd-master-9e2415c-bin-win-cpu-x64.zip'
+          gh release download master-1221-9e2415c --repo leejet/stable-diffusion.cpp --pattern $archive --dir dist/image-ai-probe
+          if ($LASTEXITCODE -ne 0) { throw "Could not download pinned CPU engine ($LASTEXITCODE)" }
+          $file = Join-Path 'dist/image-ai-probe' $archive
+          $actual = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '26b0f5d6f8c3c76be01638011837bbcf0a5a6c60036287ce265f374f49bb649b'
+          if ($actual -ne $expected) { throw 'CPU engine archive hash mismatch' }
+          Expand-Archive -LiteralPath $file -DestinationPath dist/image-ai-probe/engine
+          $engines = @(Get-ChildItem -LiteralPath dist/image-ai-probe/engine -Filter sd-cli.exe -File -Recurse)
+          if ($engines.Count -ne 1) { throw "Expected one sd-cli.exe, found $($engines.Count)" }
+          $engine = $engines[0].FullName
+          & $engine --help | Out-File -FilePath dist/image-ai-probe/engine-help.txt -Encoding utf8
+          if ($LASTEXITCODE -ne 0) { throw "CPU engine did not start ($LASTEXITCODE)" }
+          $help = Get-Content -LiteralPath dist/image-ai-probe/engine-help.txt -Raw
+          foreach ($option in @('--model','--init-img','--mask','--steps','--output')) {
+            if (-not $help.Contains($option)) { throw "CPU engine help is missing $option" }
+          }
+          Write-Host 'Pinned Windows CPU engine starts and exposes the expected options.'
+      - name: Real-model inference on a map
+        if: ${{ github.event_name == 'push' || inputs.real_model }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = (Resolve-Path 'dist/image-ai-probe').Path
+          $engine = @(Get-ChildItem -LiteralPath "$dir/engine" -Filter sd-cli.exe -File -Recurse)
+          if ($engine.Count -ne 1) { throw 'Pinned engine not found' }
+          $enginePath = $engine[0].FullName
+          $model = Join-Path $dir 'original.safetensors'
+          $url = node --input-type=module -e "import {INPAINT_MODEL} from './image-model-setup.mjs'; console.log(INPAINT_MODEL.url)"
+          if ($LASTEXITCODE -ne 0 -or -not $url.StartsWith('https://huggingface.co/')) { throw 'Invalid pinned model source' }
+          Write-Host 'Downloading the optional 2.13 GB test model; no weights will be uploaded.'
+          curl.exe --fail --location --retry 2 --connect-timeout 30 --output $model $url
+          if ($LASTEXITCODE -ne 0) { throw "Model download failed ($LASTEXITCODE)" }
+          $hash = (Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne '1a33284f5a9be288d1d97c4b1d66d186b1eda8d3703506318e3358bf05914cee') { throw 'Model hash mismatch' }
+          if ((Get-Item -LiteralPath $model).Length -ne 2132692100) { throw 'Model size mismatch' }
+          Add-Type -AssemblyName System.Drawing
+          $original = [System.Drawing.Image]::FromFile((Resolve-Path 'assets/battlemaps/house-1.jpg').Path)
+          $sample = [System.Drawing.Bitmap]::new(256,256)
+          $g = [System.Drawing.Graphics]::FromImage($sample)
+          try { $g.DrawImage($original, 0, 0, 256, 256); $sample.Save((Join-Path $dir 'source.png'),[System.Drawing.Imaging.ImageFormat]::Png) }
+          finally { $g.Dispose(); $sample.Dispose(); $original.Dispose() }
+          $mask = [System.Drawing.Bitmap]::new(256,256)
+          $g = [System.Drawing.Graphics]::FromImage($mask)
+          try { $g.Clear([System.Drawing.Color]::Black); $g.FillEllipse([System.Drawing.Brushes]::White, 80, 80, 96, 96); $mask.Save((Join-Path $dir 'mask.png'),[System.Drawing.Imaging.ImageFormat]::Png) }
+          finally { $g.Dispose(); $mask.Dispose() }
+          try {
+            node tools/image-ai-runtime-probe.mjs --engine $enginePath --model $model --source "$dir/source.png" --mask "$dir/mask.png" --output "$dir/result.png"
+            if ($LASTEXITCODE -ne 0) { throw "Real model inference failed ($LASTEXITCODE)" }
+          } finally { Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue }
+      - name: Save diagnostic image (never model weights)
+        if: ${{ (github.event_name == 'push' || inputs.real_model) && success() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-ai-windows-diagnostic
+          path: dist/image-ai-probe/result.png
+          if-no-files-found: error
+          retention-days: 7
+      - name: Save probe log (no model weights)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-ai-windows-probe
+          path: dist/image-ai-probe/engine-help.txt
+          if-no-files-found: ignore
+          retention-days: 7

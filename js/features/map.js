@@ -4,6 +4,7 @@ import { drawMapStrokes, appendStrokePoint, eraseStrokeAt } from '../core/drawin
 // ============================================================
 
 import { createGifPlayer } from '../core/gif-player.js';
+import { imageAiStatus, imageAiSetupStatus, openImageAiSetup, openImageAiEditor, openImageAiGenerator } from './image-ai-editor.js';
 import { el, icon, clamp, uid, debounce, throttle, deepClone, initials, imageToDataURL, isGifSource } from '../core/util.js';
 import { portraitDataURL, drawPropIcon, PROPS, PROP_GROUPS, PROP_ART, DUNGEON_PROP_ART, propImageSrc } from '../core/fx.js';
 import { App, bus, newToken, newWall, newProp, newTemplate, newLight, newMap } from '../core/store.js';
@@ -700,6 +701,10 @@ export function createMapRenderer(canvas, opts = {}) {
     }
     drawMapStrokes(ctx,doc.drawings,gridX,gridY,g);ctx.restore();
 
+    // Мастер видит те же границы тумана, что и игроки, но полупрозрачно.
+    // Слой находится под токенами: даже в закрытой области все фишки различимы.
+    if (opts.master) drawFogLayer(doc, gridX, gridY, g, docFog(doc, state.lastVis), sight, W, H, dpr, true);
+
     // токены — с обрезкой видимым полем: у края виден только кусочек токена
     if ((opts.master || doc.layers?.tokens !== false)) drawTokens(doc, gridX, gridY, g, opts.master ? null : sight);
 
@@ -727,25 +732,8 @@ export function createMapRenderer(canvas, opts = {}) {
       }
       ctx.restore();
     }
-    // туман
-    const fog = opts.master ? null : (opts.fogOverride ?? docFog(doc, state.lastVis));
-    if (fog instanceof Map || (fog && sight.length)) {
-      // Вырезаем обзор только из отдельного слоя тумана, не из карты и токенов.
-      fogCanvas ||= document.createElement('canvas');
-      if (fogCanvas.width !== W) fogCanvas.width = W;
-      if (fogCanvas.height !== H) fogCanvas.height = H;
-      const mainCtx = ctx;
-      ctx = fogCanvas.getContext('2d');
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      ctx.scale(dpr, dpr);
-      try { drawFog(doc, gridX, gridY, g, fog); }
-      finally { ctx = mainCtx; }
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(fogCanvas, 0, 0);
-      ctx.restore();
-    } else if (fog) drawFog(doc, gridX, gridY, g, fog);
+    // Игрокам туман по-прежнему показывается поверх токенов и эффектов.
+    if (!opts.master) drawFogLayer(doc, gridX, gridY, g, opts.fogOverride ?? docFog(doc, state.lastVis), sight, W, H, dpr, false);
 
     // линейка / сборка стены / выделение
     if (opts.drawOverlay) opts.drawOverlay(ctx, { gridX, gridY, g, cw, ch });
@@ -1182,6 +1170,28 @@ export function createMapRenderer(canvas, opts = {}) {
     // В режиме зрения рисуем непрерывные круги, даже если explored ещё пуст:
     // раньше туман «включался» только после первого пересчёта клеток.
     return visOverride || new Map();
+  }
+
+  function drawFogLayer(doc, gx, gy, g, fog, sight, width, height, dpr, master) {
+    if (!fog) return;
+    if (master || fog instanceof Map || sight.length) {
+      // destination-out должен вырезать лишь туман, а не фон, рисунки или токены.
+      fogCanvas ||= document.createElement('canvas');
+      if (fogCanvas.width !== width) fogCanvas.width = width;
+      if (fogCanvas.height !== height) fogCanvas.height = height;
+      const mainCtx = ctx;
+      ctx = fogCanvas.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+      ctx.scale(dpr, dpr);
+      try { drawFog(doc, gx, gy, g, fog); }
+      finally { ctx = mainCtx; }
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      if (master) ctx.globalAlpha = 0.45;
+      ctx.drawImage(fogCanvas, 0, 0);
+      ctx.restore();
+    } else drawFog(doc, gx, gy, g, fog);
   }
 
   function drawFog(doc, gx, gy, g, fog) {
@@ -3419,14 +3429,44 @@ export function renderMap(view, header) {
     const feetI = input(String(m.feetPerCell), { type: 'number', min: 1, max: 50 });
     const bgI = el('input', { type: 'file', accept: 'image/*', class: 'input', style: { padding: '5px' } });
     const bgUrlI = input('', { placeholder: 'или URL картинки' });
+    const aiTools=el('div',{class:'row tight'});
+    let aiAvailable=false, aiGenerationAvailable=false, aiSetupAvailable=false;
+    const updateAiTools=()=>{
+      aiTools.replaceChildren();
+      if (aiSetupAvailable && !aiAvailable) aiTools.append(btn('Скачать модель для ИИ',{size:'sm',onClick:()=>openImageAiSetup({isActive:()=>aiTools.isConnected && App.c===c,onReady:()=>{
+        imageAiStatus().then(status=>{aiAvailable=!!status.editing;aiGenerationAvailable=!!status.generation;if(aiTools.isConnected)updateAiTools();});
+      }})}));
+      if (aiGenerationAvailable) aiTools.append(btn('Создать карту с ИИ',{size:'sm',onClick:()=>{
+        if (m!==map || S.mode!=='setup' || App.c!==c) {toast('Откройте локацию в режиме настройки карты.',{type:'warn'});return;}
+        openImageAiGenerator({exists:()=>App.c===c && c.maps.includes(m) && m===map && S.mode==='setup',apply:result=>{
+          const created=newMap('Локация ' + (c.maps.length + 1),{cols:30,rows:30});created.background=result;
+          c.maps.push(created);c.meta.activeMapId=created.id;c.saveMaps();c.saveMeta();setMap(created);m2.close();toast('Новая карта создана');
+        }});
+      }}));
+      if (aiAvailable && m.background) aiTools.append(btn('Изменить фон с ИИ',{size:'sm',onClick:async()=>{
+        if (m!==map || S.mode!=='setup') {toast('Откройте эту локацию в режиме настройки карты.',{type:'warn'});return;}
+        if (isGifSource(m.background) && !await confirmDialog({title:'Изменить GIF?',text:'Результат будет статичным изображением. Исходный GIF можно вернуть.',ok:'Продолжить'})) return;
+        openImageAiEditor({read:()=>m.background,exists:()=>c.maps.includes(m) && m===map && S.mode==='setup',write:(result,original)=>{
+          m.originalAiBackground ||= original; m.background=result; c.saveMaps(); renderer.loadBg(); renderer.paint(); emitPlayer(); updateAiTools();
+        }});
+      }}));
+      if (m.originalAiBackground) aiTools.append(btn('Вернуть исходный фон',{size:'sm',onClick:async()=>{
+        if (!await confirmDialog({title:'Вернуть исходный фон?',text:'Изменения изображения, сделанные ИИ, будут отменены.',ok:'Вернуть'})) return;
+        if (!c.maps.includes(m) || m!==map || S.mode!=='setup' || !m.originalAiBackground) return;
+        m.background=m.originalAiBackground; delete m.originalAiBackground; c.saveMaps(); renderer.loadBg(); renderer.paint(); emitPlayer(); updateAiTools();
+      }}));
+    };
+    imageAiStatus().then(status=>{aiAvailable=!!status.editing;aiGenerationAvailable=!!status.generation;if (aiTools.isConnected) updateAiTools();});
+    imageAiSetupStatus().then(status=>{aiSetupAvailable=!!status.available;if(aiTools.isConnected)updateAiTools();});
+    updateAiTools();
     bgI.addEventListener('change', async () => {
       const file = bgI.files?.[0];
       if (!file) return;
       const { imageToDataURL } = await import('../core/util.js');
       const data = await imageToDataURL(file, 2000, 0.85);
       if (isGifSource(data)) {
-        m.background=data; m.bgScale=0; m.bgCellPx=0; m.bgOffsetX=0; m.bgOffsetY=0;
-        c.saveMaps(); renderer.loadBg(); renderer.paint();
+        m.background=data; delete m.originalAiBackground; m.bgScale=0; m.bgCellPx=0; m.bgOffsetX=0; m.bgOffsetY=0;
+        c.saveMaps(); renderer.loadBg(); renderer.paint(); updateAiTools();
         if(file.size>3*1024*1024)toast('Большой GIF может замедлить карту и передачу игрокам.',{type:'warn'});
         return;
       }
@@ -3438,9 +3478,9 @@ export function renderMap(view, header) {
         const cv = document.createElement('canvas');
         cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
         cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
-        m.background = cv.toDataURL('image/jpeg', 0.82);
+        m.background = cv.toDataURL('image/jpeg', 0.82); delete m.originalAiBackground;
         m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0;
-        c.saveMaps(); renderer.loadBg(); renderer.paint();
+        c.saveMaps(); renderer.loadBg(); renderer.paint(); updateAiTools();
       };
       img.src = data;
     });
@@ -3451,13 +3491,13 @@ export function renderMap(view, header) {
     ], '');
 
     const gallery = el('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: '6px' } },
-      ...['street', 'alley', 'sewer'].map((id,i)=>{const src=`assets/img/encounters/${id==='street'?'city-street':id}.jpg`;return el('img',{src,title:['Городская улица','Подворотня','Канализация'][i],loading:'lazy',style:{width:'100%',height:'52px',objectFit:'cover',borderRadius:'7px',cursor:'pointer',border:'1.5px solid var(--line-soft)'},onclick:()=>{m.background=src;m.bgScale=0;m.bgCellPx=0;m.bgOffsetX=0;m.bgOffsetY=0;c.saveMaps();renderer.loadBg();renderer.paint();toast('Фон выбран');}});}),
+      ...['street', 'alley', 'sewer'].map((id,i)=>{const src=`assets/img/encounters/${id==='street'?'city-street':id}.jpg`;return el('img',{src,title:['Городская улица','Подворотня','Канализация'][i],loading:'lazy',style:{width:'100%',height:'52px',objectFit:'cover',borderRadius:'7px',cursor:'pointer',border:'1.5px solid var(--line-soft)'},onclick:()=>{m.background=src;delete m.originalAiBackground;m.bgScale=0;m.bgCellPx=0;m.bgOffsetX=0;m.bgOffsetY=0;c.saveMaps();renderer.loadBg();renderer.paint();updateAiTools();toast('Фон выбран');}});}),
       ...['forest', 'dungeon', 'cave', 'field', 'house', 'basement'].flatMap(base => [1, 2].map(n => {
         const src = `assets/battlemaps/${base}-${n}.jpg`;
         return el('img', {
           src, title: `${base} ${n}`, loading: 'lazy',
           style: { width: '100%', height: '52px', objectFit: 'cover', borderRadius: '7px', cursor: 'pointer', border: '1.5px solid var(--line-soft)' },
-          onclick: () => { m.background = src; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); renderer.paint(); toast('Фон выбран'); },
+          onclick: () => { m.background = src; delete m.originalAiBackground; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); renderer.paint(); updateAiTools(); toast('Фон выбран'); },
         });
       })),
     );
@@ -3471,10 +3511,11 @@ export function renderMap(view, header) {
         ),
         el('div', { class: 'divider' }),
         el('div', { class: 'kicker' }, 'Фон'),
-        el('div', { class: 'row' }, bgI, bgUrlI, btn('Применить URL', { size: 'sm', onClick: () => { if (bgUrlI.value) { m.background = bgUrlI.value; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); } } })),
+        el('div', { class: 'row' }, bgI, bgUrlI, btn('Применить URL', { size: 'sm', onClick: () => { if (bgUrlI.value) { m.background = bgUrlI.value; delete m.originalAiBackground; m.bgScale = 0; m.bgCellPx = 0; m.bgOffsetX = 0; m.bgOffsetY = 0; c.saveMaps(); renderer.loadBg(); updateAiTools(); } } })),
         gallery,
+        aiTools,
         el('div', { class: 'row' },
-          btn('Удалить фон', { icon: 'x', size: 'sm', onClick: () => { m.background = ''; c.saveMaps(); renderer.loadBg(); renderer.paint(); } }),
+          btn('Удалить фон', { icon: 'x', size: 'sm', onClick: () => { m.background = ''; delete m.originalAiBackground; c.saveMaps(); renderer.loadBg(); renderer.paint(); updateAiTools(); } }),
           btn('Ручная настройка клеток', { icon: 'grid', size: 'sm', onClick: () => { m2.close(); openManualGridFit(m); } }),
           btn('Подогнать сетку по фону', { icon: 'grid', size: 'sm', onClick: () => { m2.close(); openGridFit(m); } }),
         ),

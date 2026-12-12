@@ -16,6 +16,8 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
 import { assistantRequest, isAssistantRequestLocal, pullRecommendedModel, checkOllama, hasRecommendedModel, installOllama } from './assistant-gateway.mjs';
+import { createImageAiGateway } from './image-ai-gateway.mjs';
+import { createImageModelSetup } from './image-model-setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -37,6 +39,24 @@ const HOST_MODE = flag('--host');
 const STOP_FLAG = (flag('--stop-flag') && ARGV[ARGV.indexOf('--stop-flag') + 1]) || '';
 const MAX_PLAYERS = LIMITS.players;
 const BODY_CAP = LIMITS.bodyBytes;
+// Disabled unless trusted local process configuration provides paths. There is
+// no browser-supplied model path and no model download from this endpoint.
+const IMAGE_ENGINE=process.env.EMBERKEEPER_IMAGE_ENGINE;
+const IMAGE_GENERATION_MODEL=process.env.EMBERKEEPER_IMAGE_MODEL;
+const IMAGE_EDIT_MODEL=process.env.EMBERKEEPER_IMAGE_EDIT_MODEL;
+let IMAGE_AI = createImageAiGateway({executable:IMAGE_ENGINE,generationModel:IMAGE_GENERATION_MODEL,editingModel:IMAGE_EDIT_MODEL});
+// Explicit experimental opt-in only. The default build does not download AI
+// assets or present an unfinished installer. Browser input never picks paths.
+const IMAGE_SETUP = process.env.EMBERKEEPER_EXPERIMENTAL_IMAGE_SETUP === '1' && path.isAbsolute(IMAGE_ENGINE || '')
+  ? createImageModelSetup({directory:path.join(os.homedir(),'.emberkeeper','image-models')}) : null;
+let preparedEditingPath=null;
+async function activatePreparedImageModel() {
+  if (!IMAGE_SETUP || IMAGE_EDIT_MODEL) return;
+  const prepared=await IMAGE_SETUP.modelPath();
+  if(prepared && prepared!==preparedEditingPath) {
+    if (IMAGE_AI.setEditingModel(prepared)) preparedEditingPath=prepared;
+  }
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -94,6 +114,44 @@ const server = http.createServer((req, res) => {
       });
       req.on('end', () => {
         if (over) return;
+        if (['/api/image-ai/setup/status','/api/image-ai/setup/install'].includes(url.pathname)) {
+          res.setHeader('cache-control','no-store');
+          if (!HOST_MODE || !isAssistantRequestLocal(req)) {res.writeHead(403,{'content-type':'application/json'});res.end(JSON.stringify({error:'Доступно только в локальном окне мастера.'}));return;}
+          if(body!=='{}') {res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({error:'Некорректный запрос.'}));return;}
+          const isStatus=url.pathname.endsWith('/status');
+          if (!IMAGE_SETUP) {res.writeHead(isStatus?200:403,{'content-type':'application/json'});res.end(JSON.stringify(isStatus?{available:false}:{error:'Экспериментальная установка недоступна.'}));return;}
+          if(isStatus) {
+            Promise.all([IMAGE_SETUP.status(),fs.promises.stat(IMAGE_ENGINE).then(s=>s.isFile()).catch(()=>false)])
+              .then(([state,engineReady])=>{if(!res.destroyed){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({...state,available:engineReady}));}})
+              .catch(()=>{if(!res.destroyed){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({error:'Не удалось проверить модель.'}));}});
+            return;
+          }
+          fs.promises.stat(IMAGE_ENGINE).then(info=>{
+            if(!info.isFile())throw new Error('Движок недоступен.');
+            if(res.destroyed)return;
+            const controller=new AbortController();res.on('close',()=>{if(!res.writableEnded)controller.abort();});
+            res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','x-content-type-options':'nosniff'});
+            let last=0;
+            const send=event=>{if(!res.destroyed)res.write(JSON.stringify(event)+'\n');};
+            IMAGE_SETUP.install({signal:controller.signal,onProgress:event=>{const now=Date.now();if(event.phase!=='download'||event.received===event.total||now-last>=250){last=now;send(event);}}})
+              .then(async()=>{await activatePreparedImageModel();send({phase:'done'});if(!res.destroyed)res.end();})
+              .catch(error=>{send({error:String(error.message||'Не удалось установить модель.')});if(!res.destroyed)res.end();});
+          }).catch(()=>{if(!res.destroyed){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Движок недоступен.'}));}});
+          return;
+        }
+        if (['/api/image-ai/status','/api/image-ai/generate','/api/image-ai/edit'].includes(url.pathname)) {
+          res.setHeader('cache-control','no-store');
+          res.setHeader('content-type','application/json; charset=utf-8');
+          if (!HOST_MODE || !isAssistantRequestLocal(req)) {res.writeHead(403);res.end(JSON.stringify({error:'Доступно только в локальном окне мастера.'}));return;}
+          let data;
+          try {data=JSON.parse(body);} catch {res.writeHead(400);res.end(JSON.stringify({error:'Некорректный запрос.'}));return;}
+          const action=url.pathname.split('/').at(-1);
+          const controller=new AbortController();
+          res.on('close',()=>{if(!res.writableEnded)controller.abort();});
+          const job=activatePreparedImageModel().then(()=>action==='status' ? (body==='{}' ? IMAGE_AI.status() : Promise.reject(new Error('Некорректный запрос.'))) : IMAGE_AI.request(action,data,controller.signal));
+          job.then(result=>{if(!res.destroyed){res.writeHead(200);res.end(JSON.stringify(result));}}).catch(()=>{if(!res.destroyed){res.writeHead(400);res.end(JSON.stringify({error:'Не удалось выполнить операцию. Проверьте доступность модели и параметры.'}));}});
+          return;
+        }
         if (url.pathname === '/api/assistant/runtime/status' || url.pathname === '/api/assistant/runtime/install') {
           res.setHeader('cache-control', 'no-store');
           if (!isAssistantRequestLocal(req)) { res.writeHead(403, {'content-type':'application/json'}); res.end(JSON.stringify({error:'Доступно только в локальном окне мастера.'})); return; }

@@ -35,7 +35,7 @@ const GLOBALS = new Set([
   'devicePixelRatio', 'innerWidth', 'innerHeight', 'scrollTo', 'open', 'close', 'self', 'globalThis', 'global',
   'process', 'module', 'exports', 'require', '__dirname', '__filename', 'arguments', 'undefined', 'NaN',
   'Infinity', 'caches', 'Response', 'Notification', 'ClipboardItem', 'CanvasRenderingContext2D', 'OffscreenCanvas',
-  'Uint8Array', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array', 'Float32Array', 'Float64Array',
+  'Uint8Array', 'Uint8ClampedArray', 'Uint16Array', 'Uint32Array', 'Int8Array', 'Int16Array', 'Int32Array', 'Float32Array', 'Float64Array',
   'ArrayBuffer', 'DataView', 'Set', 'WeakRef', 'FinalizationRegistry', 'AudioContext', 'ImageData', 'Path2D',
   'FontFace', 'CSS', 'Option', 'ImageBitmap', 'createImageBitmap', 'reportError', 'addEventListener',
   'removeEventListener', 'postMessage', 'onmessage', 'fetch', 'XMLHttpRequest', 'Worker', 'SharedWorker',

@@ -39,7 +39,7 @@ function wsConnect(pathname) {
     req.on('error', reject);
     req.on('response', (res) => reject(new Error('ответ ' + res.statusCode + ' вместо upgrade')));
     req.end();
-    req.on('upgrade', (_res, socket) => {
+    req.on('upgrade', (_res, socket, head) => {
       const messages = [];
       const listeners = [];
       let buf = Buffer.alloc(0);
@@ -100,6 +100,8 @@ function wsConnect(pathname) {
         clear() { messages.length = 0; },
         close() { try { socket.destroy(); } catch { } },
       };
+      // Node may deliver the first WebSocket frames in the HTTP upgrade head.
+      if (head.length) socket.unshift(head);
       resolve(api);
     });
   });

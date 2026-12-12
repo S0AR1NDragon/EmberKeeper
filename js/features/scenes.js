@@ -4,9 +4,11 @@
 
 import { el, icon, uid, deepClone, imageToDataURL, isGifSource } from '../core/util.js';
 import { sceneImage, sceneTextStyle, sceneThumbnail } from '../core/scene-image.js';
+import { createImageEditPreview } from '../core/image-edit.js';
 import { importPptx, MAX_PPTX_BYTES } from '../core/pptx-import.js';
 import { SCENE_WIDTH, SCENE_HEIGHT, sceneDrawingLayer, sceneStrokePath, eraseStrokeAt, appendStrokePoint } from '../core/drawings.js';
 import { openSceneCutout } from './scene-cutout.js';
+import { imageAiStatus, openImageAiEditor } from './image-ai-editor.js';
 import { assistantEnabled } from '../core/assistant-state.js';
 import { openAssistantChat } from './assistant.js';
 import { btn, iconBtn, openModal, confirmDialog, field, input, textarea, select, emptyState, contextMenu, toastErr, toastWarn, promptDialog } from '../core/ui.js';
@@ -199,6 +201,15 @@ export function renderScenes(view, header) {
     return stage;
   }
 
+  async function editSceneImage(s, item = null) {
+    const read=()=>item ? item.src : s.image;
+    if (isGifSource(read()) && !await confirmDialog({title:'Изменить GIF?',text:'Результат будет статичным изображением. Оригинальный GIF можно будет вернуть.',ok:'Продолжить'})) return;
+    openImageAiEditor({read,exists:()=>c.scenes.includes(s) && (!item || (s.elements||[]).includes(item)),write:(result,original)=>{
+      if(item){item.originalSrc ||= original;item.src=result;}else{s.originalImage ||= original;s.image=result;}
+      c.saveScenes();drawStage();drawEditor();
+    }});
+  }
+
   function drawEditor() {
     const s = cur();
     if (!s) { editorHost.replaceChildren(); return; }
@@ -211,6 +222,7 @@ export function renderScenes(view, header) {
       const f = imgInput.files?.[0];
       if (!f) return;
       s.image = await imageToDataURL(f, 1600, 0.85);
+      delete s.originalImage;
       if(isGifSource(s.image) && f.size>3*1024*1024)toastWarn('Большой GIF может замедлить передачу игрокам; размер всей кампании для LAN ограничен.');
       c.saveScenes(); drawStage(); drawList();
     });
@@ -228,15 +240,18 @@ export function renderScenes(view, header) {
           btn('＋ Картинка',{size:'sm',onClick:()=>addImage.click()}),addImage,
           btn('＋ Текст',{size:'sm',onClick:()=>{const item={kind:'text',x:10,y:35,w:45,h:20,text:'Новый текст',size:4,color:'#f3e8d6'};(s.elements ||= []).push(item);state.selected=item;state.drawTool='select';update();drawEditor();}}),
           el('label',{class:'tiny'},'Цвет фона ',el('input',{type:'color',value:s.backgroundColor||'#050403',oninput:e=>{s.backgroundColor=e.target.value;update();}})),
-          s.image?btn('Убрать фон',{size:'sm',onClick:()=>{s.image='';update();drawList();drawEditor();}}):null),
+          s.image&&state.aiEdit?btn('Изменить фон с ИИ',{size:'sm',onClick:()=>editSceneImage(s)}):null,
+          s.originalImage?btn('Вернуть фон',{size:'sm',onClick:()=>{s.image=s.originalImage;delete s.originalImage;update();drawEditor();}}):null,
+          s.image?btn('Убрать фон',{size:'sm',onClick:()=>{s.image='';delete s.originalImage;update();drawList();drawEditor();}}):null),
         el('p',{class:'tiny muted'},'Перетащите элемент, в том числе за край кадра. Игрокам видна только часть внутри рамки. Положение можно поправить в настройках выбранного элемента.'),
         selected ? el('div',{class:'stack-2 scene-selected'},
           el('div',{class:'row tight scene-wrap'},el('b',{},selected.kind==='image'?'Картинка':'Текст'),
             btn('Ниже',{size:'sm',onClick:()=>moveLayer(-1)}),btn('Выше',{size:'sm',onClick:()=>moveLayer(1)}),
             btn('Дублировать',{size:'sm',onClick:()=>{const copy=deepClone(selected);copy.x=Math.min(400,copy.x+3);copy.y=Math.min(400,copy.y+3);s.elements.push(copy);state.selected=copy;update();drawEditor();}}),
             btn('Удалить',{size:'sm',cls:'danger',onClick:()=>{s.elements.splice(s.elements.indexOf(selected),1);state.selected=null;update();drawEditor();}}),
+            selected.kind==='image'&&selected.src&&state.aiEdit?btn('Изменить с ИИ',{size:'sm',onClick:()=>editSceneImage(s,selected)}):null,
             selected.kind==='image'&&selected.originalSrc?btn('Вернуть оригинал',{size:'sm',onClick:()=>{selected.src=selected.originalSrc;delete selected.originalSrc;update();drawEditor();}}):null,
-            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:async()=>{if(isGifSource(selected.src) && !await confirmDialog({title:'Удалить фон GIF?',text:'Вырезка сохранит только один кадр. Оригинальный GIF можно будет вернуть.',ok:'Продолжить'}))return;openSceneCutout(selected.src,result=>{selected.originalSrc ||= selected.src;selected.src=result;update();drawEditor();},selected.originalSrc || selected.src);}}):null),
+            selected.kind==='image'&&selected.src?btn('Удалить фон',{size:'sm',onClick:async()=>{if(isGifSource(selected.src) && !await confirmDialog({title:'Удалить фон GIF?',text:'Вырезка сохранит только один кадр. Оригинальный GIF можно будет вернуть.',ok:'Продолжить'}))return;const preview=createImageEditPreview({read:()=>selected.src,exists:()=>c.scenes.includes(s)&&(s.elements||[]).includes(selected),write:(result,original)=>{selected.originalSrc ||= original;selected.src=result;c.saveScenes();drawStage();drawEditor();}});openSceneCutout(preview.original,result=>{try{preview.setCandidate(result);preview.apply();}catch(error){toastWarn(error.message);}},selected.originalSrc || selected.src);}}):null),
           selected.kind==='text'?field('Текст',textarea(selected.text||'',{rows:2,oninput:e=>{selected.text=e.target.value;update();}})):null,
           el('div',{class:'row tight scene-wrap'},
             ...[['x','X, %'],['y','Y, %'],['w','Ширина, %'],['h','Высота, %']].map(([key,label])=>field(label,input(String(selected[key] ?? 0),{type:'number',step:'1','aria-label':label,onchange:e=>{const n=Number(e.target.value);if(Number.isFinite(n)){selected[key]=key==='w'||key==='h'?Math.max(2,Math.min(400,n)):Math.max(-400,Math.min(400,n));e.target.value=String(selected[key]);update();}}}))),
@@ -337,6 +352,8 @@ export function renderScenes(view, header) {
     header.navigate('table', { mode: 'scene', id: s.id });
   }
 
+  let alive=true;
   drawPresentationPicker(); drawList(); revealSelectedScene(); drawStage(); drawEditor();
-  return { destroy() {} };
+  imageAiStatus().then(status=>{if(alive && status.editing){state.aiEdit=true;drawEditor();}});
+  return { destroy() {alive=false;} };
 }
