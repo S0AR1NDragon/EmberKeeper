@@ -4,7 +4,8 @@ import { createImageEditPreview, imageEditRegion, imageMoveOffset } from '../cor
 
 // Called by the future explicit model-download action; this function itself
 // never starts a network request. Closing or cancelling always means no consent.
-export function confirmImageAiDownload({ sizeText }) {
+export function confirmImageAiDownload({ sizeText, kind = 'editing' }) {
+  if (!['editing','generation'].includes(kind)) throw new Error('Неизвестный тип модели.');
   if (typeof sizeText !== 'string' || !sizeText.trim()) throw new Error('Укажите размер загрузки модели.');
   return new Promise(resolve => {
     let accepted=false;
@@ -16,8 +17,8 @@ export function confirmImageAiDownload({ sizeText }) {
         el('li',{},'От 16 ГБ оперативной памяти и SSD; для установки и временных файлов потребуется дополнительное свободное место.'),
         el('li',{},'Дискретная видеокарта с поддерживаемым ускорением может существенно помочь; совместимость и объём видеопамяти ещё проверяются.')),
       el('p',{class:'tiny muted'},'Это предварительные ориентиры, а не проверенные системные требования или гарантия скорости. Поддержка ускорения зависит от устройства и версии приложения.'),
-      el('p',{},`Размер загрузки модели: ${sizeText}. Для исходного и подготовленного файла потребуется больше 4,3 ГБ свободного места. Понадобится интернет; модель устанавливается отдельно от программы.`),
-      el('p',{},'Модель SD 1.5 Inpainting распространяется по лицензии ',el('a',{href:'https://huggingface.co/spaces/CompVis/stable-diffusion-license',target:'_blank',rel:'noopener noreferrer'},'CreativeML OpenRAIL-M'),'. Ознакомьтесь с ограничениями использования перед загрузкой.'),
+      el('p',{},kind==='generation' ? `Модель для создания карт с нуля: размер загрузки ${sizeText}. Потребуется не менее 4,3 ГБ свободного места. Понадобится интернет; модель устанавливается отдельно от программы и от модели редактирования.` : `Модель для редактирования изображений: размер загрузки ${sizeText}. Для исходного и подготовленного файла потребуется больше 4,3 ГБ свободного места. Понадобится интернет; модель устанавливается отдельно от программы.`),
+      el('p',{},kind==='generation'?'Модель SD 1.5 распространяется по лицензии ':'Модель SD 1.5 Inpainting распространяется по лицензии ',el('a',{href:'https://huggingface.co/spaces/CompVis/stable-diffusion-license',target:'_blank',rel:'noopener noreferrer'},'CreativeML OpenRAIL-M'),'. Ознакомьтесь с ограничениями использования перед загрузкой.'),
       el('p',{},'Загрузка начнётся только после подтверждения.'));
     const modal=openModal({title:'Скачать модель для ИИ?',sub:'Проверьте требования перед загрузкой',body,
       foot:[btn('Отмена',{onClick:()=>modal.close()}),btn('Скачать модель',{cls:'primary',onClick:()=>{accepted=true;modal.close();}})],
@@ -34,17 +35,19 @@ export async function imageAiStatus() {
   } catch {return {editing:false};}
 }
 
-export async function imageAiSetupStatus() {
+export async function imageAiSetupStatus(kind='editing') {
+  if (!['editing','generation'].includes(kind)) throw new Error('Неизвестный тип модели.');
   try {
-    const res=await fetch('/api/image-ai/setup/status',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
+    const res=await fetch(kind==='generation'?'/api/image-ai/setup/generation/status':'/api/image-ai/setup/status',{method:'POST',headers:{'content-type':'application/json'},body:'{}'});
     return res.ok ? await res.json() : {available:false};
   } catch {return {available:false};}
 }
 
 // Only call after the explicit consent modal. Cancelling aborts the HTTP request;
 // the server aborts its download and deletes any partial temporary files.
-export async function downloadImageAiModel({signal,onProgress=()=>{}}={}) {
-  const res=await fetch('/api/image-ai/setup/install',{method:'POST',headers:{'content-type':'application/json'},body:'{}',signal});
+export async function downloadImageAiModel({signal,onProgress=()=>{},kind='editing'}={}) {
+  if (!['editing','generation'].includes(kind)) throw new Error('Неизвестный тип модели.');
+  const res=await fetch(kind==='generation'?'/api/image-ai/setup/generation/install':'/api/image-ai/setup/install',{method:'POST',headers:{'content-type':'application/json'},body:'{}',signal});
   if(!res.ok || !res.body) throw new Error('Загрузка модели недоступна.');
   const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',done=false;
   try {
@@ -63,18 +66,18 @@ export async function downloadImageAiModel({signal,onProgress=()=>{}}={}) {
   finally {reader.releaseLock();}
 }
 
-export async function openImageAiSetup({onReady=()=>{},isActive=()=>true}={}) {
-  const state=await imageAiSetupStatus();
+export async function openImageAiSetup({onReady=()=>{},isActive=()=>true,kind='editing'}={}) {
+  const state=await imageAiSetupStatus(kind);
   if(!isActive())return;
   if(!state.available || !Number.isSafeInteger(state.bytes) || state.bytes<1){toastWarn('Установка модели пока недоступна.');return;}
   if(state.installed){onReady();return;}
   if(state.busy){toastWarn('Модель уже загружается.');return;}
-  if(!await confirmImageAiDownload({sizeText:`${(state.bytes/1e9).toFixed(2)} ГБ`}) || !isActive())return;
+  if(!await confirmImageAiDownload({sizeText:`${(state.bytes/1e9).toFixed(2)} ГБ`,kind}) || !isActive())return;
   const controller=new AbortController();let closed=false,complete=false;
   const status=el('div',{role:'status'},'Начинаем загрузку…');
   const modal=openModal({title:'Загрузка модели для ИИ',body:el('div',{class:'stack-2'},status,el('p',{class:'tiny muted'},'При закрытии окна загрузка отменится. Исходная программа и кампании останутся без изменений.')),foot:[btn('Отменить',{onClick:()=>modal.close()})],onClose:()=>{closed=true;if(!complete)controller.abort();}});
   try {
-    await downloadImageAiModel({signal:controller.signal,onProgress:event=>{
+    await downloadImageAiModel({kind,signal:controller.signal,onProgress:event=>{
       if(closed)return;
       if(event.phase==='download' && Number.isFinite(event.total) && event.total>0 && Number.isFinite(event.received))status.textContent=`Загрузка модели: ${Math.min(100,Math.floor(event.received/event.total*100))}% · ${(event.received/1e9).toFixed(2)} из ${(event.total/1e9).toFixed(2)} ГБ.`;
       else if(event.phase==='prepare')status.textContent='Подготавливаем модель к работе…';

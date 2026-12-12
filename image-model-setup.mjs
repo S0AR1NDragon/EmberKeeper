@@ -64,3 +64,41 @@ export function createImageModelSetup({directory, spec=INPAINT_MODEL, fetch:fetc
     },
   };
 }
+
+// Generation needs the ordinary 4-channel checkpoint, not the inpainting
+// checkpoint. This pinned file was tested at its native 512px resolution.
+export const GENERATION_MODEL = Object.freeze({
+  id:'sd15-generation',
+  bytes:4265146304,
+  sha256:'6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa',
+  url:'https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/f03de327dd89b501a01da37fc5240cf4fdba85a1/v1-5-pruned-emaonly.safetensors',
+  allowedHosts:Object.freeze(['huggingface.co','cas-bridge.xethub.hf.co','cdn-lfs.huggingface.co','cdn-lfs-us-1.hf.co']),
+});
+
+// Separate opt-in service: never invoked by status or by launching the app.
+// Inputs are trusted server configuration, never chosen by an HTTP caller.
+export function createImageGenerationSetup({directory, spec=GENERATION_MODEL, fetch:fetchImpl=globalThis.fetch}={}) {
+  if(!path.isAbsolute(directory||'') || !/^[a-z0-9][a-z0-9-]{0,63}$/.test(spec?.id||'')) throw new Error('Некорректные настройки модели генерации.');
+  const installer=createMapModelInstaller({directory,trustedSpecs:{[spec.id]:spec},fetch:fetchImpl});
+  const output=path.join(directory,`${spec.id}.safetensors`);
+  let busy=false, readyPromise=null;
+  async function ready(){
+    readyPromise ||= verify(output,spec.bytes,spec.sha256).catch(error=>{readyPromise=null;throw error;});
+    return readyPromise;
+  }
+  return {
+    async status(){return {installed:await ready(),busy,bytes:spec.bytes};},
+    async modelPath(){return await ready()?output:null;},
+    async install({signal,onProgress}={}){
+      if(busy)throw new Error('Установка модели уже выполняется.');
+      if(signal?.aborted)throw new Error('Установка модели отменена.');
+      busy=true;
+      try {
+        if(await ready())return {path:output,downloaded:false};
+        const result=await installer.install(spec.id,{signal,onProgress:p=>{try{onProgress?.({phase:'download',...p});}catch{}}});
+        readyPromise=Promise.resolve(true);
+        return result;
+      } finally {busy=false;}
+    },
+  };
+}

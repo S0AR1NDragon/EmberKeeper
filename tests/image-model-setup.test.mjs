@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { createImageModelSetup } from '../image-model-setup.mjs';
+import { createImageModelSetup, createImageGenerationSetup } from '../image-model-setup.mjs';
 import { normalizeSafetensorsModel } from '../map-model-conversion.mjs';
 const sha=x=>createHash('sha256').update(x).digest('hex');
 async function fixture(t,fetchFactory) {
@@ -42,4 +42,18 @@ test('повреждённая существующая модель не счи
   const {directory,spec,raw}=await fixture(t);const output=path.join(directory,'test-prepared.safetensors');await writeFile(output,'user data');
   const service=createImageModelSetup({directory,spec,fetch:async()=>new Response(raw)});
   assert.equal((await service.status()).installed,false);await assert.rejects(service.install(),/существует/);assert.equal(await readFile(output,'utf8'),'user data');
+});
+
+
+test('отдельная модель генерации загружается только после запроса и проверяется',async t=>{
+  const directory=await mkdtemp(path.join(tmpdir(),'ek-gen-'));t.after(()=>rm(directory,{recursive:true,force:true}));
+  const raw=Buffer.from('trusted generation weights'),spec={id:'generation-test',url:'https://models.example/generation',allowedHosts:['models.example'],bytes:raw.length,sha256:sha(raw)};let calls=0;
+  const service=createImageGenerationSetup({directory,spec,fetch:async()=>{calls++;return new Response(raw)}});
+  assert.equal((await service.status()).installed,false);assert.equal(calls,0);
+  const result=await service.install();assert.equal(calls,1);assert.deepEqual(await readFile(result.path),raw);assert.equal(await service.modelPath(),result.path);
+  assert.equal((await service.install()).downloaded,false);assert.equal(calls,1);
+  const restarted=createImageGenerationSetup({directory,spec,fetch:async()=>{throw Error('unexpected download')}});
+  assert.equal((await restarted.status()).installed,true);
+  await writeFile(result.path,'corrupt');
+  const fresh=createImageGenerationSetup({directory,spec,fetch:async()=>new Response(raw)});assert.equal((await fresh.status()).installed,false);
 });

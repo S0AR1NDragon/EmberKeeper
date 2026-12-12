@@ -34,9 +34,9 @@ test('запрещает пути клиента, ошибки base64 и пар�
   while (!received) await new Promise(resolve=>setImmediate(resolve));
   assert.equal((await gateway.status()).busy,true);
   await assert.rejects(gateway.request('edit',{prompt:'x'}),/уже выполняется/);
-  assert.equal(gateway.setEditingModel(model),false);
+  assert.equal(gateway.setEditingModel(model),false);assert.equal(gateway.setGenerationModel(model),false);
   unblock();assert.equal((await p).image,Buffer.from('result').toString('base64'));
-  assert.equal(gateway.setEditingModel(model),true);
+  assert.equal(gateway.setEditingModel(model),true);assert.equal(gateway.setGenerationModel(model),true);
   assert.equal((await gateway.status()).busy,false);
   await gateway.request('edit',{prompt:'edit',source:'aA==',mask:'aA=='});
   assert.equal(received.source.toString(),'h');assert.equal(received.mask.toString(),'h');
@@ -52,6 +52,9 @@ test('HTTP доступен только локальному окну, с из�
   const host=`http://127.0.0.1:${port}`,post=(route,body,origin=host)=>fetch(host+'/api/image-ai/'+route,{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify(body)});
   assert.equal((await post('setup/status',{},'https://evil.example')).status,403);
   assert.equal((await post('setup/install',{})).status,403);
+  assert.equal((await post('setup/generation/status',{},'https://evil.example')).status,403);
+  assert.equal((await post('setup/generation/install',{})).status,403);
+  assert.deepEqual(await (await post('setup/generation/status',{})).json(),{available:false});
   assert.deepEqual(await (await post('setup/status',{})).json(),{available:false});
   assert.equal((await post('status',{},'https://evil.example')).status,403);
   assert.equal((await post('status',{},`http://localhost:${port}`)).status,403);
@@ -72,6 +75,8 @@ test('реальный HTTP отменяет загрузку модели и у
   const host=`http://127.0.0.1:${port}`,headers={'content-type':'application/json',origin:host};
   const status=async()=>await(await fetch(host+'/api/image-ai/setup/status',{method:'POST',headers,body:'{}'})).json();
   assert.equal((await status()).available,true);
+  const generationStatus=await (await fetch(host+'/api/image-ai/setup/generation/status',{method:'POST',headers,body:'{}'})).json();
+  assert.equal(generationStatus.available,true);assert.equal(generationStatus.installed,false);assert.equal(generationStatus.bytes,4265146304);
   const controller=new AbortController(),res=await fetch(host+'/api/image-ai/setup/install',{method:'POST',headers,body:'{}',signal:controller.signal});assert.equal(res.status,200);
   const reader=res.body.getReader(),decoder=new TextDecoder();let buffer='',received=0;
   while(!received) {const part=await reader.read();assert.equal(part.done,false);buffer+=decoder.decode(part.value,{stream:true});let n;while((n=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,n);buffer=buffer.slice(n+1);const event=JSON.parse(line);if(event.error)throw Error(event.error);if(event.received>0){received=event.received;break;}}}

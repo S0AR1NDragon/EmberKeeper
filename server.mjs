@@ -17,7 +17,7 @@ import { createHash } from 'node:crypto';
 import { Room, LIMITS, randomCode } from './server-room.mjs';
 import { assistantRequest, isAssistantRequestLocal, pullRecommendedModel, checkOllama, hasRecommendedModel, installOllama } from './assistant-gateway.mjs';
 import { createImageAiGateway } from './image-ai-gateway.mjs';
-import { createImageModelSetup } from './image-model-setup.mjs';
+import { createImageModelSetup, createImageGenerationSetup } from './image-model-setup.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -49,13 +49,13 @@ let IMAGE_AI = createImageAiGateway({executable:IMAGE_ENGINE,generationModel:IMA
 // assets or present an unfinished installer. Browser input never picks paths.
 const IMAGE_SETUP = process.env.EMBERKEEPER_EXPERIMENTAL_IMAGE_SETUP === '1' && path.isAbsolute(IMAGE_ENGINE || '')
   ? createImageModelSetup({directory:path.join(os.homedir(),'.emberkeeper','image-models')}) : null;
-let preparedEditingPath=null;
+const IMAGE_GENERATION_SETUP = IMAGE_SETUP ? createImageGenerationSetup({directory:path.join(os.homedir(),'.emberkeeper','image-models')}) : null;
+let preparedEditingPath=null,preparedGenerationPath=null;
 async function activatePreparedImageModel() {
-  if (!IMAGE_SETUP || IMAGE_EDIT_MODEL) return;
-  const prepared=await IMAGE_SETUP.modelPath();
-  if(prepared && prepared!==preparedEditingPath) {
-    if (IMAGE_AI.setEditingModel(prepared)) preparedEditingPath=prepared;
-  }
+  if (!IMAGE_SETUP) return;
+  const [prepared,generated]=await Promise.all([IMAGE_EDIT_MODEL?null:IMAGE_SETUP.modelPath(),IMAGE_GENERATION_MODEL?null:IMAGE_GENERATION_SETUP.modelPath()]);
+  if(prepared && prepared!==preparedEditingPath && IMAGE_AI.setEditingModel(prepared)) preparedEditingPath=prepared;
+  if(generated && generated!==preparedGenerationPath && IMAGE_AI.setGenerationModel(generated)) preparedGenerationPath=generated;
 }
 
 const MIME = {
@@ -114,14 +114,15 @@ const server = http.createServer((req, res) => {
       });
       req.on('end', () => {
         if (over) return;
-        if (['/api/image-ai/setup/status','/api/image-ai/setup/install'].includes(url.pathname)) {
+        if (['/api/image-ai/setup/status','/api/image-ai/setup/install','/api/image-ai/setup/generation/status','/api/image-ai/setup/generation/install'].includes(url.pathname)) {
           res.setHeader('cache-control','no-store');
           if (!HOST_MODE || !isAssistantRequestLocal(req)) {res.writeHead(403,{'content-type':'application/json'});res.end(JSON.stringify({error:'Доступно только в локальном окне мастера.'}));return;}
           if(body!=='{}') {res.writeHead(400,{'content-type':'application/json'});res.end(JSON.stringify({error:'Некорректный запрос.'}));return;}
           const isStatus=url.pathname.endsWith('/status');
-          if (!IMAGE_SETUP) {res.writeHead(isStatus?200:403,{'content-type':'application/json'});res.end(JSON.stringify(isStatus?{available:false}:{error:'Экспериментальная установка недоступна.'}));return;}
+          const setup=url.pathname.includes('/generation/') ? IMAGE_GENERATION_SETUP : IMAGE_SETUP;
+          if (!setup) {res.writeHead(isStatus?200:403,{'content-type':'application/json'});res.end(JSON.stringify(isStatus?{available:false}:{error:'Экспериментальная установка недоступна.'}));return;}
           if(isStatus) {
-            Promise.all([IMAGE_SETUP.status(),fs.promises.stat(IMAGE_ENGINE).then(s=>s.isFile()).catch(()=>false)])
+            Promise.all([setup.status(),fs.promises.stat(IMAGE_ENGINE).then(s=>s.isFile()).catch(()=>false)])
               .then(([state,engineReady])=>{if(!res.destroyed){res.writeHead(200,{'content-type':'application/json'});res.end(JSON.stringify({...state,available:engineReady}));}})
               .catch(()=>{if(!res.destroyed){res.writeHead(500,{'content-type':'application/json'});res.end(JSON.stringify({error:'Не удалось проверить модель.'}));}});
             return;
@@ -133,7 +134,7 @@ const server = http.createServer((req, res) => {
             res.writeHead(200,{'content-type':'application/x-ndjson; charset=utf-8','x-content-type-options':'nosniff'});
             let last=0;
             const send=event=>{if(!res.destroyed)res.write(JSON.stringify(event)+'\n');};
-            IMAGE_SETUP.install({signal:controller.signal,onProgress:event=>{const now=Date.now();if(event.phase!=='download'||event.received===event.total||now-last>=250){last=now;send(event);}}})
+            setup.install({signal:controller.signal,onProgress:event=>{const now=Date.now();if(event.phase!=='download'||event.received===event.total||now-last>=250){last=now;send(event);}}})
               .then(async()=>{await activatePreparedImageModel();send({phase:'done'});if(!res.destroyed)res.end();})
               .catch(error=>{send({error:String(error.message||'Не удалось установить модель.')});if(!res.destroyed)res.end();});
           }).catch(()=>{if(!res.destroyed){res.writeHead(503,{'content-type':'application/json'});res.end(JSON.stringify({error:'Движок недоступен.'}));}});

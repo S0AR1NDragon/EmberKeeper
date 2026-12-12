@@ -77,6 +77,10 @@ test('предупреждение перед загрузкой требует 
     await job; assert.equal(downloads,0);
     job=flow(); [...document.querySelectorAll('button')].find(b=>b.textContent==='Скачать модель').click();
     await job; assert.equal(downloads,1);
+    job=confirmImageAiDownload({sizeText:'4,27 ГБ',kind:'generation'});
+    assert.match(document.body.textContent,/создания карт с нуля/);assert.match(document.body.textContent,/4,27 ГБ/);
+    [...document.querySelectorAll('button')].find(b=>b.textContent==='Отмена').click();assert.equal(await job,false);
+    assert.throws(()=>confirmImageAiDownload({sizeText:'1',kind:'other'}),/тип модели/);
     assert.throws(()=>confirmImageAiDownload({sizeText:''}),/размер/);
   } finally {globalThis.document=oldDocument;globalThis.requestAnimationFrame=oldRaf;dom.window.close();}
 });
@@ -87,6 +91,8 @@ test('загрузка модели обрабатывает прогресс и
   try {
     globalThis.fetch=async(url,opts)=>{calls++;assert.equal(url,'/api/image-ai/setup/install');assert.equal(opts.body,'{}');return new Response('{"phase":"download","received":5,"total":10}\n{"phase":"prepare"}\n{"phase":"done"}\n');};
     const events=[];await downloadImageAiModel({onProgress:e=>events.push(e.phase)});assert.equal(calls,1);assert.deepEqual(events,['download','prepare']);
+    globalThis.fetch=async(url)=>{assert.equal(url,'/api/image-ai/setup/generation/install');return new Response('{\"phase\":\"done\"}\n');};
+    await downloadImageAiModel({kind:'generation'});
     globalThis.fetch=async()=>new Response('{"phase":"download","received":5,"total":10}\n');
     await assert.rejects(downloadImageAiModel(),/не завершена/);
     globalThis.fetch=async()=>new Response('{"error":"Ошибка загрузки"}\n');

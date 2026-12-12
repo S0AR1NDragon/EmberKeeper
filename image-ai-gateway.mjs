@@ -18,9 +18,9 @@ async function fileReady(file) {
 export function createImageAiGateway({ executable, generationModel, editingModel, makeRuntime = options => createMapDiffusionRuntime(options) } = {}) {
   // These values come only from the process environment/package, not requests.
   const engine = typeof executable === 'string' && path.isAbsolute(executable) ? executable : null;
-  const gen = typeof generationModel === 'string' && path.isAbsolute(generationModel) ? generationModel : null;
+  let gen = typeof generationModel === 'string' && path.isAbsolute(generationModel) ? generationModel : null;
   let edit = typeof editingModel === 'string' && path.isAbsolute(editingModel) ? editingModel : null;
-  const generation = engine && gen ? makeRuntime({executable:engine,model:gen}) : null;
+  let generation = engine && gen ? makeRuntime({executable:engine,model:gen}) : null;
   let editing = engine && edit ? makeRuntime({executable:engine,model:edit}) : null;
   let busy = false;
   async function status() {
@@ -46,10 +46,15 @@ export function createImageAiGateway({ executable, generationModel, editingModel
       return {image:image.toString('base64')};
     } finally {busy=false;}
   }
+  function setGenerationModel(model) {
+    if (busy) return false;
+    if (!engine || typeof model!=='string' || !path.isAbsolute(model)) throw new Error('Некорректный путь модели.');
+    gen=model; generation=makeRuntime({executable:engine,model:gen}); return true;
+  }
   function setEditingModel(model) {
     if (busy) return false;
     if (!engine || typeof model!=='string' || !path.isAbsolute(model)) throw new Error('Некорректный путь модели.');
     edit=model; editing=makeRuntime({executable:engine,model:edit}); return true;
   }
-  return {status,request,setEditingModel};
+  return {status,request,setEditingModel,setGenerationModel};
 }

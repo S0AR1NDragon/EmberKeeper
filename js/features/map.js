@@ -3430,10 +3430,13 @@ export function renderMap(view, header) {
     const bgI = el('input', { type: 'file', accept: 'image/*', class: 'input', style: { padding: '5px' } });
     const bgUrlI = input('', { placeholder: 'или URL картинки' });
     const aiTools=el('div',{class:'row tight'});
-    let aiAvailable=false, aiGenerationAvailable=false, aiSetupAvailable=false;
+    let aiAvailable=false, aiGenerationAvailable=false, aiSetupAvailable=false, aiGenerationSetupAvailable=false;
     const updateAiTools=()=>{
       aiTools.replaceChildren();
       if (aiSetupAvailable && !aiAvailable) aiTools.append(btn('Скачать модель для ИИ',{size:'sm',onClick:()=>openImageAiSetup({isActive:()=>aiTools.isConnected && App.c===c,onReady:()=>{
+        imageAiStatus().then(status=>{aiAvailable=!!status.editing;aiGenerationAvailable=!!status.generation;if(aiTools.isConnected)updateAiTools();});
+      }})}));
+      if (aiGenerationSetupAvailable && !aiGenerationAvailable) aiTools.append(btn('Скачать модель создания карт',{size:'sm',onClick:()=>openImageAiSetup({kind:'generation',isActive:()=>aiTools.isConnected && App.c===c,onReady:()=>{
         imageAiStatus().then(status=>{aiAvailable=!!status.editing;aiGenerationAvailable=!!status.generation;if(aiTools.isConnected)updateAiTools();});
       }})}));
       if (aiGenerationAvailable) aiTools.append(btn('Создать карту с ИИ',{size:'sm',onClick:()=>{
@@ -3458,6 +3461,7 @@ export function renderMap(view, header) {
     };
     imageAiStatus().then(status=>{aiAvailable=!!status.editing;aiGenerationAvailable=!!status.generation;if (aiTools.isConnected) updateAiTools();});
     imageAiSetupStatus().then(status=>{aiSetupAvailable=!!status.available;if(aiTools.isConnected)updateAiTools();});
+    imageAiSetupStatus('generation').then(status=>{aiGenerationSetupAvailable=!!status.available;if(aiTools.isConnected)updateAiTools();});
     updateAiTools();
     bgI.addEventListener('change', async () => {
       const file = bgI.files?.[0];
