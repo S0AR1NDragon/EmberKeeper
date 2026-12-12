@@ -146,22 +146,6 @@ jobs:
             node tools/image-ai-generation-probe.mjs --engine $enginePath --model $model --output "$dir/result.png"
             if ($LASTEXITCODE -ne 0) { throw "Text-to-image inference failed ($LASTEXITCODE)" }
           } finally { Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue }
-      - name: Encode diagnostic preview for restricted environments
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          $dir=(Resolve-Path 'dist/generation-probe').Path
-          $image=[System.Drawing.Image]::FromFile((Join-Path $dir 'result.png'))
-          try {
-            $thumbnail=New-Object System.Drawing.Bitmap($image, 256, 256)
-            try { $thumbnail.Save((Join-Path $dir 'preview.jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg) } finally { $thumbnail.Dispose() }
-          } finally { $image.Dispose() }
-          $encoded=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $dir 'preview.jpg')))
-          $sequence=0
-          for($offset=0;$offset -lt $encoded.Length;$offset+=3000) {
-            $part=$encoded.Substring($offset,[Math]::Min(3000,$encoded.Length-$offset))
-            Write-Host "::notice title=AI_PREVIEW_${sequence}::$part"
-            $sequence++
-          }
       - name: Save generated diagnostic (never model weights)
         if: success()
         uses: actions/upload-artifact@v4
