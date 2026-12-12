@@ -1,7 +1,7 @@
 name: Image AI Windows compatibility probe
 
-# Manual, isolated experiment: never packages or publishes weights. The
-# optional 2.13 GB download happens only when explicitly requested by a human.
+# Isolated experiment: never packages or publishes weights. This temporary
+# branch push trigger runs the text-to-image probe; manual runs can request both.
 on:
   push:
     branches: ['arena/31ed79ae-emberkeeper']
@@ -62,8 +62,8 @@ jobs:
             if (-not $help.Contains($option)) { throw "CPU engine help is missing $option" }
           }
           Write-Host 'Pinned Windows CPU engine starts and exposes the expected options.'
-      - name: Real-model inference on a map
-        if: ${{ github.event_name == 'push' || inputs.real_model }}
+      - name: Optional real-model inference on a map
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_model }}
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = (Resolve-Path 'dist/image-ai-probe').Path
@@ -94,7 +94,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Real model inference failed ($LASTEXITCODE)" }
           } finally { Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue }
       - name: Save diagnostic image (never model weights)
-        if: ${{ (github.event_name == 'push' || inputs.real_model) && success() }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_model && success() }}
         uses: actions/upload-artifact@v4
         with:
           name: image-ai-windows-diagnostic
@@ -108,4 +108,68 @@ jobs:
           name: image-ai-windows-probe
           path: dist/image-ai-probe/engine-help.txt
           if-no-files-found: ignore
+          retention-days: 7
+
+  windows-generation-probe:
+    name: Windows text-to-image model experiment
+    if: ${{ github.event_name == 'push' || inputs.real_model }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download and verify pinned CPU engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Path dist/generation-probe -Force | Out-Null
+          $archive='sd-master-9e2415c-bin-win-cpu-x64.zip'
+          gh release download master-1221-9e2415c --repo leejet/stable-diffusion.cpp --pattern $archive --dir dist/generation-probe
+          if ($LASTEXITCODE -ne 0) { throw 'Engine download failed' }
+          $zip=Join-Path 'dist/generation-probe' $archive
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne '26b0f5d6f8c3c76be01638011837bbcf0a5a6c60036287ce265f374f49bb649b') { throw 'Engine hash mismatch' }
+          Expand-Archive -LiteralPath $zip -DestinationPath dist/generation-probe/engine
+      - name: Download pinned text-to-image model and generate sample
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir=(Resolve-Path 'dist/generation-probe').Path
+          $engine=@(Get-ChildItem -LiteralPath "$dir/engine" -Filter sd-cli.exe -File -Recurse)
+          if ($engine.Count -ne 1) { throw 'Pinned engine not found' }
+          $enginePath=$engine[0].FullName
+          $model=Join-Path $dir 'generation-model.safetensors'
+          $url='https://huggingface.co/stable-diffusion-v1-5/stable-diffusion-v1-5/resolve/f03de327dd89b501a01da37fc5240cf4fdba85a1/v1-5-pruned-emaonly.safetensors'
+          Write-Host 'Downloading 4.27 GB text-to-image model for the diagnostic run; no weights will be uploaded.'
+          curl.exe --fail --location --retry 2 --connect-timeout 30 --output $model $url
+          if ($LASTEXITCODE -ne 0) { throw 'Text-to-image model download failed' }
+          if ((Get-Item -LiteralPath $model).Length -ne 4265146304) { throw 'Text-to-image model size mismatch' }
+          if ((Get-FileHash -LiteralPath $model -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6ce0161689b3853acaa03779ec93eafe75a02f4ced659bee03f50797806fa2fa') { throw 'Text-to-image model hash mismatch' }
+          try {
+            node tools/image-ai-generation-probe.mjs --engine $enginePath --model $model --output "$dir/result.png"
+            if ($LASTEXITCODE -ne 0) { throw "Text-to-image inference failed ($LASTEXITCODE)" }
+          } finally { Remove-Item -LiteralPath $model -Force -ErrorAction SilentlyContinue }
+      - name: Publish small diagnostic preview in check annotations
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Add-Type -AssemblyName System.Drawing
+          $dir=(Resolve-Path 'dist/generation-probe').Path
+          $image=[System.Drawing.Image]::FromFile((Join-Path $dir 'result.png'))
+          try { $image.Save((Join-Path $dir 'result.jpg'),[System.Drawing.Imaging.ImageFormat]::Jpeg) } finally { $image.Dispose() }
+          $encoded=[Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $dir 'result.jpg')))
+          if ($encoded.Length -gt 60000) { throw 'Diagnostic preview exceeds annotation budget' }
+          $sequence=0
+          for($offset=0;$offset -lt $encoded.Length;$offset+=3000) {
+            $part=$encoded.Substring($offset,[Math]::Min(3000,$encoded.Length-$offset))
+            Write-Host "::notice title=AI_PREVIEW_${sequence}::$part"
+            $sequence++
+          }
+      - name: Save generated diagnostic (never model weights)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-ai-windows-generation-diagnostic
+          path: dist/generation-probe/result.png
+          if-no-files-found: error
           retention-days: 7
